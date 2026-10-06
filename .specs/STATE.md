@@ -38,7 +38,7 @@
 - Atualiza ao abrir (splash) — caminho "tem versão nova" ainda não visto rodando de verdade.
 
 ## Próximo passo
-1. Dono testa a 0.2.19 no uso real: Alt Gr mutando com o Bando na frente em call; apertar pra falar dentro de jogo; sobreposição arrastada (Pronto mantém posição) e por cima do jogo; Mac: permissão de Acessibilidade. Se o atalho falhar, ler %APPDATA%/Bando/hotkeys.log.
+1. Confirmado pelo dono (06/10): Alt Gr muta com o Bando na frente em call; sobreposição arrastável ok. Falta: apertar pra falar dentro de jogo e Mac (Acessibilidade). Se falhar, ler %APPDATA%/Bando/hotkeys.log.
 2. Domínio → e-mail (cadastro com confirmação + esqueci senha).
 
 ## Decisões
