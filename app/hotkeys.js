@@ -118,7 +118,9 @@ function createHotkeys({ ipcMain, globalShortcut, systemPreferences, platform, s
       if (!b || b.k !== e.keycode) continue;
       if (down && !modsMatch(b, e)) { log(`  ${action}: modifiers differ`); continue; }
       log(`  -> ${action} ${down ? 'down' : 'up'}`);
-      if (action === 'ptt') { if (down) pttWatch(e.keycode); else { pttKey = null; clearInterval(pttTimer); } }
+      // Modifier keys (Alt, AltGr, Ctrl, Shift) don't always auto-repeat, so the repeat-based
+      // fail-safe would cut the mic mid-sentence: for them it relies on listener stop / rebind / leaving.
+      if (action === 'ptt') { if (down && !MOD_KEYS.has(e.keycode)) pttWatch(e.keycode); else if (!down) { pttKey = null; clearInterval(pttTimer); } }
       send({ action, down });
     }
   }

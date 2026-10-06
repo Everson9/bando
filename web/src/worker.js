@@ -363,6 +363,9 @@ export class Hub extends DurableObject {
     const q = JSON.parse([...this.sql.exec('SELECT v FROM kv WHERE k = ?', qk)][0]?.v || 'null');
     const used = q?.day === day ? q.bytes : 0;
     if (used + size > DAILY_UPLOAD) return json({ ok: false, error: 'Limite de envios de hoje atingido (500 MB). Amanhã libera.' }, 429);
+    // Name first: a malformed x-filename must fail before anything is reserved.
+    let rawName;
+    try { rawName = decodeURIComponent(req.headers.get('x-filename') || 'arquivo'); } catch { rawName = 'arquivo'; }
     // Reserve the declared size now, before any await: parallel uploads each see the others'
     // reservations instead of all reading the same "used". Given back if the upload fails.
     const addQuota = (delta) => {
@@ -371,7 +374,7 @@ export class Hub extends DurableObject {
       this.sql.exec('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', qk, JSON.stringify({ day, bytes }));
     };
     addQuota(size);
-    const name = decodeURIComponent(req.headers.get('x-filename') || 'arquivo').replace(/[^\w.\- ]/g, '_').slice(0, 80);
+    const name = rawName.replace(/[^\w.\- ]/g, '_').slice(0, 80);
     const ext = (name.includes('.') ? name.split('.').pop() : 'bin').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 6) || 'bin';
     const key = newId() + '.' + ext;
     let body;
