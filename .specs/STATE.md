@@ -1,5 +1,16 @@
 # STATE
 
+## 0.2.20 — segurança + LGPD (2026-10-06 tarde)
+- Servidor publicado (~17h40; o DO só trocou pro código novo ~5 min depois do deploy — conferir com `curl /api/export` = 401, não 426).
+- Login vence com 60 dias sem uso (`sessions.created` = último uso). Trocar senha e "Sair dos outros PCs" (`auth:logout-others`) derrubam os outros logins (evento `auth:ended`).
+- Presença, perfil e quem está em qual call só vão pra quem divide bando/DM (`relatedIds`). Ao entrar num bando, servidor manda presença + `voice:update` pros dois lados.
+- `guild:join`: 10 códigos errados em 10 min trava. Cadastro: máx 6 contas/IP/dia (memória). Senha nova 8+ (login antigo de 6 continua).
+- Apagar msg/canal/bando apaga os arquivos do R2 — só se `customMetadata.owner` = autor (link de outro não apaga arquivo alheio).
+- `auth:delete` (senha): bando próprio passa pro admin → mod → membro mais antigo; DMs somem inteiras (`dm:delete`); msgs + arquivos + foto apagados. `GET /api/export` (x-token) → JSON com perfil, bandos, conversas, logins, mensagens.
+- `/privacidade` no site + rodapé; aceite (13+) no cadastro (`termsAt`). Configurações → Minha conta → Privacidade e dados.
+- Teste: script de 28 checagens contra wrangler dev (tudo ok) + e2e completo ok.
+- **Em aberto:** criptografia de ponta a ponta das mensagens (decisão de produto, perguntado ao dono); e-mail de contato na política quando tiver domínio.
+
 ## Depois da 0.2.9 (2026-10-06, dono acordado) — 0.2.10 publicada ~10h, 0.2.11 em build
 - Bandos voltaram pro trilho de ícones à esquerda (dono reprovou as abas no topo: ruim de enxergar). Cartões de sala e "na Resenha" ficam.
 - Atalhos personalizáveis + apertar pra falar (plano .specs/planos/atalhos.md, aprovado): app/hotkeys.js com uiohook-napi (só escuta, só em call); aba Configurações → Atalhos; modo do mic em Voz e vídeo. Build: asarUnpack + npmRebuild false. CI Win+Mac passou (run 37464949218). Falta: teste com teclado real dentro de jogo e Mac real (permissão de Acessibilidade).
