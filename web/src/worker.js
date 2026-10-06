@@ -740,7 +740,8 @@ export class Hub extends DurableObject {
           if (s.ws === ws || s.att.userId !== me.id || !s.att.voice) continue;
           const room = s.att.voice.roomId;
           this.setAtt(s.ws, { voice: null });
-          this.leftVoice(s.att.sid, room, 'leave');
+          // 'drop' (not 'leave'): friends keep the media link and re-key it to the new socket.
+          this.leftVoice(s.att.sid, room, 'drop');
           this.send(s.ws, 'voice:kicked', { roomId: room, reason: null });
         }
         const existing = this.voiceList(d.roomId);
