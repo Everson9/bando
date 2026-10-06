@@ -38,10 +38,8 @@
 - Atualiza ao abrir (splash) — caminho "tem versão nova" ainda não visto rodando de verdade.
 
 ## Próximo passo
-0. Dono: abrir o app (deve aparecer "Atualizando pra versão 0.2.9…") e dar feedback do visual novo (abas no topo, salas em cartão) e da live em jogo.
-1. Na próxima versão: conferir o splash "Atualizando…" ao abrir.
-2. Feedback da live em jogo na v0.2.6 (selo deve mostrar GPU).
-3. Domínio → e-mail.
+1. Dono testa a 0.2.19 no uso real: Alt Gr mutando com o Bando na frente em call; apertar pra falar dentro de jogo; sobreposição arrastada (Pronto mantém posição) e por cima do jogo; Mac: permissão de Acessibilidade. Se o atalho falhar, ler %APPDATA%/Bando/hotkeys.log.
+2. Domínio → e-mail (cadastro com confirmação + esqueci senha).
 
 ## Decisões
 - Electron (não Tauri): screen share + áudio do PC confiáveis no Windows; ~335 MB RAM ocioso (medido).
