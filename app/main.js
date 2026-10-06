@@ -69,6 +69,7 @@ function createWindow() {
   });
   win.once('ready-to-show', () => win.show());
   for (const ev of ['focus', 'blur', 'show', 'hide', 'minimize', 'restore']) win.on(ev, () => overlay?.onMainFocus());
+  win.on('closed', () => overlay?.destroy()); // no stale call list left on screen
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -273,4 +274,5 @@ ipcMain.handle('update:install', () => { if (updateState.status === 'ready') upd
 
 app.on('browser-window-focus', () => win?.flashFrame(false));
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
-app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); else win?.show(); });
+// The overlay is a window too, so check the main one itself (on macOS closing destroys it).
+app.on('activate', () => { if (!win || win.isDestroyed()) createWindow(); else win.show(); });
