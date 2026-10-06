@@ -272,6 +272,13 @@ svg.i { width: 20px; height: 20px; flex: none; stroke: currentColor; fill: none;
 .member .who small { color: var(--muted); font-size: 13px; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .member.off { opacity: 0.5; }
 .crown { color: #F2C14E; width: 15px !important; height: 15px !important; }
+.role-badge { display: inline-grid; place-items: center; }
+.role-badge svg.i { width: 15px; height: 15px; }
+.r-owner { color: #F2C14E; }
+.r-admin { color: #FF8A80; }
+.r-mod { color: #5AD7F2; }
+.ban-list { display: flex; flex-direction: column; gap: 4px; }
+.ban-row { background: var(--raised); border-radius: var(--r-sm); padding: 4px 4px 4px 12px; }
 
 /* ---------- call stage ---------- */
 .stage { flex: 1; display: flex; flex-direction: column; background: #08090B; min-height: 0; position: relative; }

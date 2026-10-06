@@ -53,6 +53,8 @@ const P = {
   copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
   out: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
   max: '<path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M16 21h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>',
+  shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
+  hammer: '<path d="m15 12-8.5 8.5a2.1 2.1 0 0 1-3-3L12 9M17.6 15 22 10.6M20 12.5l-6.5-6.5M9 6.5 13.5 2l7 7"/>',
   crown: '<path d="m2 6 4 11h12l4-11-6 5-4-7-4 7z"/>',
   invite: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6M22 11h-6"/>',
   down: '<path d="m6 9 6 6 6-6"/>',
@@ -265,6 +267,10 @@ function avatar(u, { dot = false, sid = null, cls = '' } = {}) {
   const inner = u?.avatar ? `<img src="${esc(S.server + u.avatar)}" alt="" loading="lazy">` : esc(initials(u?.name));
   return `<div class="avatar ${cls}" style="background:${u?.avatar ? 'transparent' : esc(u?.color || '#5B6270')}" ${sid ? `data-sid="${esc(sid)}"` : ''}>${inner}${dot ? `<i class="dot ${S.online.has(u.id) ? 'on' : ''}"></i>` : ''}</div>`;
 }
+// Roles: owner 3 > admin 2 > mod 1 > member 0 (same rule as the server).
+const rank = (g, uid) => (!g ? -1 : g.ownerId === uid ? 3 : ({ admin: 2, mod: 1 }[g.roles?.[uid]] || 0));
+const canAct = (g, uid, need) => uid !== S.me.id && rank(g, S.me.id) >= need && rank(g, S.me.id) > rank(g, uid);
+const ROLE = { 3: { name: 'Dono', icon: 'crown', cls: 'r-owner' }, 2: { name: 'Admin', icon: 'shield', cls: 'r-admin' }, 1: { name: 'Mod', icon: 'hammer', cls: 'r-mod' } };
 const dmOther = (dm) => user(dm.members.find((m) => m !== S.me.id) || S.me.id);
 
 function roomLabel(roomId) {
@@ -448,6 +454,16 @@ net.on('typing', ({ channelId, userId }) => {
 net.on('voice:update', ({ roomId, participants }) => {
   const before = S.voice[roomId] || [];
   if (participants.length) S.voice[roomId] = participants; else delete S.voice[roomId];
+  if (roomId === engine.roomId) {
+    const mine = participants.find((p) => p.socketId === net.id);
+    const sm = !!mine?.serverMuted;
+    if (sm !== !!S.serverMuted) {
+      S.serverMuted = sm;
+      if (sm && !engine.muted) engine.setMuted(true);
+      toast(sm ? 'Um moderador te silenciou nesta call' : 'Você pode falar de novo');
+      mark('user', 'voicepanel');
+    }
+  }
   for (const p of participants) engine.bindUser(p.socketId, p.userId);
   if (roomId === engine.roomId) {
     const was = new Set(before.map((p) => p.socketId));
@@ -507,6 +523,13 @@ net.on('call:ring', ({ roomId, from }) => {
   ringing = { roomId, stop };
   $('[data-yes]', m.el).onclick = () => { stop(); go('home', roomId); joinVoice(roomId); };
   $('[data-no]', m.el).onclick = () => { net.emit('call:decline', { roomId }); stop(); };
+});
+net.on('voice:kicked', async ({ reason }) => {
+  await engine.leave();
+  S.serverMuted = false;
+  sound.leave();
+  if (reason) toast(reason, true);
+  mark('main', 'sidebar', 'voicepanel', 'rail', 'user');
 });
 net.on('call:declined', ({ userId }) => toast(`${user(userId).name} recusou a chamada`));
 
@@ -576,9 +599,10 @@ function renderRail() {
 
 function guildMenu(g, x, y) {
   const owner = g.ownerId === S.me.id;
+  const admin = rank(g, S.me.id) >= 2;
   menu(x, y, [
     { label: 'Convidar pessoas', icon: 'invite', run: () => openInvite(g) },
-    ...(owner ? [{ label: 'Configurações do bando', icon: 'gear', run: () => openGuildSettings(g) }, { label: 'Criar canal', icon: 'plus', run: () => openCreateChannel(g) }] : []),
+    ...(admin ? [{ label: 'Configurações do bando', icon: 'gear', run: () => openGuildSettings(g) }, { label: 'Criar canal', icon: 'plus', run: () => openCreateChannel(g) }] : []),
     '-',
     owner
       ? { label: 'Excluir bando', icon: 'trash', danger: true, run: async () => { if (await confirmDialog('Excluir bando?', `"${g.name}" e todas as mensagens somem pra todo mundo.`, 'Excluir')) net.emit('guild:leave', { guildId: g.id }, () => {}); } }
@@ -598,7 +622,7 @@ function voiceUsersHTML(roomId) {
     return `<div class="vu ${fresh && S.booted ? 'enter' : ''}" data-user="${u.id}">${avatar(u, { sid })}<span class="name">${esc(u.name)}</span><span class="flags">
       ${p.screen ? '<span class="live-tag">AO VIVO</span>' : ''}
       ${p.video ? icon('video').replace('class="i"', 'class="i" style="color:var(--muted)"') : ''}
-      ${p.deafened ? icon('headOff') : p.muted ? icon('micOff') : ''}
+      ${p.serverMuted ? icon('hammer') : ''}${p.deafened ? icon('headOff') : p.muted ? icon('micOff') : ''}
     </span></div>`;
   }).join('')}</div>`;
 }
@@ -623,7 +647,7 @@ function renderSidebar() {
   }
   const g = S.guilds.get(S.view.g);
   if (!g) return;
-  const owner = g.ownerId === S.me.id;
+  const owner = rank(g, S.me.id) >= 2; // can manage channels
   head.innerHTML = `<h2 title="${esc(g.name)}">${esc(g.name)}</h2>
     <div class="row" style="gap:2px">
       <button class="icon-btn" data-invite title="Convidar">${icon('invite')}</button>
@@ -701,6 +725,7 @@ function renderUserPanel() {
 }
 
 function toggleMute() {
+  if (S.serverMuted && engine.muted) return toast('Um moderador te silenciou nesta call', true);
   if (engine.roomId && !engine.mic && engine.muted) return toast('Sem microfone nessa call', true);
   engine.setMuted(!engine.muted);
   LS.set('muted', engine.muted); LS.set('deafened', engine.deafened);
@@ -1034,7 +1059,7 @@ function messageHTML(m, prev) {
   const first = isFirst(m, prev);
   const mine = m.authorId === S.me.id;
   const g = guildOfChannel(m.channelId);
-  const canDelete = mine || g?.ownerId === S.me.id;
+  const canDelete = mine || (g && rank(g, S.me.id) >= 1 && rank(g, S.me.id) > rank(g, m.authorId));
   const mention = S.me.username && new RegExp(`@${S.me.username.replace(/\./g, '\\.')}\\b`, 'i').test(m.content);
   let ref = '';
   if (m.replyTo) {
@@ -1490,11 +1515,11 @@ function renderMembers() {
   const g = S.guilds.get(S.view.g);
   if (!g) { el.hidden = true; return; }
   el.hidden = false;
-  const members = g.members.map(user).sort((a, b) => a.name.localeCompare(b.name));
+  const members = g.members.map(user).sort((a, b) => rank(g, b.id) - rank(g, a.id) || a.name.localeCompare(b.name));
   const on = members.filter((u) => S.online.has(u.id));
   const off = members.filter((u) => !S.online.has(u.id));
   const row = (u) => `<button class="member ${S.online.has(u.id) ? '' : 'off'}" data-m="${u.id}">${avatar(u, { dot: true })}
-    <span class="who"><b>${esc(u.name)}${u.id === g.ownerId ? icon('crown').replace('class="i"', 'class="i crown"') : ''}</b>${u.status ? `<small>${esc(u.status)}</small>` : ''}</span></button>`;
+    <span class="who"><b>${esc(u.name)}${ROLE[rank(g, u.id)] ? `<span class="role-badge ${ROLE[rank(g, u.id)].cls}" title="${ROLE[rank(g, u.id)].name}">${icon(ROLE[rank(g, u.id)].icon)}</span>` : ''}</b>${u.status ? `<small>${esc(u.status)}</small>` : g.voiceBans?.[u.id] ? '<small>banido das calls</small>' : ''}</span></button>`;
   el.innerHTML = `<span class="label">Online — ${on.length}</span>${on.map(row).join('')}${off.length ? `<span class="label">Offline — ${off.length}</span>${off.map(row).join('')}` : ''}`;
   $$('[data-m]', el).forEach((b) => {
     b.onclick = (e) => memberMenu(b.dataset.m, e.clientX, e.clientY);
@@ -1520,12 +1545,49 @@ function memberMenu(userId, x, y) {
       items.push({ label: `Som da live de ${u.name}`, value: sv, range: (v) => { engine.setStreamVolume(userId, v / 100); saveVoiceSettings(); } });
     }
   }
-  if (g && g.ownerId === S.me.id && g.members.includes(userId)) {
-    items.push('-', { label: `Expulsar ${u.name}`, icon: 'out', danger: true, run: async () => {
-      if (await confirmDialog('Expulsar?', `${u.name} sai de "${g.name}" e só volta com convite.`, 'Expulsar')) net.emit('guild:kick', { guildId: g.id, userId }, () => {});
-    } });
-  }
+  if (g && g.members.includes(userId)) items.push(...moderationItems(g, u));
   menu(x, y, items);
+}
+
+function moderationItems(g, u) {
+  const userId = u.id;
+  const items = [];
+  const act = (event, extra, okMsg) => net.request(event, { guildId: g.id, userId, ...extra }).then((r) => toast(r.ok ? okMsg : r.error || 'Sem permissão', !r.ok));
+  const r = rank(g, userId);
+  // roles
+  const roleItems = [];
+  if (canAct(g, userId, 3) && r !== 2) roleItems.push({ label: 'Tornar Admin', icon: 'shield', run: () => act('guild:role', { role: 'admin' }, `${u.name} agora é Admin`) });
+  if (canAct(g, userId, r === 2 ? 3 : 2) && r !== 1) roleItems.push({ label: 'Tornar Moderador', icon: 'hammer', run: () => act('guild:role', { role: 'mod' }, `${u.name} agora é Moderador`) });
+  if (r >= 1 && canAct(g, userId, r === 2 ? 3 : 2)) roleItems.push({ label: 'Tirar cargo', icon: 'x', run: () => act('guild:role', { role: null }, `${u.name} voltou a membro`) });
+  if (roleItems.length) items.push('-', ...roleItems);
+  // voice moderation (mod+)
+  if (canAct(g, userId, 1)) {
+    const live = Object.entries(S.voice).find(([room, list]) => g.channels.some((c) => c.id === room) && list.some((p) => p.userId === userId));
+    const p = live?.[1].find((x) => x.userId === userId);
+    items.push('-');
+    if (p) {
+      items.push({ label: 'Tirar da call', icon: 'hang', run: () => act('voice:kick', {}, `${u.name} saiu da call`) });
+      items.push(p.serverMuted
+        ? { label: 'Tirar silêncio', icon: 'mic', run: () => act('voice:mute', { on: false }, `${u.name} pode falar de novo`) }
+        : { label: 'Silenciar na call', icon: 'micOff', run: () => act('voice:mute', { on: true }, `${u.name} foi silenciado`) });
+    }
+    items.push(g.voiceBans?.[userId]
+      ? { label: 'Desbanir das calls', icon: 'volume', run: () => act('voice:ban', { on: false }, `${u.name} pode entrar nas calls`) }
+      : { label: 'Banir das calls', icon: 'hang', danger: true, run: async () => {
+        if (await confirmDialog('Banir das calls?', `${u.name} continua no chat, mas não entra em nenhuma call deste bando até ser desbanido.`, 'Banir das calls')) act('voice:ban', { on: true }, `${u.name} banido das calls`);
+      } });
+  }
+  // bando moderation (admin+)
+  if (canAct(g, userId, 2)) {
+    items.push('-',
+      { label: `Expulsar ${u.name}`, icon: 'out', danger: true, run: async () => {
+        if (await confirmDialog('Expulsar?', `${u.name} sai de "${g.name}" e pode voltar com convite.`, 'Expulsar')) act('guild:kick', {}, `${u.name} foi expulso`);
+      } },
+      { label: `Banir ${u.name}`, icon: 'trash', danger: true, run: async () => {
+        if (await confirmDialog('Banir do bando?', `${u.name} sai de "${g.name}" e não volta nem com convite, até ser desbanido.`, 'Banir')) act('guild:ban', {}, `${u.name} foi banido`);
+      } });
+  }
+  return items;
 }
 
 // ---------- modals: guilds & channels ----------
@@ -1586,7 +1648,7 @@ function openJoinGuild() {
 }
 
 function openInvite(g) {
-  const owner = g.ownerId === S.me.id;
+  const owner = rank(g, S.me.id) >= 2;
   const m = modal(`
     <div class="modal-head"><h2>Chamar a galera</h2><p>Manda esse código. Quem tiver o Bando entra em "+" → "Entrar num bando".</p></div>
     <div class="modal-body">
@@ -1650,8 +1712,10 @@ function openGuildSettings(g) {
         </div>
         <label class="field"><span>Nome</span><input name="name" maxlength="40" value="${esc(g.name)}"></label>
         <div class="field"><span>Convite</span><div class="invite-code"><code>${esc(g.invite)}</code></div></div>
+        <div class="field"><span>Banidos do bando</span><div class="ban-list">${Object.entries(g.bans || {}).map(([id, b]) => `<div class="row between ban-row"><span>${esc(S.users.get(id)?.name || b.name || 'Alguém')}</span><button type="button" class="btn ghost" data-unban="${esc(id)}">Desbanir</button></div>`).join('') || '<small class="muted">Ninguém banido.</small>'}</div></div>
+        <div class="field"><span>Banidos das calls</span><div class="ban-list">${Object.keys(g.voiceBans || {}).map((id) => `<div class="row between ban-row"><span>${esc(user(id).name)}</span><button type="button" class="btn ghost" data-vunban="${esc(id)}">Desbanir</button></div>`).join('') || '<small class="muted">Ninguém banido das calls.</small>'}</div></div>
       </div>
-      <div class="modal-foot"><button type="button" class="btn danger" data-del style="margin-right:auto">Excluir bando</button><button type="button" class="btn ghost" data-x>Cancelar</button><button class="btn primary">Salvar</button></div>
+      <div class="modal-foot">${g.ownerId === S.me.id ? '<button type="button" class="btn danger" data-del style="margin-right:auto">Excluir bando</button>' : ''}<button type="button" class="btn ghost" data-x>Cancelar</button><button class="btn primary">Salvar</button></div>
     </form>`);
   let iconUrl;
   $('[data-icon]', m.el).onclick = async () => {
@@ -1661,9 +1725,12 @@ function openGuildSettings(g) {
     catch (e) { toast(e.message, true); }
   };
   $('[data-x]', m.el).onclick = () => m.close();
-  $('[data-del]', m.el).onclick = async () => {
+  const del = $('[data-del]', m.el);
+  if (del) del.onclick = async () => {
     if (await confirmDialog('Excluir bando?', `"${g.name}" e todas as mensagens somem pra todo mundo.`, 'Excluir')) { m.close(); net.emit('guild:leave', { guildId: g.id }, () => {}); }
   };
+  $$('[data-unban]', m.el).forEach((b) => (b.onclick = async () => { const r = await net.request('guild:unban', { guildId: g.id, userId: b.dataset.unban }); if (r.ok) { b.closest('.ban-row').remove(); toast('Desbanido. Ele pode voltar com convite.'); } }));
+  $$('[data-vunban]', m.el).forEach((b) => (b.onclick = async () => { const r = await net.request('voice:ban', { guildId: g.id, userId: b.dataset.vunban, on: false }); if (r.ok) { b.closest('.ban-row').remove(); toast('Pode entrar nas calls de novo'); } }));
   $('form', m.el).onsubmit = async (e) => {
     e.preventDefault();
     const payload = { guildId: g.id, name: new FormData(e.target).get('name') };

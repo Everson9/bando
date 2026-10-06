@@ -155,6 +155,38 @@ export class Hub extends DurableObject {
   toAll(t, d) { for (const s of this.sockets()) if (s.att.userId) this.send(s.ws, t, d); }
   toSid(sid, t, d) { const s = this.sockets().find((x) => x.att.sid === sid); if (s) this.send(s.ws, t, d); }
 
+  // Roles: owner 3 > admin 2 > mod 1 > member 0. Acting on someone needs a strictly higher rank.
+  rank(g, userId) {
+    if (!g) return -1;
+    if (g.ownerId === userId) return 3;
+    return { admin: 2, mod: 1 }[g.roles?.[userId]] || (g.members.includes(userId) ? 0 : -1);
+  }
+  canAct(g, me, targetId, need) {
+    const r = this.rank(g, me.id);
+    return r >= need && targetId !== me.id && r > this.rank(g, targetId);
+  }
+  // Drop a user's sockets out of any voice room of this guild (kick/ban), telling their app why.
+  kickFromVoice(g, userId, reason) {
+    for (const s of this.sockets()) {
+      if (s.att.userId !== userId || !s.att.voice) continue;
+      const roomId = s.att.voice.roomId;
+      if (!g.channels.some((c) => c.id === roomId)) continue;
+      this.setAtt(s.ws, { voice: null });
+      this.leftVoice(s.att.sid, roomId);
+      this.send(s.ws, 'voice:kicked', { roomId, reason });
+    }
+  }
+
+  removeMember(g, userId) {
+    g.members = g.members.filter((m) => m !== userId);
+    if (g.roles) delete g.roles[userId];
+    this.store('guild', g);
+    this.kickFromVoice(g, userId, null);
+    this.toUsers(g.members, 'guild:member', { guildId: g.id, user: this.publicUser(this.users[userId]), joined: false });
+    this.toUsers(g.members, 'guild:update', g);
+    this.toUsers([userId], 'guild:delete', { guildId: g.id });
+  }
+
   publicUser(u) { return u && { id: u.id, name: u.name, username: u.username, color: u.color, avatar: u.avatar || null, status: u.status || '' }; }
   access(userId, channelId) {
     const dm = this.dms[channelId];
@@ -413,6 +445,7 @@ export class Hub extends DurableObject {
         const code = String(d.code || '').trim().toUpperCase().replace(/.*\//, '');
         const g = Object.values(this.guilds).find((x) => x.invite === code);
         if (!g) return { ok: false, error: 'Esse código não existe' };
+        if (g.bans?.[me.id]) return { ok: false, error: 'Você foi banido desse bando' };
         if (!g.members.includes(me.id)) {
           g.members.push(me.id); this.store('guild', g);
           this.toUsers(g.members, 'guild:member', { guildId: g.id, user: this.publicUser(me), joined: true });
@@ -422,7 +455,7 @@ export class Hub extends DurableObject {
 
       'guild:update': H(function ({ me, d }) {
         const g = this.guilds[d.guildId];
-        if (!g || g.ownerId !== me.id) return { ok: false, error: 'Só o dono pode' };
+        if (this.rank(g, me.id) < 2) return { ok: false, error: 'Só dono ou admin' };
         if (typeof d.name === 'string' && d.name.trim()) g.name = d.name.trim().slice(0, 40);
         if (d.icon === null || (typeof d.icon === 'string' && d.icon.startsWith('/f/'))) g.icon = d.icon;
         this.store('guild', g);
@@ -431,7 +464,7 @@ export class Hub extends DurableObject {
 
       'guild:invite:reset': H(function ({ me, d }) {
         const g = this.guilds[d.guildId];
-        if (!g || g.ownerId !== me.id) return { ok: false, error: 'Só o dono pode' };
+        if (this.rank(g, me.id) < 2) return { ok: false, error: 'Só dono ou admin' };
         g.invite = inviteCode(); this.store('guild', g);
         this.toUsers(g.members, 'guild:update', g);
         return { ok: true, invite: g.invite };
@@ -445,7 +478,10 @@ export class Hub extends DurableObject {
           this.toUsers(g.members, 'guild:delete', { guildId: g.id });
           delete this.guilds[g.id]; this.unstore('guild', g.id);
         } else {
-          g.members = g.members.filter((m) => m !== me.id); this.store('guild', g);
+          g.members = g.members.filter((m) => m !== me.id);
+          if (g.roles) delete g.roles[me.id];
+          this.store('guild', g);
+          this.kickFromVoice(g, me.id, null);
           this.toUsers(g.members, 'guild:member', { guildId: g.id, user: this.publicUser(me), joined: false });
           this.toUsers([me.id], 'guild:delete', { guildId: g.id });
         }
@@ -453,15 +489,71 @@ export class Hub extends DurableObject {
 
       'guild:kick': H(function ({ me, d }) {
         const g = this.guilds[d.guildId];
-        if (!g || g.ownerId !== me.id || d.userId === me.id) return { ok: false, error: 'Só o dono pode' };
-        g.members = g.members.filter((m) => m !== d.userId); this.store('guild', g);
-        this.toUsers(g.members, 'guild:member', { guildId: g.id, user: this.publicUser(this.users[d.userId]), joined: false });
-        this.toUsers([d.userId], 'guild:delete', { guildId: g.id });
+        if (!this.canAct(g, me, d.userId, 2)) return { ok: false, error: 'Sem permissão' };
+        this.removeMember(g, d.userId);
+      }),
+
+      'guild:ban': H(function ({ me, d }) {
+        const g = this.guilds[d.guildId];
+        if (!this.canAct(g, me, d.userId, 2)) return { ok: false, error: 'Sem permissão' };
+        (g.bans ||= {})[d.userId] = { by: me.id, at: Date.now(), name: this.users[d.userId]?.name || '' };
+        this.removeMember(g, d.userId);
+      }),
+
+      'guild:unban': H(function ({ me, d }) {
+        const g = this.guilds[d.guildId];
+        if (this.rank(g, me.id) < 2) return { ok: false, error: 'Sem permissão' };
+        if (g.bans) delete g.bans[d.userId];
+        this.store('guild', g);
+        this.toUsers(g.members, 'guild:update', g);
+      }),
+
+      'guild:role': H(function ({ me, d }) {
+        const g = this.guilds[d.guildId];
+        const role = d.role === 'admin' || d.role === 'mod' ? d.role : null;
+        if (!g?.members.includes(d.userId)) return { ok: false, error: 'Não é membro' };
+        // owner manages admins; admins manage mods
+        const need = role === 'admin' || g.roles?.[d.userId] === 'admin' ? 3 : 2;
+        if (!this.canAct(g, me, d.userId, need)) return { ok: false, error: 'Sem permissão' };
+        g.roles ||= {};
+        if (role) g.roles[d.userId] = role; else delete g.roles[d.userId];
+        this.store('guild', g);
+        this.toUsers(g.members, 'guild:update', g);
+      }),
+
+      'voice:kick': H(function ({ me, d }) {
+        const g = this.guilds[d.guildId];
+        if (!this.canAct(g, me, d.userId, 1)) return { ok: false, error: 'Sem permissão' };
+        this.kickFromVoice(g, d.userId, `${me.name} te tirou da call`);
+      }),
+
+      'voice:ban': H(function ({ me, d }) {
+        const g = this.guilds[d.guildId];
+        if (!this.canAct(g, me, d.userId, 1)) return { ok: false, error: 'Sem permissão' };
+        g.voiceBans ||= {};
+        if (d.on) { g.voiceBans[d.userId] = { by: me.id, at: Date.now() }; this.kickFromVoice(g, d.userId, `${me.name} te baniu das calls deste bando`); }
+        else delete g.voiceBans[d.userId];
+        this.store('guild', g);
+        this.toUsers(g.members, 'guild:update', g);
+      }),
+
+      'voice:mute': H(function ({ me, d }) {
+        const g = this.guilds[d.guildId];
+        if (!this.canAct(g, me, d.userId, 1)) return { ok: false, error: 'Sem permissão' };
+        g.voiceMutes ||= {};
+        if (d.on) g.voiceMutes[d.userId] = true; else delete g.voiceMutes[d.userId];
+        this.store('guild', g);
+        for (const s of this.sockets()) {
+          const v = s.att.voice;
+          if (s.att.userId !== d.userId || !v || !g.channels.some((c) => c.id === v.roomId)) continue;
+          this.setAtt(s.ws, { voice: { ...v, serverMuted: !!d.on } });
+          this.broadcastVoice(v.roomId);
+        }
       }),
 
       'channel:create': H(function ({ me, d }) {
         const g = this.guilds[d.guildId];
-        if (!g || g.ownerId !== me.id) return { ok: false, error: 'Só o dono cria canal' };
+        if (this.rank(g, me.id) < 2) return { ok: false, error: 'Só dono ou admin cria canal' };
         const type = d.type === 'voice' ? 'voice' : 'text';
         let name = String(d.name || '').trim().slice(0, 40);
         if (type === 'text') name = name.toLowerCase().replace(/\s+/g, '-').replace(/[^\p{L}\p{N}\-_]/gu, '');
@@ -474,7 +566,7 @@ export class Hub extends DurableObject {
 
       'channel:delete': H(function ({ me, d }) {
         const g = this.guilds[d.guildId];
-        if (!g || g.ownerId !== me.id) return { ok: false, error: 'Só o dono pode' };
+        if (this.rank(g, me.id) < 2) return { ok: false, error: 'Só dono ou admin' };
         g.channels = g.channels.filter((c) => c.id !== d.channelId); this.store('guild', g);
         this.sql.exec('DELETE FROM messages WHERE channel = ?', String(d.channelId));
         this.toUsers(g.members, 'guild:update', g);
@@ -535,7 +627,7 @@ export class Hub extends DurableObject {
         const m = this.getMessage(String(d.messageId || ''));
         if (!m) return { ok: false, error: 'Não existe' };
         const a = this.access(me.id, m.channelId);
-        if (m.authorId !== me.id && a?.guild?.ownerId !== me.id) return { ok: false, error: 'Não pode' };
+        if (m.authorId !== me.id && !(a?.guild && this.rank(a.guild, me.id) >= 1 && this.rank(a.guild, me.id) > this.rank(a.guild, m.authorId))) return { ok: false, error: 'Não pode' };
         this.sql.exec('DELETE FROM messages WHERE id = ?', m.id);
         this.toUsers(this.audience(m.channelId), 'msg:delete', { channelId: m.channelId, messageId: m.id });
       }),
@@ -559,6 +651,7 @@ export class Hub extends DurableObject {
       'voice:join': H(function ({ ws, att, me, d }) {
         const a = this.access(me.id, d.roomId);
         if (!a || (a.channel && a.channel.type !== 'voice')) return { ok: false, error: 'Sem acesso' };
+        if (a.guild?.voiceBans?.[me.id]) return { ok: false, error: 'Você está banido das calls deste bando' };
         if (att.voice) {
           const old = att.voice.roomId;
           this.setAtt(ws, { voice: null });
@@ -566,7 +659,7 @@ export class Hub extends DurableObject {
         }
         const existing = this.voiceList(d.roomId);
         const st = d.state || {};
-        this.setAtt(ws, { voice: { roomId: d.roomId, muted: !!st.muted, deafened: !!st.deafened, video: null, screen: null, joined: Date.now() } });
+        this.setAtt(ws, { voice: { roomId: d.roomId, muted: !!st.muted, deafened: !!st.deafened, serverMuted: !!a.guild?.voiceMutes?.[me.id], video: null, screen: null, joined: Date.now() } });
         this.broadcastVoice(d.roomId);
         for (const e of existing) this.toSid(e.socketId, 'voice:peer-joined', { socketId: att.sid, userId: me.id });
         if (a.dm && existing.length === 0) {
