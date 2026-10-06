@@ -183,7 +183,7 @@ export default {
     const url = new URL(req.url);
     if (req.method === 'OPTIONS') return new Response(null, { headers: cors });
 
-    if (url.pathname === '/ws' || url.pathname === '/upload' || url.pathname === '/api/turn' || url.pathname === '/api/sfu' || url.pathname === '/api/release' || url.pathname === '/api/export') {
+    if (url.pathname === '/ws' || url.pathname === '/upload' || url.pathname === '/api/turn' || url.pathname === '/api/sfu' || url.pathname === '/api/release' || url.pathname === '/api/export' || url.pathname === '/api/admin') {
       return env.HUB.get(env.HUB.idFromName('main')).fetch(req);
     }
 
@@ -367,8 +367,35 @@ export class Hub extends DurableObject {
     this.toUsers(related, 'user:update', { id: u.id, name: 'Conta excluída', username: '', color: '#5C6370', avatar: null, status: '' });
     this.toUsers(related, 'presence', { userId: u.id, online: false });
     for (const s of this.sockets()) if (s.att.userId === u.id && s.ws !== ws) { this.send(s.ws, 'auth:ended', {}); try { s.ws.close(4001, 'deleted'); } catch {} }
-    this.disconnect(ws);
-    this.setAtt(ws, { closed: false });
+    if (ws) { this.disconnect(ws); this.setAtt(ws, { closed: false }); }
+  }
+
+  // Owner tools (scripts/admin.js), behind the same secret as /api/release: list accounts, delete
+  // accounts (same path as "Excluir minha conta"). Used to clean up test accounts.
+  async admin(req) {
+    const key = req.headers.get('x-release-key') || '';
+    if (req.method !== 'POST' || !this.env.RELEASE_KEY || !safeEqual(key, this.env.RELEASE_KEY)) return json({ ok: false }, 403);
+    const d = await req.json().catch(() => ({}));
+    if (d.op === 'users') {
+      return json({ ok: true, users: Object.values(this.users).map((u) => ({
+        id: u.id, username: u.username, name: u.name, created: u.created,
+        bandos: Object.values(this.guilds).filter((g) => g.members.includes(u.id)).length,
+        dms: Object.values(this.dms).filter((x) => x.members.includes(u.id)).length,
+        online: this.isOnline(u.id),
+      })) });
+    }
+    if (d.op === 'delete') {
+      const ids = (Array.isArray(d.ids) ? d.ids : []).slice(0, 200);
+      const done = [];
+      for (const id of ids) {
+        const u = this.users[id];
+        if (!u) continue;
+        await this.deleteAccount(u, null);
+        done.push(u.username);
+      }
+      return json({ ok: true, deleted: done });
+    }
+    return json({ ok: false, error: 'op' }, 400);
   }
 
   // LGPD (access/portability): everything the account wrote, as one JSON file.
@@ -548,6 +575,7 @@ export class Hub extends DurableObject {
     if (url.pathname === '/api/turn') return this.turn(req);
     if (url.pathname === '/api/sfu') return this.sfu(req);
     if (url.pathname === '/api/export') return this.exportData(req);
+    if (url.pathname === '/api/admin') return this.admin(req);
     if (url.pathname === '/api/release') {
       // Called by scripts/publicar.js right after a release goes up.
       if (req.method !== 'POST' || !this.env.RELEASE_KEY || req.headers.get('x-release-key') !== this.env.RELEASE_KEY) return json({ ok: false }, 403);
