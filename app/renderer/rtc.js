@@ -1156,23 +1156,28 @@ export class VoiceEngine extends EventTarget {
 
   // ---------- live stats (shown on screen-share tiles) ----------
   async inboundStats(socketId, streamId) {
+    // Watched directly (the friend's link) or through the SFU (our SFU link): read whichever has it.
     const p = this.peers.get(socketId);
-    const stream = p?.streams.get(streamId);
-    const track = stream?.getVideoTracks()[0];
-    if (!track) return null;
-    const stats = await p.pc.getStats(track);
+    const sfu = this.sfuStreams.get(streamId);
+    const direct = p?.streams.get(streamId)?.getVideoTracks()[0];
+    const viaSfu = sfu?.stream?.getVideoTracks()[0];
+    const track = direct || viaSfu;
+    const pc = direct ? p.pc : this.sfu?.pc;
+    if (!track || !pc) return null;
+    const memo = direct ? p : (this.sfuStatsMemo ||= {});
+    const stats = await pc.getStats(track);
     let out = null;
     const codecs = {};
     stats.forEach((s) => { if (s.type === 'codec') codecs[s.id] = s.mimeType; });
     stats.forEach((s) => {
       if (s.type === 'inbound-rtp' && s.kind === 'video') {
-        const prev = p.lastIn?.[s.id];
+        const prev = memo.lastIn?.[s.id];
         const kbps = prev ? ((s.bytesReceived - prev.bytes) * 8) / (s.timestamp - prev.ts) : 0;
-        (p.lastIn ||= {})[s.id] = { bytes: s.bytesReceived, ts: s.timestamp };
+        (memo.lastIn ||= {})[s.id] = { bytes: s.bytesReceived, ts: s.timestamp };
         out = {
           width: s.frameWidth, height: s.frameHeight, fps: Math.round(s.framesPerSecond || 0),
           mbps: Math.round(kbps / 100) / 10, codec: (codecs[s.codecId] || '').replace('video/', ''),
-          decoder: s.decoderImplementation || '',
+          decoder: s.decoderImplementation || '', sfu: !direct,
         };
       }
     });
@@ -1181,15 +1186,22 @@ export class VoiceEngine extends EventTarget {
 
   async outboundStats() {
     if (!this.screen) return null;
-    let best = null;
+    // Every link sending the live (direct viewers + the SFU upload): show the one actually encoding,
+    // not an idle one (a direct link nobody watches on reads 0 fps).
+    const senders = [];
     for (const p of this.peers.values()) {
       const sender = [...p.senderStreams].find(([s, k]) => k === 'screen' && s.track?.kind === 'video')?.[0];
-      if (!sender) continue;
-      const stats = await sender.getStats();
-      stats.forEach((s) => {
-        if (s.type === 'outbound-rtp') {
-          best = { width: s.frameWidth, height: s.frameHeight, fps: Math.round(s.framesPerSecond || 0), encoder: s.encoderImplementation || '', limited: s.qualityLimitationReason };
-        }
+      if (sender) senders.push(sender);
+    }
+    const vt = this.screen.getVideoTracks()[0];
+    for (const s of this.sfu?.pc?.getSenders() || []) if (vt && s.track === vt) senders.push(s);
+    let best = null;
+    for (const sender of senders) {
+      const stats = await sender.getStats().catch(() => null);
+      stats?.forEach((s) => {
+        if (s.type !== 'outbound-rtp') return;
+        const cur = { width: s.frameWidth, height: s.frameHeight, fps: Math.round(s.framesPerSecond || 0), encoder: s.encoderImplementation || '', limited: s.qualityLimitationReason };
+        if (!best || cur.fps > best.fps) best = cur;
       });
     }
     const settings = this.screen.getVideoTracks()[0]?.getSettings() || {};

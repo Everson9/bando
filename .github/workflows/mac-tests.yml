@@ -1,12 +1,17 @@
 name: Mac tests
 
 # Runs the app on a real Mac against a local server: protected DMs between two apps, a 3-person
-# call with cameras, and the packaged Bando.app itself (the build that goes to friends).
+# call with cameras, and the packaged Bando.app itself (the build that goes to friends), including
+# the "new version, download" notice (Macs can't update themselves).
 on:
   workflow_dispatch:
     inputs:
       only_restart:
         description: "Só a call com reinício do servidor (economiza minutos de Mac)"
+        type: boolean
+        default: false
+      only_update:
+        description: "Só o aviso de versão nova no Bando.app empacotado"
         type: boolean
         default: false
 
@@ -33,10 +38,10 @@ jobs:
           for i in $(seq 1 90); do curl -sf http://localhost:8799/ > /dev/null && break; sleep 2; done
           curl -sf http://localhost:8799/ > /dev/null && echo "server up"
       - name: Protected DMs (two apps, new PC, password change)
-        if: ${{ !inputs.only_restart }}
+        if: ${{ !inputs.only_restart && !inputs.only_update }}
         run: npx electron test/e2e-dm.js
       - name: Real app, from source
-        if: ${{ !inputs.only_restart }}
+        if: ${{ !inputs.only_restart && !inputs.only_update }}
         run: node test/smoke-app.mjs
       - name: Build Bando.app (universal, no dmg)
         if: ${{ !inputs.only_restart }}
@@ -44,15 +49,28 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       - name: Real app, packaged Bando.app
-        if: ${{ !inputs.only_restart }}
+        if: ${{ !inputs.only_restart && !inputs.only_update }}
         run: node test/smoke-app.mjs dist/mac-universal/Bando.app/Contents/MacOS/Bando
-      - name: Call with 3 people, cameras on at once
+      - name: Update notice on the packaged Bando.app (server says 9.9.9 is out)
         if: ${{ !inputs.only_restart }}
+        run: |
+          pkill -f "wrangler" || true; pkill -f workerd || true; sleep 2
+          echo '{"version":"9.9.9","win":{"version":"9.9.9","size":1},"mac":{"version":"9.9.9","size":1}}' > /tmp/fake-release.json
+          cd web
+          npx wrangler@4.103.0 r2 object put bando-files/release/latest.json --local --persist-to /tmp/bando-ci --file /tmp/fake-release.json --content-type application/json
+          nohup npx wrangler@4.103.0 dev --port 8799 --compatibility-date 2026-06-24 --persist-to /tmp/bando-ci > /tmp/wrangler.log 2>&1 &
+          for i in $(seq 1 90); do curl -sf http://localhost:8799/ > /dev/null && break; sleep 2; done
+          cd ..
+          curl -s http://localhost:8799/download/info
+          EXPECT_UPDATE=1 node test/smoke-app.mjs dist/mac-universal/Bando.app/Contents/MacOS/Bando
+      - name: Call with 3 people, cameras on at once
+        if: ${{ !inputs.only_restart && !inputs.only_update }}
         timeout-minutes: 12
         run: |
           pkill -f "wrangler" || true; pkill -f workerd || true
           CAM=1 VERBOSE=1 npx electron test/call-restart.js
       - name: Call with 3 people, server restarts, one drops 35 s
+        if: ${{ !inputs.only_update }}
         timeout-minutes: 15
         run: VERBOSE=1 npx electron test/call-restart.js
       - if: failure()

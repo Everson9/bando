@@ -2321,7 +2321,7 @@ setInterval(async () => {
     } else {
       const [sid, streamId] = el.dataset.stats.split('|');
       const s = await engine.inboundStats(sid, streamId);
-      if (s) out.textContent = `${s.width || '?'}×${s.height || '?'} · ${s.fps}fps · ${s.mbps} Mbps${s.codec ? ' · ' + s.codec : ''}`;
+      if (s) out.textContent = `${s.width || '?'}×${s.height || '?'} · ${s.fps}fps · ${s.mbps} Mbps${s.codec ? ' · ' + s.codec : ''}${s.sfu ? ' · via servidor' : ''}`;
     }
   }
 }, 1000);

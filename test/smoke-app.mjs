@@ -68,6 +68,17 @@ try {
   const devs = await run(`const d = await navigator.mediaDevices.enumerateDevices(); return d.length`);
   ok(typeof devs === 'number', 'consegue listar microfone/câmera', String(devs));
   ok(await run(`return !!document.querySelector('#rail') && !document.querySelector('#app').hidden`), 'tela principal aberta');
+  // EXPECT_UPDATE=1: the server says a newer version exists (fake release info put in local R2).
+  // An app that can't update itself (Mac, or not packaged) must show the "download" notice.
+  if (process.env.EXPECT_UPDATE) {
+    let note = null;
+    for (let i = 0; i < 20 && !note; i++) {
+      await wait(1000);
+      note = await run(`const a = document.querySelector('#conn-status a.update-btn'); const pop = [...document.querySelectorAll('.modal')].find((m) => /vers[aã]o/i.test(m.textContent)); return a ? { text: a.textContent, href: a.getAttribute('href'), popup: !!pop } : null`);
+    }
+    ok(!!note && /dispon/i.test(note.text), 'aviso de versão nova aparece', JSON.stringify(note));
+    ok(!!note && /\/download\/mac$/.test(note.href), 'aviso leva pro download do Mac', note?.href || '');
+  }
 } catch (e) {
   ok(false, 'roteiro do teste', String(e).slice(0, 200));
 }
