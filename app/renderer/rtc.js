@@ -612,15 +612,26 @@ export class VoiceEngine extends EventTarget {
     const preset = VoiceEngine.makePreset(presetKey, mbps, priority);
     this.screenSourceId = sourceId;
     this.screenPreset = preset;
-    await window.bando.selectScreen({ id: sourceId, audio: !!withAudio });
-    const stream = await navigator.mediaDevices.getDisplayMedia({
-      video: {
-        width: { ideal: preset.width, max: preset.width },
-        height: { ideal: preset.height, max: preset.height },
-        frameRate: { ideal: preset.fps, max: preset.fps },
-      },
-      audio: withAudio ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2 } : false,
-    });
+    const capture = async (audio) => {
+      await window.bando.selectScreen({ id: sourceId, audio });
+      return navigator.mediaDevices.getDisplayMedia({
+        video: {
+          width: { ideal: preset.width, max: preset.width },
+          height: { ideal: preset.height, max: preset.height },
+          frameRate: { ideal: preset.fps, max: preset.fps },
+        },
+        audio: audio ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2 } : false,
+      });
+    };
+    let stream;
+    try {
+      stream = await capture(!!withAudio);
+    } catch (e) {
+      if (!withAudio) throw e;
+      // PC-audio capture failed on this machine: go live without it rather than not at all.
+      stream = await capture(false);
+      this.#emit('error', 'Som do PC não funcionou neste computador: live sem o som do PC.');
+    }
     const vt = stream.getVideoTracks()[0];
     vt.contentHint = preset.content;
     try { await vt.applyConstraints({ frameRate: { ideal: preset.fps, max: preset.fps }, width: { max: preset.width }, height: { max: preset.height } }); } catch {}
