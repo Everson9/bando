@@ -44,7 +44,7 @@ function createWindow() {
     title: profile ? `Bando (perfil ${profile})` : 'Bando',
     icon: path.join(__dirname, 'renderer', 'icon.png'),
     ...(process.platform === 'darwin'
-      ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 10 } }
+      ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 15 } }
       : { titleBarStyle: 'hidden', titleBarOverlay: { color: '#0E0F12', symbolColor: '#A3AAB6', height: 44 } }),
     show: false,
     webPreferences: {
