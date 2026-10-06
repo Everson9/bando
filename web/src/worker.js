@@ -363,14 +363,27 @@ export class Hub extends DurableObject {
     const q = JSON.parse([...this.sql.exec('SELECT v FROM kv WHERE k = ?', qk)][0]?.v || 'null');
     const used = q?.day === day ? q.bytes : 0;
     if (used + size > DAILY_UPLOAD) return json({ ok: false, error: 'Limite de envios de hoje atingido (500 MB). Amanhã libera.' }, 429);
+    // Reserve the declared size now, before any await: parallel uploads each see the others'
+    // reservations instead of all reading the same "used". Given back if the upload fails.
+    const addQuota = (delta) => {
+      const cur = JSON.parse([...this.sql.exec('SELECT v FROM kv WHERE k = ?', qk)][0]?.v || 'null');
+      const bytes = Math.max(0, (cur?.day === day ? cur.bytes : 0) + delta);
+      this.sql.exec('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', qk, JSON.stringify({ day, bytes }));
+    };
+    addQuota(size);
     const name = decodeURIComponent(req.headers.get('x-filename') || 'arquivo').replace(/[^\w.\- ]/g, '_').slice(0, 80);
     const ext = (name.includes('.') ? name.split('.').pop() : 'bin').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 6) || 'bin';
     const key = newId() + '.' + ext;
-    const body = await req.arrayBuffer();
-    if (body.byteLength > MAX_UPLOAD) return json({ ok: false, error: 'Arquivo passa de 25 MB' }, 413);
-    if (used + body.byteLength > DAILY_UPLOAD) return json({ ok: false, error: 'Limite de envios de hoje atingido (500 MB). Amanhã libera.' }, 429);
-    await this.env.FILES.put('u/' + key, body, { customMetadata: { owner: user.id, name } });
-    this.sql.exec('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', qk, JSON.stringify({ day, bytes: used + body.byteLength }));
+    let body;
+    try {
+      body = await req.arrayBuffer();
+      if (body.byteLength > MAX_UPLOAD || body.byteLength > size) { addQuota(-size); return json({ ok: false, error: 'Arquivo passa de 25 MB' }, 413); }
+      await this.env.FILES.put('u/' + key, body, { customMetadata: { owner: user.id, name } });
+    } catch (e) {
+      addQuota(-size);
+      throw e;
+    }
+    if (body.byteLength < size) addQuota(body.byteLength - size);
     return json({ ok: true, url: '/f/' + key, name, type: req.headers.get('content-type') || MIME[ext] || '', size: body.byteLength });
   }
 
@@ -809,8 +822,10 @@ export class Hub extends DurableObject {
         const a = roomId && this.access(me.id, roomId);
         if (!a?.guild) return { ok: false, error: 'Entre numa sala do bando pra chamar a galera' };
         const now = Date.now();
-        if (att.lastSummon && now - att.lastSummon < 3 * 60_000) return { ok: false, error: 'Você já chamou agora há pouco. Espera uns minutos.' };
-        this.setAtt(ws, { lastSummon: now });
+        // Per person, not per socket: several connections must not multiply the pings.
+        const last = (this.summons ||= new Map()).get(me.id) || 0;
+        if (now - last < 3 * 60_000) return { ok: false, error: 'Você já chamou agora há pouco. Espera uns minutos.' };
+        this.summons.set(me.id, now);
         const inside = new Set(this.voiceList(roomId).map((p) => p.userId));
         const targets = a.guild.members.filter((m) => !inside.has(m) && this.isOnline(m));
         this.toUsers(targets, 'voice:summon', { roomId, room: a.channel.name, guildId: a.guild.id, guild: a.guild.name, from: this.publicUser(me) });

@@ -26,6 +26,15 @@ function createHotkeys({ ipcMain, globalShortcut, systemPreferences, platform, s
     log.t = setTimeout(() => { try { require('fs').writeFileSync(logFile, lines.join('\n') + '\n'); } catch {} }, 300);
   };
   const isBound = (k) => Object.values(bindings).some((b) => b?.k === k);
+  // Push-to-talk fail-safe: while a key is held, Windows/macOS keep repeating its keydown. If the
+  // repeats stop and no keyup came (lost by the system), release after 1.2 s so the mic can't
+  // stay open. Also released when bindings change or the listener stops.
+  let pttKey = null, pttTimer = null;
+  const pttRelease = () => { if (pttKey == null) return; pttKey = null; clearInterval(pttTimer); log('  -> ptt up (fail-safe)'); send({ action: 'ptt', down: false }); };
+  const pttWatch = (k) => {
+    pttKey = k; clearInterval(pttTimer);
+    pttTimer = setInterval(() => { const t = held.get('k' + k); if (!t || Date.now() - t > 1200) { held.delete('k' + k); pttRelease(); } }, 300);
+  };
   let names = null;
 
   const label = (b) => {
@@ -65,6 +74,7 @@ function createHotkeys({ ipcMain, globalShortcut, systemPreferences, platform, s
       try { lib.uIOhook.stop(); } catch {}
       running = false;
       held.clear();
+      pttRelease();
       log('listener stopped');
     }
     // Fallback: fixed shortcuts while in a call when the listener isn't available.
@@ -108,6 +118,7 @@ function createHotkeys({ ipcMain, globalShortcut, systemPreferences, platform, s
       if (!b || b.k !== e.keycode) continue;
       if (down && !modsMatch(b, e)) { log(`  ${action}: modifiers differ`); continue; }
       log(`  -> ${action} ${down ? 'down' : 'up'}`);
+      if (action === 'ptt') { if (down) pttWatch(e.keycode); else { pttKey = null; clearInterval(pttTimer); } }
       send({ action, down });
     }
   }
@@ -127,6 +138,7 @@ function createHotkeys({ ipcMain, globalShortcut, systemPreferences, platform, s
       if (b && (Number.isInteger(b.k) || Number.isInteger(b.m))) bindings[action] = { k: b.k, m: b.m, ctrl: !!b.ctrl, shift: !!b.shift, alt: !!b.alt, meta: !!b.meta };
     }
     active = !!cfg.active;
+    pttRelease();
     sync();
   });
   ipcMain.handle('hotkeys:record', () => new Promise((resolve) => {

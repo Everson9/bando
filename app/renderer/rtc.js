@@ -423,6 +423,7 @@ export class VoiceEngine extends EventTarget {
 
   async leave() {
     if (!this.roomId) return;
+    clearTimeout(this.pttTimer); this.pttDown = false;
     this.socket.emit('voice:leave', {}, () => {});
     for (const id of [...this.peers.keys()]) this.#dropPeer(id);
     for (const id of [...this.sfuStreams.keys()]) this.unwatchSfu(id);
