@@ -90,6 +90,11 @@ app.whenReady().then(async () => {
   await wait(800);
   await shot(A, '04-chat.png');
 
+  if (process.env.SFU) { // force B to watch through the SFU
+    await js(B, `localStorage.setItem('bando.p2pViewers', '0'); location.reload();`).catch(() => {});
+    await wait(4000);
+    await js(B, `window.__sfuDebug = true;`);
+  }
   // voice: both join "Resenha" (A without AI denoise so the fake beep isn't scrubbed; gate stays on)
   await js(A, `window.__bando.engine.settings.noise = 'off'; window.__bando.engine.settings.gate = true;`);
   await js(A, `[...document.querySelectorAll('[data-v]')][0].click();`);
@@ -100,6 +105,8 @@ app.whenReady().then(async () => {
   const audioDiag = `const out=[]; for (const p of window.__bando.engine.peers.values()) { const st = await p.pc.getStats(); let inA=0, outA=0; st.forEach(s => { if (s.type==='inbound-rtp' && s.kind==='audio') inA += s.bytesReceived; if (s.type==='outbound-rtp' && s.kind==='audio') outA += s.bytesSent; }); out.push({ conn: p.pc.connectionState, sig: p.pc.signalingState, inAudioKB: Math.round(inA/1024), outAudioKB: Math.round(outA/1024), els: p.audioEls.size, paused: [...p.audioEls.values()].map(e=>e.paused), muted: [...p.audioEls.values()].map(e=>e.muted) }); } return out;`;
   const lr = `const p = [...window.__bando.engine.peers.values()][0]; const st = [...p.streams.values()].find(x => x.getAudioTracks().length); const ctx = new AudioContext(); const src = ctx.createMediaStreamSource(st); const sp = ctx.createChannelSplitter(2); src.connect(sp); const an = [0,1].map(i => { const a = ctx.createAnalyser(); a.fftSize = 2048; sp.connect(a, i); return a; }); const tot=[0,0]; for (let k=0;k<20;k++){ await new Promise(r=>setTimeout(r,100)); an.forEach((a,i)=>{ const b=new Float32Array(2048); a.getFloatTimeDomainData(b); let s=0; for (const v of b) s+=v*v; tot[i]+=Math.sqrt(s/2048); }); } ctx.close(); return { left: +(tot[0]/20).toFixed(4), right: +(tot[1]/20).toFixed(4), channels: st.getAudioTracks()[0].getSettings().channelCount };`;
   console.log('B hears A (L/R):', JSON.stringify(await js(B, lr)));
+  const vol = `const e = window.__bando.engine; const p = [...e.peers.values()][0]; e.setUserVolume(p.userId, 0); const at0 = [...p.audioEls.values()].map(x => x.volume); e.setUserVolume(p.userId, 1); return { userId: !!p.userId, volumesAt0: at0 };`;
+  console.log('VOLUME B->A:', JSON.stringify(await js(B, vol)), 'A->B:', JSON.stringify(await js(A, vol)));
   console.log('AUDIO A:', JSON.stringify(await js(A, audioDiag)));
   console.log('AUDIO B:', JSON.stringify(await js(B, audioDiag)));
   console.log('mic chain:', JSON.stringify(await js(A, `const e = window.__bando.engine; return { processed: !!e.mic?.release && e.mic.getAudioTracks()[0]?.label === '', wasmKB: Math.round((e.rnnoiseWasm?.byteLength || 0) / 1024), ctx: e.procCtx?.state, rate: e.procCtx?.sampleRate, noise: e.settings.noise, gate: e.settings.gate }`)));
@@ -121,6 +128,9 @@ app.whenReady().then(async () => {
   await js(B, `document.querySelector('[data-act="watch"]').click()`);
   await wait(8000);
   await shot(B, '08-viewer-live.png');
+  console.log('VIEWER path:', JSON.stringify(await js(B, `const e = window.__bando.engine; const v = document.querySelector('.tile video'); const q = v?.getVideoPlaybackQuality?.(); return { sfuStreams: [...e.sfuStreams.values()].map(x => ({ pending: x.pending, tracks: x.stream?.getTracks().map(t => t.kind + ':' + t.readyState) })), watchState: e.watchState, video: v ? { w: v.videoWidth, h: v.videoHeight, frames: q?.totalVideoFrames } : null }`)));
+  if (process.env.SFU) { await wait(10000); console.log('VIEWER +10s:', JSON.stringify(await js(B, `const e = window.__bando.engine; const v = document.querySelector('.tile video'); const q = v?.getVideoPlaybackQuality?.(); return { sfu: [...e.sfuStreams.values()].map(x => ({ pending: x.pending, tracks: x.stream?.getTracks().map(t => t.kind + ':' + t.readyState + ':' + t.muted) })), pc: e.sfu?.pc?.connectionState, ice: e.sfu?.pc?.iceConnectionState, video: v ? { w: v.videoWidth, h: v.videoHeight, frames: q?.totalVideoFrames, src: !!v.srcObject } : null }`))); await shot(B, '08c-viewer-sfu.png'); }
+  console.log('SHARER sfu:', JSON.stringify(await js(A, `const e = window.__bando.engine; return e.sfuScreen ? { session: e.sfuScreen.session.slice(0, 8), video: e.sfuScreen.video } : null`)));
   const outAfter = await js(A, `let n=0; for (const p of window.__bando.engine.peers.values()) { const st = await p.pc.getStats(); st.forEach(s => { if (s.type==='outbound-rtp' && s.kind==='video' && s.frameWidth >= 1280) n += s.framesEncoded || 0; }); } return n;`);
   console.log('screen frames encoded before watch:', outBefore, 'after watch:', outAfter);
   await shot(A, '09-sharer.png');

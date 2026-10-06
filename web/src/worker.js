@@ -242,7 +242,8 @@ export class Hub extends DurableObject {
     const r = await fetch(base + route[1], {
       method: route[0],
       headers: { authorization: `Bearer ${this.env.SFU_APP_TOKEN}`, 'content-type': 'application/json' },
-      body: JSON.stringify(body || {}),
+      // sessions/new rejects an empty JSON object; it wants no body at all.
+      body: op === 'new' ? undefined : JSON.stringify(body || {}),
     });
     const text = await r.text();
     return new Response(text, { status: r.status, headers: { 'content-type': 'application/json', ...cors } });

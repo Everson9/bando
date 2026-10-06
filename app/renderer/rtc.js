@@ -61,6 +61,23 @@ function preferH264(transceiver) {
   } catch {}
 }
 
+// Chromium forces software H.264 for anything it knows is a screen capture, which drops fps on
+// fast motion. Re-emitting the frames through a generated track (insertable streams) makes it a
+// plain video track, so the GPU encoder (Media Foundation: NVENC/AMF/QSV) can take it.
+function asGpuEncodableTrack(track) {
+  try {
+    if (typeof MediaStreamTrackProcessor !== 'function' || typeof MediaStreamTrackGenerator !== 'function') return track;
+    const proc = new MediaStreamTrackProcessor({ track, maxBufferSize: 2 });
+    const gen = new MediaStreamTrackGenerator({ kind: 'video' });
+    proc.readable.pipeTo(gen.writable).catch(() => {});
+    gen.contentHint = track.contentHint;
+    gen.source = track;
+    return gen;
+  } catch {
+    return track;
+  }
+}
+
 function applyScreenParams(params, pr) {
   const enc = params.encodings[0];
   enc.maxBitrate = pr.bitrate;
@@ -278,7 +295,7 @@ export class VoiceEngine extends EventTarget {
 
   #stopLocal() {
     this.mic?.release ? this.mic.release() : this.mic?.getTracks().forEach((t) => t.stop());
-    for (const s of [this.cam, this.screen]) s?.getTracks().forEach((t) => t.stop());
+    for (const s of [this.cam, this.screen, this.screen?.source]) s?.getTracks().forEach((t) => t.stop());
     this.mic = this.cam = this.screen = null;
     this.meters.clear();
     clearInterval(this.meterTimer);
@@ -464,7 +481,10 @@ export class VoiceEngine extends EventTarget {
     try { await vt.applyConstraints({ frameRate: { ideal: preset.fps, max: preset.fps }, width: { max: preset.width }, height: { max: preset.height } }); } catch {}
     vt.addEventListener('ended', () => this.stopScreen());
     if (this.screen) this.stopScreen(true);
-    this.screen = stream;
+    const gpu = this.settings.gpuLive === false ? vt : asGpuEncodableTrack(vt);
+    const out = gpu === vt ? stream : new MediaStream([gpu, ...stream.getAudioTracks()]);
+    out.source = stream; // original capture, stopped together
+    this.screen = out;
     for (const p of this.peers.values()) this.#addStream(p, stream, 'screen');
     this.#pushState();
     this.#emit('change');
@@ -475,6 +495,7 @@ export class VoiceEngine extends EventTarget {
     const stream = this.screen;
     this.screen = null;
     stream.getTracks().forEach((t) => t.stop());
+    stream.source?.getTracks().forEach((t) => t.stop());
     for (const p of this.peers.values()) this.#removeStream(p, 'screen');
     if (this.sfuScreen) { this.sfu?.close(this.sfuScreen.mids); this.sfuScreen = null; }
     if (!silent) { this.#pushState(); this.#emit('change'); }
@@ -508,7 +529,7 @@ export class VoiceEngine extends EventTarget {
     if (this.peers.has(socketId)) return this.peers.get(socketId);
     const pc = new RTCPeerConnection({ iceServers: this.iceServers || DEFAULT_ICE, bundlePolicy: 'max-bundle' });
     const p = {
-      pc, socketId, userId: null,
+      pc, socketId, userId: this.sidUser?.get(socketId) || null,
       polite: this.socket.id > socketId,
       makingOffer: false, ignoreOffer: false,
       streams: new Map(), audioEls: new Map(), senderStreams: new Map(), recvByStream: new Map(),
@@ -568,7 +589,10 @@ export class VoiceEngine extends EventTarget {
     for (const [streamId, el] of p.audioEls) el.volume = Math.max(0, Math.min(1, this.screenIds.has(streamId) ? live : mic));
   }
 
+  // Remember who is behind each socket even before the peer exists: voice:update can arrive
+  // before voice:peer-joined, and a peer without userId ignores the per-friend volume.
   bindUser(socketId, userId) {
+    (this.sidUser ||= new Map()).set(socketId, userId);
     const p = this.peers.get(socketId);
     if (p && p.userId !== userId) { p.userId = userId; this.#applyVolume(p); }
   }

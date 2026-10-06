@@ -62,6 +62,7 @@ export class SfuClient {
       const r = await this.api('tracks', this.sessionId, {
         tracks: names.map((n) => ({ location: 'remote', sessionId: remoteSessionId, trackName: n })),
       });
+      if (window.__sfuDebug) console.warn('SFU pull resp', JSON.stringify(r).slice(0, 400));
       const bad = (r?.tracks || []).find((t) => t.error);
       if (!r?.tracks || bad) throw new Error(bad?.error?.errorDescription || r?.errorDescription || 'pull falhou');
       const got = r.tracks.map((t) => ({ name: t.trackName, mid: t.mid, track: new Promise((res) => this.waiting.set(t.mid, res)) }));
@@ -70,6 +71,7 @@ export class SfuClient {
         const answer = await this.pc.createAnswer();
         await this.pc.setLocalDescription(answer);
         const rr = await this.api('renegotiate', this.sessionId, { sessionDescription: { type: 'answer', sdp: answer.sdp } });
+        if (window.__sfuDebug) console.warn('SFU reneg resp', JSON.stringify(rr).slice(0, 300), 'mids', JSON.stringify(this.pc.getTransceivers().map((t) => [t.mid, t.direction, t.receiver.track.kind])));
         if (rr?.errorCode) throw new Error(rr.errorDescription || 'renegociação falhou');
       }
       const timeout = new Promise((_, rej) => setTimeout(() => rej(new Error('SFU não entregou a live')), 15000));

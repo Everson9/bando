@@ -446,6 +446,11 @@ net.on('voice:update', ({ roomId, participants }) => {
       else if (via === 'sfu') { if (p.sfu && !engine.sfuStreams.has(p.screen)) pullSfu(p, p.screen); }
       else engine.setWatching(p.screen, S.watching.has(p.screen));
     }
+    // Sharer side: once P2P viewers fill up, pre-publish to the SFU so the next viewer starts instantly.
+    if (engine.screen && engine.sfuAvailable && !engine.sfuScreen) {
+      const mine = participants.filter((p) => p.socketId !== net.id && p.watch === engine.screen.id).length;
+      if (mine >= P2P_VIEWERS) engine.publishScreenToSfu();
+    }
     const live = new Set(participants.map((p) => p.screen).filter(Boolean));
     for (const id of [...S.watchVia.keys()]) if (!live.has(id)) stopWatching(id);
   }
