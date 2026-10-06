@@ -1,6 +1,6 @@
 {
   "name": "bando",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Bando: chat, voz e transmissao de tela pro seu grupo",
   "main": "app/main.js",
   "scripts": {

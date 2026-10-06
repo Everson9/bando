@@ -19,7 +19,8 @@ app.commandLine.appendSwitch('force-fieldtrials', 'WebRTC-Video-MinVideoBitrate/
 
 // One window only (unless running a test profile): opening the shortcut again just focuses it,
 // instead of leaving a hidden second instance that blocks the installer.
-if (!profile && !app.requestSingleInstanceLock()) app.quit();
+const gotLock = !!profile || app.requestSingleInstanceLock();
+if (!gotLock) app.quit();
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); } });
 
 let win = null;
@@ -63,6 +64,7 @@ function createWindow() {
 }
 
 app.whenReady().then(async () => {
+  if (!gotLock) return; // second copy: the first one was focused, nothing to open
   app.setAppUserModelId('com.bando.app');
 
   const ses = session.defaultSession;
