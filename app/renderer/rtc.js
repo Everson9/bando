@@ -153,8 +153,12 @@ export class VoiceEngine extends EventTarget {
     this.meterTimer = null;
 
     this.#watchDevices();
-    socket.on('voice:peer-joined', ({ socketId }) => this.roomId && this.#peer(socketId));
-    socket.on('voice:peer-left', ({ socketId }) => this.#dropPeer(socketId));
+    socket.on('voice:peer-joined', ({ socketId, userId }) => {
+      if (!this.roomId) return;
+      if (userId) this.bindUser(socketId, userId);
+      if (!this.#adopt(socketId, userId)) this.#peer(socketId);
+    });
+    socket.on('voice:peer-left', ({ socketId, reason }) => this.#peerLeft(socketId, reason));
     socket.on('rtc:signal', ({ from, data }) => this.#onSignal(from, data));
   }
 
@@ -570,6 +574,7 @@ export class VoiceEngine extends EventTarget {
     out.source = stream; // original capture, stopped together
     this.screen = out;
     for (const p of this.peers.values()) this.#addStream(p, out, 'screen');
+    window.bando.boost?.(true);
     this.#pushState();
     this.#emit('change');
   }
@@ -580,6 +585,7 @@ export class VoiceEngine extends EventTarget {
     this.screen = null;
     stream.getTracks().forEach((t) => t.stop());
     stream.source?.getTracks().forEach((t) => t.stop());
+    window.bando.boost?.(false);
     for (const p of this.peers.values()) this.#removeStream(p, 'screen');
     if (this.sfuScreen) { this.sfu?.close(this.sfuScreen.mids); this.sfuScreen = null; }
     if (!silent) { this.#pushState(); this.#emit('change'); }
@@ -618,6 +624,50 @@ export class VoiceEngine extends EventTarget {
     return this.sfuStreams.get(streamId)?.stream || this.peers.get(socketId)?.streams.get(streamId) || null;
   }
 
+  // ---------- surviving a server reconnect ----------
+  // The server (signaling) can restart (deploys) or a socket can blip, but voice/video flow
+  // directly between PCs. So we keep every RTCPeerConnection alive and, when the same friend shows
+  // up again with a new socket id, we re-key the existing connection instead of rebuilding it.
+  #adopt(newSid, userId) {
+    if (!userId || this.peers.has(newSid)) return false;
+    const p = [...this.peers.values()].find((x) => x.userId === userId && x.socketId !== newSid && x.pc.connectionState !== 'closed');
+    if (!p) return false;
+    const old = p.socketId;
+    clearTimeout(p.orphan); p.orphan = null;
+    this.peers.delete(old);
+    if (this.meters.has(old)) { this.meters.set(newSid, this.meters.get(old)); this.meters.delete(old); }
+    this.speaking.delete(old);
+    p.socketId = newSid;
+    p.polite = this.socket.id > newSid;
+    this.peers.set(newSid, p);
+    this.#emit('change');
+    return true;
+  }
+
+  #peerLeft(socketId, reason) {
+    const p = this.peers.get(socketId);
+    if (!p) return;
+    const alive = ['connected', 'connecting'].includes(p.pc.connectionState);
+    if (reason === 'leave' || !alive) return this.#dropPeer(socketId);
+    // Their socket dropped but the media link is up: give them 20 s to come back.
+    clearTimeout(p.orphan);
+    p.orphan = setTimeout(() => this.#dropPeer(p.socketId), 20000);
+  }
+
+  // Called by the app after the WebSocket reconnects while we're still in a call.
+  async resume() {
+    if (!this.roomId) return;
+    for (const p of this.peers.values()) { clearTimeout(p.orphan); p.orphan = setTimeout(() => this.#dropPeer(p.socketId), 20000); }
+    const res = await new Promise((r) => this.socket.emit('voice:join', { roomId: this.roomId, state: { muted: this.muted || !this.mic, deafened: this.deafened } }, r));
+    if (!res?.ok) { await this.leave(); throw new Error(res?.error || 'Caiu da call'); }
+    for (const x of res.peers) {
+      if (x.userId) this.bindUser(x.socketId, x.userId);
+      if (!this.#adopt(x.socketId, x.userId)) this.#peer(x.socketId);
+    }
+    this.#pushState(); // camera / live / watching / sfu info
+    this.#emit('change');
+  }
+
   // ---------- peers ----------
   #peer(socketId) {
     if (this.peers.has(socketId)) return this.peers.get(socketId);
@@ -629,7 +679,7 @@ export class VoiceEngine extends EventTarget {
       streams: new Map(), audioEls: new Map(), senderStreams: new Map(), recvByStream: new Map(),
     };
     this.peers.set(socketId, p);
-    const send = (data) => this.socket.emit('rtc:signal', { to: socketId, data });
+    const send = (data) => this.socket.emit('rtc:signal', { to: p.socketId, data }); // p.socketId: changes on re-key
 
     pc.onicecandidate = ({ candidate }) => candidate && send({ candidate });
     pc.onnegotiationneeded = async () => {
@@ -761,6 +811,7 @@ export class VoiceEngine extends EventTarget {
 
   async #onSignal(from, { description, candidate, sfuNeed }) {
     if (!this.roomId) return;
+    if (!this.peers.has(from)) this.#adopt(from, this.sidUser?.get(from));
     if (sfuNeed) return this.publishScreenToSfu();
     const p = this.#peer(from);
     const pc = p.pc;
@@ -787,6 +838,7 @@ export class VoiceEngine extends EventTarget {
   #dropPeer(socketId) {
     const p = this.peers.get(socketId);
     if (!p) return;
+    clearTimeout(p.orphan);
     for (const el of p.audioEls.values()) { el.srcObject = null; }
     p.pc.close();
     this.peers.delete(socketId);

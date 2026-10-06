@@ -13,7 +13,11 @@ app.commandLine.appendSwitch('enable-features', [
   'MediaFoundationH264Encoding', 'MediaFoundationH264CbpEncoding', 'UseMediaFoundationVideoEncodeAcceleratorForH264',
   'RtcHardwareVideoEncoding', 'MediaFoundationVideoEncodeAccelerator', 'PlatformH264Encoder',
 ].join(','));
-app.commandLine.appendSwitch('disable-features', 'HardwareMediaKeyHandling,MediaSessionService,SpareRendererForSitePerProcess,WebRtcScreenshareSwEncoding');
+app.commandLine.appendSwitch('disable-features', 'HardwareMediaKeyHandling,MediaSessionService,SpareRendererForSitePerProcess,WebRtcScreenshareSwEncoding,CalculateNativeWinOcclusion');
+// A game covering the window must not throttle capture/encode of the live.
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
+app.commandLine.appendSwitch('disable-background-timer-throttling');
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required'); // radio player
 app.commandLine.appendSwitch('force-fieldtrials', 'WebRTC-Video-MinVideoBitrate/Enabled,br:1000kbps/');
 
@@ -108,6 +112,13 @@ ipcMain.handle('screen:sources', async () => {
 });
 
 ipcMain.handle('screen:select', (_, sel) => { pendingSource = sel; });
+
+// While live, ask Windows for a bit more CPU priority so the game doesn't starve capture/encode.
+ipcMain.on('perf:boost', (_, on) => {
+  const os = require('os');
+  const level = on ? os.constants.priority.PRIORITY_ABOVE_NORMAL : os.constants.priority.PRIORITY_NORMAL;
+  for (const m of app.getAppMetrics()) { try { os.setPriority(m.pid, level); } catch {} }
+});
 // navigator.clipboard is blocked in the sandboxed renderer; copy through the main process.
 ipcMain.handle('clip:write', (_, text) => { clipboard.writeText(String(text).slice(0, 10000)); return true; });
 
@@ -167,7 +178,7 @@ function setupUpdater() {
   updater.on('error', (e) => sendUpdate({ status: 'error', error: String(e?.message || e).slice(0, 160) }));
   const check = () => updater.checkForUpdates().catch(() => {});
   setTimeout(check, 8000);
-  setInterval(check, 4 * 60 * 60 * 1000);
+  setInterval(check, 20 * 60 * 1000);
 }
 ipcMain.handle('update:state', () => updateState);
 ipcMain.handle('update:check', async () => {

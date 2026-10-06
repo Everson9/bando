@@ -74,7 +74,7 @@ export default {
     const url = new URL(req.url);
     if (req.method === 'OPTIONS') return new Response(null, { headers: cors });
 
-    if (url.pathname === '/ws' || url.pathname === '/upload' || url.pathname === '/api/turn' || url.pathname === '/api/sfu') {
+    if (url.pathname === '/ws' || url.pathname === '/upload' || url.pathname === '/api/turn' || url.pathname === '/api/sfu' || url.pathname === '/api/release') {
       return env.HUB.get(env.HUB.idFromName('main')).fetch(req);
     }
 
@@ -287,6 +287,13 @@ export class Hub extends DurableObject {
     if (url.pathname === '/upload') return this.upload(req);
     if (url.pathname === '/api/turn') return this.turn(req);
     if (url.pathname === '/api/sfu') return this.sfu(req);
+    if (url.pathname === '/api/release') {
+      // Called by scripts/publicar.js right after a release goes up.
+      if (req.method !== 'POST' || !this.env.RELEASE_KEY || req.headers.get('x-release-key') !== this.env.RELEASE_KEY) return json({ ok: false }, 403);
+      const { version, platform } = await req.json().catch(() => ({}));
+      this.toAll('app:release', { version: String(version || '').slice(0, 16), platform: platform === 'mac' ? 'mac' : 'win' });
+      return json({ ok: true, notified: this.onlineIds().length });
+    }
     if (req.headers.get('upgrade') !== 'websocket') return new Response('expected websocket', { status: 426 });
     const pair = new WebSocketPair();
     this.ctx.acceptWebSocket(pair[1]);
@@ -376,7 +383,11 @@ export class Hub extends DurableObject {
     }
   }
 
-  async webSocketClose(ws) { this.disconnect(ws); }
+  async webSocketClose(ws, code) {
+    this.disconnect(ws);
+    // Complete the close handshake, or the client sits in CLOSING and never reconnects.
+    try { ws.close(code === 1005 || code === 1006 ? 1000 : code, 'bye'); } catch {}
+  }
   async webSocketError(ws) { this.disconnect(ws); }
 
   disconnect(ws) {
@@ -387,10 +398,10 @@ export class Hub extends DurableObject {
     if (att.userId && !this.isOnline(att.userId)) this.toAll('presence', { userId: att.userId, online: false });
   }
 
-  leftVoice(sid, roomId) {
+  leftVoice(sid, roomId, reason = 'drop') {
     this.broadcastVoice(roomId);
     if (!this.voiceList(roomId).length && this.musicGet(roomId).current) this.musicSet(roomId, { queue: [], current: null });
-    for (const p of this.voiceList(roomId)) this.toSid(p.socketId, 'voice:peer-left', { socketId: sid });
+    for (const p of this.voiceList(roomId)) this.toSid(p.socketId, 'voice:peer-left', { socketId: sid, reason });
   }
 
   bootstrap(me, ws) {
@@ -738,7 +749,7 @@ export class Hub extends DurableObject {
       'voice:leave': H(function ({ ws, att }) {
         if (!att.voice) return;
         this.setAtt(ws, { voice: null });
-        this.leftVoice(att.sid, att.voice.roomId);
+        this.leftVoice(att.sid, att.voice.roomId, 'leave');
       }),
 
       'voice:state': H(function ({ ws, att, d }) {

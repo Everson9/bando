@@ -45,7 +45,7 @@ function mk(name, x) {
   w.webContents.on('console-message', (_e, level, msg) => { if (level >= 2) console.log(`[${name}]`, msg); });
   return w;
 }
-const js = (w, code) => w.webContents.executeJavaScript(`(async () => { ${code} })()`);
+const js = (w, code) => w.webContents.executeJavaScript(`(async () => { ${code} })()`).catch((e) => { console.log('JS FAIL on', w === global.__A ? 'A' : 'B', ':', code.slice(0, 120).replace(/\s+/g, ' ')); throw e; });
 async function shot(w, file) {
   await wait(400);
   const img = await w.webContents.capturePage();
@@ -57,7 +57,7 @@ const click = (sel) => `document.querySelector(${JSON.stringify(sel)}).click();`
 
 app.whenReady().then(async () => {
   const sfx = Date.now().toString(36).slice(-5);
-  const A = mk('A', 0), B = mk('B', 640);
+  const A = mk('A', 0), B = mk('B', 640); global.__A = A;
   await wait(2500);
   await shot(A, '01-auth.png');
 
@@ -111,6 +111,14 @@ app.whenReady().then(async () => {
   console.log('VOLUME B->A:', JSON.stringify(await js(B, vol)), 'A->B:', JSON.stringify(await js(A, vol)));
   console.log('AUDIO A:', JSON.stringify(await js(A, audioDiag)));
   console.log('AUDIO B:', JSON.stringify(await js(B, audioDiag)));
+  // server link drops (deploy/blip): the call must keep going on the same peer connection
+  await js(B, `window.__pcRef = [...window.__bando.engine.peers.values()][0].pc; window.__inBefore = 0; (await window.__pcRef.getStats()).forEach(s => { if (s.type === 'inbound-rtp' && s.kind === 'audio') window.__inBefore = s.bytesReceived; }); return 1;`);
+  await js(B, `window.__raw = []; const ws = window.__bandoNet.ws; const orig = ws.onmessage; ws.onmessage = (e) => { window.__raw.push(String(e.data).slice(0, 70)); orig(e); }; return 1;`);
+  await js(A, `window.__rawA = []; return 1;`);
+  await js(B, `window.__vu = []; window.__bandoNet.on('voice:update', (d) => window.__vu.push(d.participants.length + '@' + (Date.now() % 100000))); window.__bandoNet.on('voice:peer-joined', () => window.__vu.push('joined@' + (Date.now() % 100000))); return 1;`);
+  await js(A, `window.__bandoNet.ws.close(); return 1;`);
+  await wait(6000);
+  console.log('RECONNECT:', JSON.stringify(await js(B, `const e = window.__bando.engine; const p = [...e.peers.values()]; let inNow = 0; (await p[0].pc.getStats()).forEach(s => { if (s.type === 'inbound-rtp' && s.kind === 'audio') inNow = s.bytesReceived; }); return { peers: p.length, samePc: p[0].pc === window.__pcRef, conn: p[0].pc.connectionState, audioKBsince: Math.round((inNow - window.__inBefore) / 1024), inRoom: (window.__bando.S.voice[e.roomId] || []).length };`)), 'B raw:', JSON.stringify(await js(B, `return window.__raw.filter(x => !x.includes('"ack"'))`)), 'B ws state:', await js(B, `return window.__bandoNet.ws.readyState + ' connected=' + window.__bandoNet.connected`), 'B list:', JSON.stringify(await js(B, `const e = window.__bando.engine; return (window.__bando.S.voice[e.roomId] || []).map(p => p.socketId)`)), 'A:', JSON.stringify(await js(A, `const e = window.__bando.engine; return { room: !!e.roomId, net: window.__bandoNet.connected, me: window.__bandoNet.id, list: (window.__bando.S.voice[e.roomId] || []).map(p => p.socketId), peers: [...e.peers.keys()] }`)));
   console.log('mic chain:', JSON.stringify(await js(A, `const e = window.__bando.engine; return { processed: !!e.mic?.release && e.mic.getAudioTracks()[0]?.label === '', wasmKB: Math.round((e.rnnoiseWasm?.byteLength || 0) / 1024), ctx: e.procCtx?.state, rate: e.procCtx?.sampleRate, noise: e.settings.noise, gate: e.settings.gate }`)));
 
   // Rádio: A queues a video; both should be playing it in sync

@@ -45,3 +45,14 @@ const metaFile = path.join(root, 'dist', 'latest.json');
 fs.writeFileSync(metaFile, JSON.stringify(meta));
 put('release/latest.json', metaFile, 'application/json');
 console.log('Publicado:', JSON.stringify(meta));
+// Tell every open app right now (popup "atualização pronta"), instead of waiting for their timer.
+const keyFile = path.join(root, 'scripts', '.release-key');
+if (fs.existsSync(keyFile)) {
+  for (const platform of only ? [only] : Object.keys(files).filter((p) => meta[p]?.version === version)) {
+    fetch('https://bando.ej061222.workers.dev/api/release', {
+      method: 'POST',
+      headers: { 'x-release-key': fs.readFileSync(keyFile, 'utf8').trim(), 'content-type': 'application/json' },
+      body: JSON.stringify({ version, platform }),
+    }).then((r) => r.json()).then((j) => console.log(`aviso ${platform}: ${j.notified ?? '?'} pessoa(s) online avisada(s)`)).catch(() => console.log('aviso falhou (o timer de 20 min cobre)'));
+  }
+}

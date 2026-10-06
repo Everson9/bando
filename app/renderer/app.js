@@ -323,11 +323,8 @@ net.on('connect', async () => {
   showAuth();
 });
 net.on('disconnect', () => {
-  setConn('reconectando…', true);
-  if (engine.roomId) {
-    S.rejoin = engine.roomId;
-    engine.leave();
-  }
+  // Keep the call: voice/video go PC-to-PC; only the server link is reconnecting.
+  setConn(engine.roomId ? 'reconectando ao servidor… (a call continua)' : 'reconectando…', true);
 });
 setTimeout(() => { if (!net.connected && !S.booted) setConn('conectando ao servidor…', true); }, 1500);
 
@@ -383,7 +380,7 @@ function applyBootstrap(res) {
   $('#app').hidden = false;
   S.booted = true;
   mark('rail', 'sidebar', 'voicepanel', 'user', 'main', 'members');
-  if (S.rejoin) { const r = S.rejoin; S.rejoin = null; joinVoice(r, { quiet: true }); }
+  if (engine.roomId) engine.resume().then(() => { loadMusic(engine.roomId); mark('main', 'sidebar', 'voicepanel', 'stage'); }).catch((e) => toast(e.message, true));
 }
 
 // ---------- server events ----------
@@ -724,7 +721,7 @@ function renderVoicePanel() {
       </div>
       <button class="icon-btn on" data-leave title="Desconectar">${icon('hang')}</button>
     </div>
-    ${music.state?.current ? `<div class="vp-music" title="${esc(music.state.current.title)}">${icon('music')}<span>${esc(music.state.current.title)}</span></div>` : ''}
+    ${music.state?.current ? `<div class="vp-music" title="${esc(music.state.current.title)} · pedido por ${esc(music.state.current.by)}">${icon('music')}<span>${esc(music.state.current.title)}</span><small>· ${esc(music.state.current.by)}</small></div>` : ''}
     <div class="vp-actions">
       <button class="btn ${engine.cam ? 'active' : ''}" data-cam>${icon(engine.cam ? 'video' : 'videoOff')}Câmera</button>
       <button class="btn ${engine.screen ? 'active' : ''}" data-screen>${icon('screen')}${engine.screen ? 'Live' : 'Tela'}</button>
@@ -750,6 +747,11 @@ function renderUserPanel() {
     <button class="icon-btn" data-settings title="Configurações">${icon('gear')}</button>`;
   $('[data-mute]', el).onclick = toggleMute;
   $('[data-deaf]', el).onclick = toggleDeafen;
+  const av = $('.avatar', el);
+  av.style.cursor = 'pointer'; av.title = 'Seu perfil (foto, nome, cor)';
+  av.onclick = () => openSettings('conta');
+  $('.who', el).style.cursor = 'pointer';
+  $('.who', el).onclick = () => openSettings('conta');
   $('[data-settings]', el).onclick = () => openSettings();
 }
 
@@ -1940,6 +1942,14 @@ window.addEventListener('message', (e) => {
 });
 net.on('music:update', ({ roomId, state, now }) => {
   if (roomId !== engine.roomId) return;
+  // Announce changes to everyone in the call: new song playing, someone queued something.
+  const before = music.state;
+  if (before) {
+    const cur = state.current;
+    if (cur && cur.key !== before.current?.key) toast(`🎵 Tocando: ${cur.title} · pedido por ${cur.by}`);
+    const old = new Set((before.queue || []).map((q) => q.key));
+    for (const q of state.queue || []) if (!old.has(q.key) && q.by !== S.me.name) toast(`🎵 ${q.by} pôs na fila: ${q.title}`);
+  }
   music.offset = now - Date.now();
   music.state = state;
   syncMusic();
@@ -2409,7 +2419,7 @@ function tabAccount(body) {
     <h2>Minha conta</h2>
     <div class="row">
       <button class="avatar" data-av style="width:80px;height:80px;font-size:32px;background:${S.me.avatar ? 'transparent' : esc(color)}">${S.me.avatar ? `<img src="${esc(S.server + S.me.avatar)}" alt="">` : esc(initials(S.me.name))}</button>
-      <div><b style="font-size:22px">${esc(S.me.name)}</b><br><span class="muted">@${esc(S.me.username || '')}</span><br><small class="muted">Clique na foto pra trocar</small></div>
+      <div><b style="font-size:22px">${esc(S.me.name)}</b><br><span class="muted">@${esc(S.me.username || '')}</span><br><button class="btn small-btn" data-av2>${icon('plus')}${S.me.avatar ? 'Trocar foto' : 'Pôr foto'}</button></div>
     </div>
     <label class="field"><span>Nome de exibição</span><input data-name maxlength="32" value="${esc(S.me.name)}"></label>
     <label class="field"><span>Status</span><input data-status maxlength="80" placeholder="Jogando, estudando, dormindo…" value="${esc(S.me.status || '')}"></label>
@@ -2423,12 +2433,23 @@ function tabAccount(body) {
     $$('[data-color]', body).forEach((x) => x.classList.toggle('on', x === b));
     if (!S.me.avatar && !avatarUrl) $('[data-av]', body).style.background = color;
   }));
-  $('[data-av]', body).onclick = async () => {
+  // Photo saves on its own (no need to hit Salvar): pick → upload → profile updated for everyone.
+  const pickAvatar = async () => {
     const f = await pickImage();
     if (!f) return;
-    try { avatarUrl = (await uploadFile(f)).url; const b = $('[data-av]', body); b.style.background = 'transparent'; b.innerHTML = `<img src="${esc(S.server + avatarUrl)}" alt="">`; }
-    catch (e) { toast(e.message, true); }
+    if (f.size > 5 * 1024 * 1024) return toast('Foto grande demais (máx. 5 MB)', true);
+    try {
+      avatarUrl = (await uploadFile(f)).url;
+      const r = await net.request('profile:update', { avatar: avatarUrl });
+      if (!r.ok) throw new Error(r.error || 'Não salvou');
+      S.me = r.me; S.users.set(r.me.id, r.me);
+      toast('Foto atualizada');
+      mark('user', 'members', 'sidebar');
+      tabAccount(body);
+    } catch (e) { toast(e.message, true); }
   };
+  $('[data-av]', body).onclick = pickAvatar;
+  $('[data-av2]', body).onclick = pickAvatar;
   const rm = $('[data-rmav]', body);
   if (rm) rm.onclick = async () => { await net.request('profile:update', { avatar: null }); toast('Foto removida'); tabAccount(body); };
   $('[data-save]', body).onclick = async () => {
@@ -2576,29 +2597,40 @@ const newer = (a, b) => {
 let update = { status: 'manual' };
 // Popup: shown once per version when it's downloaded (or always, blocking, when this app is older
 // than the server's minimum). Mixed versions in one call can break newer features.
-let promptedFor = null;
+let snoozedUntil = 0;
+const SNOOZE = 20 * 60 * 1000;
 function updatePrompt(force) {
-  const ready = update.status === 'ready';
+  const ready = update.status === 'ready' || update.status === 'mac-new';
   const v = update.version || S.minVersion;
-  if (!force && (!ready || promptedFor === v)) return;
-  promptedFor = v;
+  if (!force && (!ready || Date.now() < snoozedUntil || $('.update-modal'))) return;
   $('.update-modal')?.closest('.overlay')?.remove();
   const mac = window.bando.platform === 'darwin';
   const m = modal(`
     <div class="update-modal">
       <div class="modal-head"><h2>${force ? 'Atualize pra continuar' : 'Atualização pronta'}</h2>
-        <p>${force ? `Sua versão (${esc(window.bando.version)}) não conversa mais com a dos seus amigos. Atualize pra entrar nas calls sem bug.` : `A versão ${esc(v)} já foi baixada. Atualiza agora pra todo mundo ficar igual na call: função nova entre duas pessoas pode bugar se uma estiver na versão antiga.`}</p></div>
+        <p>${force ? `Sua versão (${esc(window.bando.version)}) não conversa mais com a dos seus amigos. Atualize pra entrar nas calls sem bug.` : (mac ? `Saiu a versão ${esc(v)}. Baixe e instale por cima pra todo mundo ficar igual na call.` : `A versão ${esc(v)} já foi baixada. Atualiza agora pra todo mundo ficar igual na call: função nova entre duas pessoas pode bugar se uma estiver na versão antiga.`)}</p></div>
       <div class="modal-body">${!ready && !mac ? `<div class="row"><i class="spin"></i><span class="muted" data-uprog>Baixando atualização…</span></div>` : ''}</div>
       <div class="modal-foot">${force ? '' : '<button class="btn ghost" data-later>Depois</button>'}
         ${mac ? `<a class="btn primary" href="${esc(S.server)}/download/mac" target="_blank">Baixar versão nova</a>` : `<button class="btn primary" data-now ${ready ? '' : 'disabled'}>Atualizar agora (reinicia)</button>`}</div>
-    </div>`, { onClose: () => { if (force) setTimeout(() => updatePrompt(true), 50); } });
-  $('[data-later]', m.el)?.addEventListener('click', () => m.close());
+    </div>`, { onClose: () => { if (force) setTimeout(() => updatePrompt(true), 50); else if (Date.now() >= snoozedUntil) snoozedUntil = Date.now() + SNOOZE; } });
+  $('[data-later]', m.el)?.addEventListener('click', () => { snoozedUntil = Date.now() + SNOOZE; m.close(); });
   $('[data-now]', m.el)?.addEventListener('click', () => window.bando.update.install());
   if (!ready && !mac) window.bando.update.check?.();
 }
 
+// Server says a new version just went up: start downloading (Windows) / check (Mac) now.
+net.on('app:release', ({ version, platform }) => {
+  if (!newer(version, window.bando.version)) return;
+  if ((platform === 'mac') !== (window.bando.platform === 'darwin')) return;
+  snoozedUntil = 0;
+  if (window.bando.platform === 'darwin' || update.status === 'manual' || update.status === 'latest-manual') checkManualUpdate();
+  else window.bando.update.check();
+});
+// Re-show the popup every 20 min after "Depois" while an update is waiting.
+setInterval(() => { if (update.status === 'ready' || update.status === 'mac-new') updatePrompt(false); }, 60 * 1000);
+
 function renderUpdateBadge() {
-  if (update.status === 'ready') updatePrompt(newer(S.minVersion || '0.0.0', window.bando.version));
+  if (update.status === 'ready' || update.status === 'mac-new') updatePrompt(newer(S.minVersion || '0.0.0', window.bando.version));
   const prog = $('[data-uprog]');
   if (prog && update.status === 'downloading') prog.textContent = `Baixando atualização${update.percent ? ' · ' + update.percent + '%' : '…'}`;
   if (prog && update.status === 'ready') { const b = $('[data-now]'); if (b) b.disabled = false; prog.textContent = 'Pronta.'; }
@@ -2629,7 +2661,7 @@ async function checkManualUpdate() {
   } catch {}
 }
 setTimeout(checkManualUpdate, 5000);
-setInterval(checkManualUpdate, 6 * 60 * 60 * 1000);
+setInterval(checkManualUpdate, 20 * 60 * 1000);
 
 function renderUpdatePanel(box) {
   const st = update.status;

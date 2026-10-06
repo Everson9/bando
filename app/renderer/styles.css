@@ -482,6 +482,8 @@ svg.i { width: 20px; height: 20px; flex: none; stroke: currentColor; fill: none;
 .vp-music { display: flex; align-items: center; gap: 6px; margin-top: 6px; color: var(--accent); font-size: 13px; }
 .vp-music svg.i { width: 14px; height: 14px; }
 .vp-music span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vp-music small { color: var(--muted); white-space: nowrap; flex: none; }
+.small-btn { height: 30px; font-size: 14px; padding: 0 10px; margin-top: 6px; }
 
 /* ---------- picker, emotes, stickers, soundboard ---------- */
 .picker { position: fixed; z-index: 60; width: 360px; max-height: 440px; display: flex; flex-direction: column; gap: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-md); padding: 10px; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45); animation: menu-in 150ms var(--ease); }

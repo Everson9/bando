@@ -57,7 +57,7 @@ export class Net {
   }
 
   emit(t, d = {}, cb) {
-    if (!this.connected) { cb?.({ ok: false, error: 'sem conexão' }); return; }
+    if (!this.connected || this.ws.readyState !== 1) { cb?.({ ok: false, error: 'sem conexão' }); return; }
     const msg = { t, d };
     if (cb) { msg.a = ++this.seq; this.acks.set(msg.a, cb); }
     this.ws.send(JSON.stringify(msg));
