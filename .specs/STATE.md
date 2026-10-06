@@ -1,16 +1,16 @@
 # STATE
 
-## Onde parei (2026-10-06 ~03h30)
-- v0.2.2 publicada no Windows; Mac v0.2.2 em build (CI) → publicar com `publicar.js --only=mac --version=0.2.2` se o job de fundo não terminou.
-- Últimas entregas: live em VP8 + piso de banda pro VP8 + prioridade fps/resolução; download retomável; instalador fecha o app à força + instância única; soundboard, emotes, figurinhas, seletor de emoji, reações livres; comandos / com autocomplete; Rádio com busca por nome, fila editável; TURN e SFU ligados.
-- Dono vai testar a live de novo com amigo (VP8). Se ainda cair: pedir o selo "limitado: CPU/internet" do quadrado do próprio sharer.
-
-- 2026-10-06 04h: v0.2.4 (layout da call, painel da live, popup/versão mínima 0.2.3 no worker, botão Sons, contador de quem assiste). Transferência do repo hxdgDES/bando → Everson9 PEDIDA, aguardando Everson9 aceitar (e-mail, vale 1 dia); depois: `git remote set-url origin https://github.com/Everson9/bando.git` e trocar `-R hxdgDES/bando` por `Everson9/bando` nos comandos de CI.
+## Onde parei (2026-10-06 ~05h30)
+- v0.2.6 publicada (Windows; Mac via CI em Everson9/bando). Repo agora é **Everson9/bando** (privado); hxdgDES/bando arquivado. hxdgDES é colaborador (push) → `gh ... -R Everson9/bando` funciona com a conta ativa.
+- Servidor publicado com: fechamento correto do WebSocket, `/api/release` (aviso de versão nova, secret RELEASE_KEY + `scripts/.release-key` local), versão mínima 0.2.3, remoção de conexão duplicada na call.
+- Live: tela → canvas → H.264 na GPU (MediaFoundation) quando `mediaCapabilities.encodingInfo(webrtc).powerEfficient`; senão VP8 na CPU. Lab no PC do dono (jogo pesado): GPU ~53 fps vs CPU ~38 fps em 1080p. Continua mandando com a janela minimizada (watchdog).
+- Calls sobrevivem a queda do servidor: peers re-key por userId (#adopt), grace de 20 s.
+- Atualiza ao abrir (splash) — caminho "tem versão nova" ainda não visto rodando de verdade.
 
 ## Próximo passo
-1. Feedback da live em VP8 com jogo rodando.
-2. Domínio → ligar e-mail (patch pronto).
-3. Se CPU continuar limitando: módulo nativo de captura/encode na GPU (dias).
+1. Na próxima versão: conferir o splash "Atualizando…" ao abrir.
+2. Feedback da live em jogo na v0.2.6 (selo deve mostrar GPU).
+3. Domínio → e-mail.
 
 ## Decisões
 - Electron (não Tauri): screen share + áudio do PC confiáveis no Windows; ~335 MB RAM ocioso (medido).
