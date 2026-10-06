@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Política de Privacidade · Bando</title>
+  <meta name="description" content="O que o Bando guarda, por quê, com quem divide e como apagar." />
+  <link rel="icon" href="/icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #0E0F12; --panel: #15171C; --line: #2A2F3A;
+      --text: #EEF0F3; --muted: #A3AAB6; --accent: #C8F25A;
+      color-scheme: dark;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; }
+    body { background: var(--bg); color: var(--text); font: 600 18px/1.5 'Barlow Condensed', system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+    a { color: var(--accent); }
+    .wrap { max-width: 760px; margin: 0 auto; padding: 0 16px 80px; }
+    nav { display: flex; align-items: center; height: 72px; }
+    .logo { display: flex; align-items: center; gap: 10px; font-weight: 800; letter-spacing: 0.18em; color: var(--accent); font-size: 20px; text-decoration: none; }
+    .logo img { width: 34px; height: 34px; border-radius: 9px; }
+    h1 { font-size: clamp(40px, 7vw, 64px); line-height: 0.95; font-weight: 800; text-transform: uppercase; letter-spacing: -0.5px; margin: 32px 0 12px; }
+    .updated { color: var(--muted); margin: 0 0 32px; }
+    .short { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 24px; margin-bottom: 40px; }
+    .short h2 { margin-top: 0; }
+    h2 { font-size: 28px; font-weight: 800; margin: 40px 0 10px; }
+    p, li { color: var(--muted); }
+    b, strong { color: var(--text); font-weight: 700; }
+    ul { padding-left: 20px; }
+    li { margin-bottom: 6px; }
+    footer { border-top: 1px solid var(--line); margin-top: 56px; padding-top: 20px; color: var(--muted); font-size: 15px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <nav><a class="logo" href="/"><img src="/icon.png" alt="" />BANDO</a></nav>
+
+    <h1>Política de Privacidade</h1>
+    <p class="updated">Atualizada em 6 de outubro de 2026.</p>
+
+    <section class="short">
+      <h2>O resumo</h2>
+      <ul>
+        <li>Guardamos o mínimo pra o app funcionar: usuário, nome, foto, mensagens e arquivos que você manda.</li>
+        <li><b>Não pedimos e-mail, telefone nem documento.</b> Não vendemos dados e não mostramos anúncio.</li>
+        <li>Sua senha é guardada embaralhada: <b>ninguém do Bando consegue ver.</b></li>
+        <li>Voz, vídeo e live são criptografados e <b>não são gravados.</b></li>
+        <li>Mensagens não são criptografadas de ponta a ponta (igual Discord, diferente de WhatsApp).</li>
+        <li>Você baixa tudo o que é seu e exclui a conta quando quiser, dentro do app.</li>
+      </ul>
+    </section>
+
+    <h2>1. Quem cuida dos seus dados</h2>
+    <p>O Bando é um app independente, mantido pelo seu criador, que é o <b>controlador</b> dos dados nos termos da Lei Geral de Proteção de Dados (Lei 13.709/2018, LGPD). Pra falar sobre privacidade, use os botões em <b>Configurações → Minha conta → Privacidade e dados</b> ou fale com quem te convidou pro Bando.</p>
+
+    <h2>2. O que guardamos</h2>
+    <ul>
+      <li><b>Conta:</b> usuário, nome de exibição, cor, foto, status, data de criação e quando você aceitou esta política. A senha só como resultado embaralhado (PBKDF2 com sal único).</li>
+      <li><b>O que você manda:</b> mensagens, reações, anexos, emotes, figurinhas e sons que você sobe nos bandos.</li>
+      <li><b>Participação:</b> bandos em que você está, seu papel neles, conversas privadas abertas.</li>
+      <li><b>Login:</b> um código de sessão por PC, que vence depois de 60 dias sem usar.</li>
+      <li><b>Uso técnico:</b> versão do app e, enquanto você está conectado, seu endereço IP (pra limitar criação de contas em massa). O IP não fica salvo depois que você desconecta.</li>
+    </ul>
+    <p><b>Não guardamos:</b> áudio ou vídeo das calls e lives, o que aparece na sua tela, contatos, localização, nem nada fora do app.</p>
+
+    <h2>3. Pra que usamos</h2>
+    <ul>
+      <li>Fazer o app funcionar: entrar na conta, entregar mensagens, mostrar quem está online pros seus bandos e conectar calls. (Base legal: execução do serviço que você pediu, art. 7º, V.)</li>
+      <li>Segurança: travar tentativas de adivinhar senha ou código de convite, limitar contas em massa e uploads abusivos. (Base legal: legítimo interesse, art. 7º, IX.)</li>
+    </ul>
+    <p>Não usamos seus dados pra propaganda, perfil de consumo ou treinar inteligência artificial.</p>
+
+    <h2>4. Quem vê o quê</h2>
+    <ul>
+      <li><b>Membros do seu bando</b> veem seu perfil, se você está online, em que sala está e o que você manda ali.</li>
+      <li><b>Conversa privada:</b> só você e a outra pessoa.</li>
+      <li><b>Arquivos:</b> qualquer pessoa com o link exato do arquivo consegue abrir. O link é longo e aleatório, impossível de adivinhar, mas não repasse links de coisas privadas.</li>
+      <li>Pessoas sem bando em comum com você não veem seu perfil, nem se você está online.</li>
+    </ul>
+
+    <h2>5. Com quem dividimos</h2>
+    <ul>
+      <li><b>Cloudflare</b> (EUA): hospeda o servidor, o banco e os arquivos, e repassa voz e vídeo quando a conexão direta entre os PCs não é possível ou quando a live tem muita gente assistindo. Age como operadora: só processa pra fazer o serviço funcionar. Como os servidores podem ficar fora do Brasil, há transferência internacional de dados, feita com as garantias contratuais da Cloudflare (art. 33).</li>
+      <li><b>YouTube</b>: ao usar a Rádio do bando, a busca vai pro YouTube e o vídeo toca no player oficial dele, que segue a política do Google.</li>
+    </ul>
+    <p>Não vendemos nem alugamos dados pra ninguém. Só entregamos a uma autoridade se houver ordem judicial.</p>
+
+    <h2>6. Segurança</h2>
+    <ul>
+      <li>Toda conexão com o servidor é criptografada (HTTPS/WSS).</li>
+      <li>Voz, vídeo e live usam a criptografia do WebRTC (DTLS-SRTP). Em call direta, vão de um PC pro outro sem passar pelo servidor.</li>
+      <li>Mensagens e arquivos ficam no servidor, criptografados no disco pela Cloudflare. <b>Não são criptografados de ponta a ponta</b>: tecnicamente, quem administra o servidor teria como acessá-los. Não fazemos isso.</li>
+      <li>Trocar a senha desconecta a conta de todos os outros PCs.</li>
+    </ul>
+
+    <h2>7. Por quanto tempo</h2>
+    <ul>
+      <li>Conta e mensagens: até você apagar a mensagem ou excluir a conta.</li>
+      <li>Mensagem apagada: some na hora, com os arquivos dela.</li>
+      <li>Login parado: vence em 60 dias.</li>
+      <li>Registros técnicos da Cloudflare (por exemplo, falhas do servidor): alguns dias, só pra diagnóstico.</li>
+    </ul>
+
+    <h2>8. Seus direitos (art. 18 da LGPD)</h2>
+    <p>Tudo isso você faz sozinho, em <b>Configurações → Minha conta</b>:</p>
+    <ul>
+      <li><b>Ver e levar seus dados:</b> "Baixar meus dados" gera um arquivo com seu perfil, bandos e todas as suas mensagens.</li>
+      <li><b>Corrigir:</b> nome, foto, cor e status se editam a qualquer hora.</li>
+      <li><b>Excluir:</b> "Excluir minha conta" apaga perfil, foto, mensagens, arquivos e conversas privadas. Bandos que você criou passam pro próximo admin, ou pro membro mais antigo. Emotes, figurinhas e sons que você subiu num bando continuam com o bando; quem modera pode removê-los.</li>
+      <li><b>Encerrar logins:</b> "Sair dos outros PCs".</li>
+    </ul>
+    <p>Você também pode reclamar à Autoridade Nacional de Proteção de Dados (ANPD).</p>
+
+    <h2>9. Idade</h2>
+    <p>O Bando é pra quem tem <b>13 anos ou mais</b>. Se você tem menos de 18, use com o conhecimento de quem é responsável por você.</p>
+
+    <h2>10. Mudanças</h2>
+    <p>Se esta política mudar de um jeito que afete seus dados, avisamos dentro do app antes de valer.</p>
+
+    <footer><a href="/">Voltar pro Bando</a></footer>
+  </div>
+</body>
+</html>

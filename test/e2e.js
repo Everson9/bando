@@ -91,7 +91,7 @@ app.whenReady().then(async () => {
   await shot(A, '01-auth.png');
 
   for (const [w, u, n] of [[A, 'ana_' + sfx, 'Ana'], [B, 'beto_' + sfx, 'Beto']]) {
-    await js(w, `${type('[name=name]', n)} ${type('[name=username]', u)} ${type('[name=password]', 'senha123')} document.querySelector('#auth-form').requestSubmit();`);
+    await js(w, `${type('[name=name]', n)} ${type('[name=username]', u)} ${type('[name=password]', 'senha123')} document.querySelector('[name=terms]').checked = true; document.querySelector('#auth-form').requestSubmit();`);
   }
   await wait(2500);
   await shot(A, '02-home-empty.png');

@@ -410,6 +410,11 @@ svg.i { width: 20px; height: 20px; flex: none; stroke: currentColor; fill: none;
 .row { display: flex; align-items: center; gap: 12px; }
 .row.between { justify-content: space-between; }
 .muted { color: var(--muted); }
+.consent { display: flex; gap: 10px; align-items: flex-start; font-size: 15px; color: var(--muted); line-height: 1.4; cursor: pointer; }
+.consent input { accent-color: var(--accent); width: 18px; height: 18px; margin: 1px 0 0; flex: none; }
+.consent a, .privacy a { color: var(--text); }
+.privacy { display: flex; flex-direction: column; gap: 12px; }
+.privacy p { margin: 0; color: var(--muted); font-size: 15px; line-height: 1.4; }
 .small { font-size: 14px; }
 .toggle { position: relative; width: 44px; height: 26px; border-radius: 13px; background: var(--line); flex: none; }
 .toggle::after { content: ''; position: absolute; left: 3px; top: 3px; width: 20px; height: 20px; border-radius: 50%; background: var(--text); transition: transform 160ms var(--ease); }

@@ -367,8 +367,13 @@ $$('.auth-tabs button').forEach((b) => (b.onclick = () => {
   $$('[data-only=register]').forEach((x) => (x.hidden = authMode !== 'register'));
   $('#auth-submit').textContent = authMode === 'register' ? 'Criar conta e entrar' : 'Entrar';
   $('[name=password]').autocomplete = authMode === 'register' ? 'new-password' : 'current-password';
+  // Old accounts may have 6-7 character passwords: the 8+ rule is only for new ones.
+  $('[name=password]').minLength = authMode === 'register' ? 8 : 1;
+  $('[name=password]').placeholder = authMode === 'register' ? '8+ caracteres' : 'Sua senha';
   $('#auth-error').textContent = '';
 }));
+
+$('[data-privacy]').onclick = (e) => { e.preventDefault(); window.open(S.server + '/privacidade'); };
 
 $('#auth-form').onsubmit = async (e) => {
   e.preventDefault();
@@ -379,10 +384,11 @@ $('#auth-form').onsubmit = async (e) => {
     location.reload();
     return;
   }
+  if (authMode === 'register' && !f.get('terms')) { $('#auth-error').textContent = 'Marque que leu a Política de Privacidade pra criar a conta'; return; }
   const btn = $('#auth-submit');
   btn.disabled = true;
   const res = await net.request(authMode === 'register' ? 'auth:register' : 'auth:login', {
-    username: f.get('username'), password: f.get('password'), name: f.get('name'), v: window.bando.version,
+    username: f.get('username'), password: f.get('password'), name: f.get('name'), terms: authMode === 'register', v: window.bando.version,
   });
   btn.disabled = false;
   if (!res.ok) { $('#auth-error').textContent = res.error || 'Não deu certo'; return; }
@@ -443,6 +449,19 @@ net.on('guild:member', ({ guildId, user: u, joined }) => {
   if (joined && !g.members.includes(u.id)) g.members.push(u.id);
   if (!joined) g.members = g.members.filter((m) => m !== u.id);
   mark('members');
+});
+// The other side deleted their account: the conversation is gone.
+net.on('dm:delete', ({ dmId }) => {
+  if (!S.dms.delete(dmId)) return;
+  if (engine.roomId === dmId) leaveVoice();
+  if (S.view.g === 'home' && S.view.c === dmId) go('home');
+  mark('sidebar', 'main');
+});
+// Signed out from another PC (password changed, "sair dos outros PCs", account deleted).
+net.on('auth:ended', async () => {
+  S.token = null; LS.del('token');
+  await leaveVoice();
+  location.reload();
 });
 net.on('dm:new', ({ dm, user: u }) => {
   S.users.set(u.id, u);
@@ -2714,7 +2733,14 @@ function tabAccount(body) {
     <div class="row">${S.me.avatar ? '<button class="btn ghost" data-rmav>Remover foto</button>' : ''}<button class="btn primary" data-save>Salvar</button></div>
     <hr style="border:0;border-top:1px solid var(--line);width:100%">
     <span class="label">Trocar senha</span>
-    <div class="row"><input class="input" type="password" data-cur placeholder="Senha atual" style="flex:1"><input class="input" type="password" data-next placeholder="Senha nova" style="flex:1"><button class="btn" data-pw>Trocar</button></div>`;
+    <div class="row"><input class="input" type="password" data-cur placeholder="Senha atual" style="flex:1"><input class="input" type="password" data-next placeholder="Senha nova (8+)" style="flex:1"><button class="btn" data-pw>Trocar</button></div>
+    <small class="muted">Trocar a senha desconecta a conta dos outros PCs.</small>
+    <hr style="border:0;border-top:1px solid var(--line);width:100%">
+    <div class="privacy">
+      <span class="label">Privacidade e dados</span>
+      <p>Senha guardada embaralhada (nem o Bando vê). Voz e vídeo criptografados. Mensagens e arquivos ficam no servidor pra você ver o histórico em qualquer PC. <a href="#" data-policy>Ler a Política de Privacidade</a></p>
+      <div class="row" style="flex-wrap:wrap"><button class="btn" data-export>Baixar meus dados</button><button class="btn" data-others>Sair dos outros PCs</button><button class="btn danger" data-delacc>Excluir minha conta</button></div>
+    </div>`;
   $$('[data-color]', body).forEach((b) => (b.onclick = () => {
     color = b.dataset.color;
     $$('[data-color]', body).forEach((x) => x.classList.toggle('on', x === b));
@@ -2744,6 +2770,36 @@ function tabAccount(body) {
     if (avatarUrl) payload.avatar = avatarUrl;
     const r = await net.request('profile:update', payload);
     if (r.ok) { S.me = r.me; S.users.set(r.me.id, r.me); toast('Perfil salvo'); mark('user', 'members', 'sidebar'); }
+  };
+  $('[data-policy]', body).onclick = (e) => { e.preventDefault(); window.open(S.server + '/privacidade'); };
+  $('[data-export]', body).onclick = async () => {
+    try {
+      const r = await fetch(S.server + '/api/export', { headers: { 'x-token': S.token } });
+      if (!r.ok) throw new Error('Não deu pra gerar agora');
+      const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(await r.blob()), download: `bando-meus-dados-${S.me.username || 'conta'}.json` });
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+    } catch (e) { toast(e.message, true); }
+  };
+  $('[data-others]', body).onclick = async () => {
+    const r = await net.request('auth:logout-others', {});
+    toast(r.ok ? (r.n ? `Desconectado de ${r.n} ${r.n === 1 ? 'outro PC' : 'outros PCs'}` : 'Nenhum outro PC conectado') : r.error || 'Não deu certo', !r.ok);
+  };
+  $('[data-delacc]', body).onclick = () => {
+    const m = modal(`
+      <div class="modal-head"><h2>Excluir sua conta?</h2><p>Some: seu perfil, foto, todas as suas mensagens e arquivos, e suas conversas privadas. Bandos que você criou passam pro próximo admin (ou membro mais antigo); se só tem você, o bando é apagado. Não dá pra desfazer.</p></div>
+      <label class="field"><span>Digite sua senha pra confirmar</span><input type="password" data-delpw autocomplete="current-password"></label>
+      <p class="form-error" data-delerr role="alert"></p>
+      <div class="modal-foot"><button class="btn ghost" data-x>Cancelar</button><button class="btn danger" data-ok>Excluir para sempre</button></div>`);
+    $('[data-x]', m.el).onclick = () => m.close();
+    $('[data-ok]', m.el).onclick = async (e) => {
+      e.target.disabled = true;
+      const r = await net.request('auth:delete', { password: $('[data-delpw]', m.el).value });
+      if (!r.ok) { e.target.disabled = false; $('[data-delerr]', m.el).textContent = r.error || 'Não deu certo'; return; }
+      await leaveVoice();
+      S.token = null; LS.del('token');
+      location.reload();
+    };
   };
   $('[data-pw]', body).onclick = async () => {
     const r = await net.request('auth:password', { current: $('[data-cur]', body).value, next: $('[data-next]', body).value });

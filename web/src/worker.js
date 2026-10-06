@@ -12,6 +12,9 @@ const MIN_APP_VERSION = '0.2.3';
 const MAX_UPLOAD = 25 * 1024 * 1024;
 const DAILY_UPLOAD = 500 * 1024 * 1024;
 const PAGE = 60;
+// A login is valid while used: 60 days without opening the app and it has to sign in again.
+const SESSION_TTL = 60 * 86400000;
+const MIN_PASSWORD = 8;
 const MIME = {
   png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
   mp4: 'video/mp4', webm: 'video/webm', mp3: 'audio/mpeg', ogg: 'audio/ogg', pdf: 'application/pdf', txt: 'text/plain; charset=utf-8',
@@ -75,7 +78,7 @@ export default {
     const url = new URL(req.url);
     if (req.method === 'OPTIONS') return new Response(null, { headers: cors });
 
-    if (url.pathname === '/ws' || url.pathname === '/upload' || url.pathname === '/api/turn' || url.pathname === '/api/sfu' || url.pathname === '/api/release') {
+    if (url.pathname === '/ws' || url.pathname === '/upload' || url.pathname === '/api/turn' || url.pathname === '/api/sfu' || url.pathname === '/api/release' || url.pathname === '/api/export') {
       return env.HUB.get(env.HUB.idFromName('main')).fetch(req);
     }
 
@@ -85,7 +88,8 @@ export default {
       if (!obj) return new Response('not found', { status: 404 });
       const ext = key.split('.').pop().toLowerCase();
       return new Response(obj.body, {
-        headers: { 'content-type': MIME[ext] || 'application/octet-stream', 'cache-control': 'public, max-age=31536000, immutable', ...cors },
+        // nosniff: a file the server doesn't know stays a download, never gets run as a page.
+        headers: { 'content-type': MIME[ext] || 'application/octet-stream', 'x-content-type-options': 'nosniff', 'cache-control': 'public, max-age=31536000, immutable', ...cors },
       });
     }
 
@@ -164,15 +168,128 @@ export class Hub extends DurableObject {
     this.sql.exec('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', `${type}:${obj.id}`, JSON.stringify(obj));
   }
   unstore(type, id) { this.sql.exec('DELETE FROM kv WHERE k = ?', `${type}:${id}`); }
+  // `created` doubles as "last used": refreshed at most once a day, expired after SESSION_TTL idle.
   userByToken(token) {
     if (!token) return null;
-    const row = [...this.sql.exec('SELECT user_id FROM sessions WHERE token = ?', String(token))][0];
-    return row ? this.users[row.user_id] : null;
+    const row = [...this.sql.exec('SELECT user_id, created FROM sessions WHERE token = ?', String(token))][0];
+    if (!row) return null;
+    const now = Date.now();
+    if (now - row.created > SESSION_TTL) { this.sql.exec('DELETE FROM sessions WHERE token = ?', String(token)); return null; }
+    if (now - row.created > 86400000) this.sql.exec('UPDATE sessions SET created = ? WHERE token = ?', now, String(token));
+    return this.users[row.user_id] || null;
   }
   newSession(userId) {
     const token = hex(24);
+    this.sql.exec('DELETE FROM sessions WHERE created < ?', Date.now() - SESSION_TTL);
     this.sql.exec('INSERT INTO sessions (token, user_id, created) VALUES (?, ?, ?)', token, userId, Date.now());
     return token;
+  }
+
+  // Uploaded files referenced by `urls`, deleted from R2 only when `ownerId` uploaded them:
+  // anyone can put any /f/ link in a message, and deleting it must not erase someone else's file.
+  async dropFiles(urls, ownerId) {
+    const keys = [...new Set(urls.filter((u) => typeof u === 'string' && u.startsWith('/f/')).map((u) => 'u/' + u.slice(3).replace(/[^\w.\-]/g, '')))];
+    const mine = [];
+    for (let i = 0; i < keys.length; i += 50) {
+      const part = keys.slice(i, i + 50);
+      const heads = await Promise.all(part.map((k) => this.env.FILES.head(k).catch(() => null)));
+      heads.forEach((h, j) => { if (h && h.customMetadata?.owner === ownerId) mine.push(part[j]); });
+    }
+    for (let i = 0; i < mine.length; i += 1000) await this.env.FILES.delete(mine.slice(i, i + 1000)).catch(() => {});
+  }
+  // Files of a batch of messages, each checked against its own author.
+  async dropMessageFiles(messages) {
+    const byAuthor = new Map();
+    for (const m of messages) for (const a of m.attachments || []) (byAuthor.get(m.authorId) || byAuthor.set(m.authorId, []).get(m.authorId)).push(a.url);
+    for (const [author, urls] of byAuthor) await this.dropFiles(urls, author);
+  }
+  channelMessages(channelId) {
+    return [...this.sql.exec('SELECT data FROM messages WHERE channel = ?', channelId)].map((r) => JSON.parse(r.data));
+  }
+  async deleteChannelMessages(channelId) {
+    const msgs = this.channelMessages(channelId);
+    this.sql.exec('DELETE FROM messages WHERE channel = ?', channelId);
+    await this.dropMessageFiles(msgs);
+  }
+  async deleteGuild(g) {
+    this.toUsers(g.members, 'guild:delete', { guildId: g.id });
+    delete this.guilds[g.id]; this.unstore('guild', g.id);
+    for (const ch of g.channels) await this.deleteChannelMessages(ch.id);
+    const items = Object.values(g.media || {}).flat();
+    for (const it of items) await this.dropFiles([it.url], it.by);
+    if (g.icon) await this.dropFiles([g.icon], g.ownerId);
+  }
+
+  // Signs out every login of userId except `keep` (the PC asking). Returns how many ended.
+  endOtherSessions(userId, keep) {
+    if (!keep) return 0;
+    const n = [...this.sql.exec('SELECT COUNT(*) AS n FROM sessions WHERE user_id = ? AND token != ?', userId, keep)][0]?.n || 0;
+    this.sql.exec('DELETE FROM sessions WHERE user_id = ? AND token != ?', userId, keep);
+    for (const s of this.sockets()) if (s.att.userId === userId && s.att.token !== keep) { this.send(s.ws, 'auth:ended', {}); try { s.ws.close(4001, 'signed out'); } catch {} }
+    return n;
+  }
+
+  async deleteAccount(u, ws) {
+    const related = this.relatedIds(u.id);
+    for (const g of Object.values(this.guilds)) {
+      if (!g.members.includes(u.id)) continue;
+      if (g.ownerId === u.id) {
+        const rest = g.members.filter((m) => m !== u.id);
+        if (!rest.length) { await this.deleteGuild(g); continue; }
+        const heir = rest.find((m) => g.roles?.[m] === 'admin') || rest.find((m) => g.roles?.[m] === 'mod') || rest[0];
+        g.ownerId = heir;
+        if (g.roles) delete g.roles[heir];
+      }
+      this.removeMember(g, u.id);
+    }
+    // DMs go whole: with one side gone there is no conversation left.
+    for (const dm of Object.values(this.dms)) {
+      if (!dm.members.includes(u.id)) continue;
+      await this.deleteChannelMessages(dm.id);
+      delete this.dms[dm.id]; this.unstore('dm', dm.id);
+      this.toUsers(dm.members.filter((m) => m !== u.id), 'dm:delete', { dmId: dm.id });
+    }
+    // Their messages in bandos (with their files).
+    const mine = [...this.sql.exec("SELECT data FROM messages WHERE json_extract(data, '$.authorId') = ?", u.id)].map((r) => JSON.parse(r.data));
+    this.sql.exec("DELETE FROM messages WHERE json_extract(data, '$.authorId') = ?", u.id);
+    for (const m of mine) this.toUsers(this.audience(m.channelId), 'msg:delete', { channelId: m.channelId, messageId: m.id });
+    await this.dropMessageFiles(mine);
+    if (u.avatar) await this.dropFiles([u.avatar], u.id);
+    this.sql.exec('DELETE FROM sessions WHERE user_id = ?', u.id);
+    this.sql.exec('DELETE FROM kv WHERE k = ?', 'quota:' + u.id);
+    delete this.users[u.id]; this.unstore('user', u.id);
+    related.delete(u.id);
+    this.toUsers(related, 'user:update', { id: u.id, name: 'Conta excluída', username: '', color: '#5C6370', avatar: null, status: '' });
+    this.toUsers(related, 'presence', { userId: u.id, online: false });
+    for (const s of this.sockets()) if (s.att.userId === u.id && s.ws !== ws) { this.send(s.ws, 'auth:ended', {}); try { s.ws.close(4001, 'deleted'); } catch {} }
+    this.disconnect(ws);
+    this.setAtt(ws, { closed: false });
+  }
+
+  // LGPD (access/portability): everything the account wrote, as one JSON file.
+  async exportData(req) {
+    const user = this.userByToken(req.headers.get('x-token'));
+    if (!user) return json({ ok: false, error: 'login' }, 401);
+    const { salt, hash, ...profile } = user;
+    const name = (id) => this.users[id]?.username || id;
+    const where = (channelId) => {
+      const a = this.access(user.id, channelId);
+      return a?.dm ? 'conversa com @' + name(a.dm.members.find((m) => m !== user.id)) : a?.guild ? `${a.guild.name} #${a.channel.name}` : channelId;
+    };
+    const messages = [...this.sql.exec("SELECT data FROM messages WHERE json_extract(data, '$.authorId') = ? ORDER BY ts", user.id)]
+      .map((r) => JSON.parse(r.data))
+      .map((m) => ({ quando: new Date(m.ts).toISOString(), onde: where(m.channelId), texto: m.content, anexos: (m.attachments || []).map((a) => ({ nome: a.name, link: new URL(a.url, req.url).href })), editada: m.edited ? new Date(m.edited).toISOString() : undefined }));
+    const out = {
+      geradoEm: new Date().toISOString(),
+      perfil: { ...profile, criadaEm: new Date(user.created).toISOString(), avatar: user.avatar ? new URL(user.avatar, req.url).href : null },
+      bandos: Object.values(this.guilds).filter((g) => g.members.includes(user.id)).map((g) => ({ nome: g.name, papel: g.ownerId === user.id ? 'dono' : g.roles?.[user.id] || 'membro' })),
+      conversas: Object.values(this.dms).filter((d) => d.members.includes(user.id)).map((d) => ({ com: '@' + name(d.members.find((m) => m !== user.id)) })),
+      loginsAtivos: [...this.sql.exec('SELECT created FROM sessions WHERE user_id = ?', user.id)].map((r) => ({ ultimoUso: new Date(r.created).toISOString() })),
+      mensagens: messages,
+    };
+    return new Response(JSON.stringify(out, null, 2), {
+      headers: { 'content-type': 'application/json; charset=utf-8', 'content-disposition': `attachment; filename="bando-meus-dados-${user.username}.json"`, ...cors },
+    });
   }
   getMessage(id) {
     const row = [...this.sql.exec('SELECT data FROM messages WHERE id = ?', id)][0];
@@ -263,20 +380,25 @@ export class Hub extends DurableObject {
     for (const g of Object.values(this.guilds)) if (g.channels.some((c) => c.id === channelId)) return g.members;
     return [];
   }
-  knownUsers(userId) {
+  // People who share a bando or a DM with userId: the only ones who see their profile and presence.
+  relatedIds(userId) {
     const ids = new Set([userId]);
     for (const g of Object.values(this.guilds)) if (g.members.includes(userId)) g.members.forEach((m) => ids.add(m));
     for (const d of Object.values(this.dms)) if (d.members.includes(userId)) d.members.forEach((m) => ids.add(m));
-    return [...ids].map((i) => this.publicUser(this.users[i])).filter(Boolean);
+    return ids;
+  }
+  knownUsers(userId) {
+    return [...this.relatedIds(userId)].map((i) => this.publicUser(this.users[i])).filter(Boolean);
   }
   voiceList(roomId) {
     return this.sockets().filter((s) => s.att.voice?.roomId === roomId).map((s) => ({ socketId: s.att.sid, userId: s.att.userId, ...s.att.voice }));
   }
-  voiceSnapshot() {
+  // Only rooms userId can see: who is in which call is nobody else's business.
+  voiceSnapshot(userId) {
     const out = {};
     for (const s of this.sockets()) {
       const v = s.att.voice;
-      if (v) (out[v.roomId] ||= []).push({ socketId: s.att.sid, userId: s.att.userId, ...v });
+      if (v && (out[v.roomId] || this.access(userId, v.roomId))) (out[v.roomId] ||= []).push({ socketId: s.att.sid, userId: s.att.userId, ...v });
     }
     return out;
   }
@@ -288,6 +410,7 @@ export class Hub extends DurableObject {
     if (url.pathname === '/upload') return this.upload(req);
     if (url.pathname === '/api/turn') return this.turn(req);
     if (url.pathname === '/api/sfu') return this.sfu(req);
+    if (url.pathname === '/api/export') return this.exportData(req);
     if (url.pathname === '/api/release') {
       // Called by scripts/publicar.js right after a release goes up.
       if (req.method !== 'POST' || !this.env.RELEASE_KEY || req.headers.get('x-release-key') !== this.env.RELEASE_KEY) return json({ ok: false }, 403);
@@ -298,7 +421,8 @@ export class Hub extends DurableObject {
     if (req.headers.get('upgrade') !== 'websocket') return new Response('expected websocket', { status: 426 });
     const pair = new WebSocketPair();
     this.ctx.acceptWebSocket(pair[1]);
-    pair[1].serializeAttachment({ sid: hex(10), userId: null, voice: null });
+    // IP kept only on the live socket (gone when it closes), to cap new accounts per connection.
+    pair[1].serializeAttachment({ sid: hex(10), userId: null, voice: null, ip: (req.headers.get('cf-connecting-ip') || '').slice(0, 45) });
     this.send(pair[1], 'hello', { socketId: pair[1].deserializeAttachment().sid });
     return new Response(null, { status: 101, webSocket: pair[0] });
   }
@@ -422,7 +546,7 @@ export class Hub extends DurableObject {
     if (att.closed) return;
     this.setAtt(ws, { closed: true, voice: null, userId: null });
     if (att.voice) this.leftVoice(att.sid, att.voice.roomId);
-    if (att.userId && !this.isOnline(att.userId)) this.toAll('presence', { userId: att.userId, online: false });
+    if (att.userId && !this.isOnline(att.userId)) this.toUsers(this.relatedIds(att.userId), 'presence', { userId: att.userId, online: false });
   }
 
   leftVoice(sid, roomId, reason = 'drop') {
@@ -438,17 +562,17 @@ export class Hub extends DurableObject {
       guilds: Object.values(this.guilds).filter((g) => g.members.includes(me.id)),
       dms: Object.values(this.dms).filter((d) => d.members.includes(me.id)),
       users: this.knownUsers(me.id),
-      online: this.onlineIds(),
+      online: (() => { const rel = this.relatedIds(me.id); return this.onlineIds().filter((i) => rel.has(i)); })(),
       minVersion: MIN_APP_VERSION,
-      voice: this.voiceSnapshot(),
+      voice: this.voiceSnapshot(me.id),
       socketId: this.att(ws).sid,
     };
   }
 
   login(ws, user, token, version) {
     const wasOnline = this.isOnline(user.id);
-    this.setAtt(ws, { userId: user.id, ver: typeof version === 'string' ? version.slice(0, 16) : null });
-    if (!wasOnline) this.toAll('presence', { userId: user.id, online: true });
+    this.setAtt(ws, { userId: user.id, token, ver: typeof version === 'string' ? version.slice(0, 16) : null });
+    if (!wasOnline) this.toUsers(this.relatedIds(user.id), 'presence', { userId: user.id, online: true });
     return { ...this.bootstrap(user, ws), token };
   }
 
@@ -461,14 +585,23 @@ export class Hub extends DurableObject {
         const name = String(d.name || d.username || '').trim().slice(0, 32);
         const password = String(d.password || '');
         if (!/^[a-z0-9_.]{3,20}$/.test(username)) return { ok: false, error: 'Usuário: 3 a 20 letras, números, _ ou .' };
-        if (password.length < 6) return { ok: false, error: 'Senha precisa de 6+ caracteres' };
+        if (password.length < MIN_PASSWORD) return { ok: false, error: `Senha precisa de ${MIN_PASSWORD}+ caracteres` };
         if (Object.values(this.users).some((u) => u.username === username)) return { ok: false, error: 'Esse usuário já existe' };
         const att = this.att(ws);
         if ((att.regs || 0) >= 3) return { ok: false, error: 'Muitas contas criadas daqui. Tenta mais tarde.' };
+        // Per IP too (in memory, per day): reconnecting the socket must not reset the cap.
+        const day = Math.floor(Date.now() / 86400000);
+        const ipKey = att.ip || '?';
+        const ipc = (this.regIps ||= new Map()).get(ipKey);
+        const ipN = ipc?.day === day ? ipc.n : 0;
+        if (att.ip && ipN >= 6) return { ok: false, error: 'Muitas contas criadas daqui hoje. Tenta amanhã.' };
         this.setAtt(ws, { regs: (att.regs || 0) + 1 });
+        this.regIps.set(ipKey, { day, n: ipN + 1 });
         const { salt, hash } = await hashPassword(password);
         const colors = ['#C8F25A', '#5AD7F2', '#F2A65A', '#F25AA8', '#9C8CFF', '#5AF2B4'];
         const u = { id: newId(), username, name: name || username, color: /^#[0-9a-f]{6}$/i.test(d.color) ? d.color : colors[Math.floor(Math.random() * colors.length)], salt, hash, created: Date.now() };
+        // When this account accepted the privacy policy (apps from 0.2.20 on ask before creating it).
+        if (d.terms === true) u.termsAt = Date.now();
         this.users[u.id] = u; this.store('user', u);
         return this.login(ws, u, this.newSession(u.id), d.v);
       }, true),
@@ -505,12 +638,26 @@ export class Hub extends DurableObject {
         this.setAtt(ws, { closed: false });
       }, true),
 
-      'auth:password': H(async function ({ me, d }) {
+      'auth:password': H(async function ({ att, me, d }) {
         const { hash } = await hashPassword(String(d.current || ''), me.salt);
         if (!safeEqual(hash, me.hash)) return { ok: false, error: 'Senha atual errada' };
-        if (String(d.next || '').length < 6) return { ok: false, error: 'Senha nova precisa de 6+ caracteres' };
+        if (String(d.next || '').length < MIN_PASSWORD) return { ok: false, error: `Senha nova precisa de ${MIN_PASSWORD}+ caracteres` };
         Object.assign(me, await hashPassword(String(d.next)));
         this.store('user', me);
+        // New password = every other PC signs in again (someone who knew the old one is out).
+        this.endOtherSessions(me.id, att.token);
+      }),
+
+      'auth:logout-others': H(function ({ att, me }) {
+        return { ok: true, n: this.endOtherSessions(me.id, att.token) };
+      }),
+
+      // LGPD: the account and everything personal in it goes. Owned bandos pass to the next in
+      // line (admin, then mod, then oldest member) instead of vanishing for the friends.
+      'auth:delete': H(async function ({ ws, me, d }) {
+        const { hash } = await hashPassword(String(d.password || ''), me.salt);
+        if (!safeEqual(hash, me.hash)) return { ok: false, error: 'Senha errada' };
+        await this.deleteAccount(me, ws);
       }),
 
       'profile:update': H(function ({ me, d }) {
@@ -519,7 +666,7 @@ export class Hub extends DurableObject {
         if (d.avatar === null || (typeof d.avatar === 'string' && d.avatar.startsWith('/f/'))) me.avatar = d.avatar;
         if (typeof d.status === 'string') me.status = d.status.slice(0, 80);
         this.store('user', me);
-        this.toAll('user:update', this.publicUser(me));
+        this.toUsers(this.relatedIds(me.id), 'user:update', this.publicUser(me));
         return { ok: true, me: this.publicUser(me) };
       }),
 
@@ -543,12 +690,23 @@ export class Hub extends DurableObject {
 
       'guild:join': H(function ({ me, d }) {
         const code = String(d.code || '').trim().toUpperCase().replace(/.*\//, '');
+        // Guessing codes: 10 wrong ones in 10 minutes and this account waits.
+        const jf = (this.joinFails ||= new Map()).get(me.id);
+        if (jf && jf.n >= 10 && Date.now() < jf.until) return { ok: false, error: 'Muitos códigos errados. Espera uns minutos.' };
         const g = Object.values(this.guilds).find((x) => x.invite === code);
-        if (!g) return { ok: false, error: 'Esse código não existe' };
+        if (!g) {
+          const cur = jf && Date.now() < jf.until ? jf : { n: 0 };
+          this.joinFails.set(me.id, { n: cur.n + 1, until: Date.now() + 10 * 60_000 });
+          return { ok: false, error: 'Esse código não existe' };
+        }
         if (g.bans?.[me.id]) return { ok: false, error: 'Você foi banido desse bando' };
         if (!g.members.includes(me.id)) {
           g.members.push(me.id); this.store('guild', g);
           this.toUsers(g.members, 'guild:member', { guildId: g.id, user: this.publicUser(me), joined: true });
+          // Presence and calls are only shared inside bandos: catch both sides up now.
+          this.toUsers(g.members, 'presence', { userId: me.id, online: true });
+          for (const m of g.members) if (m !== me.id && this.isOnline(m)) this.toUsers([me.id], 'presence', { userId: m, online: true });
+          for (const ch of g.channels) if (ch.type === 'voice') { const p = this.voiceList(ch.id); if (p.length) this.toUsers([me.id], 'voice:update', { roomId: ch.id, participants: p }); }
         }
         return { ok: true, guild: g, users: g.members.map((m) => this.publicUser(this.users[m])) };
       }),
@@ -570,13 +728,11 @@ export class Hub extends DurableObject {
         return { ok: true, invite: g.invite };
       }),
 
-      'guild:leave': H(function ({ me, d }) {
+      'guild:leave': H(async function ({ me, d }) {
         const g = this.guilds[d.guildId];
         if (!g || !g.members.includes(me.id)) return { ok: false, error: 'Você não está nesse bando' };
         if (g.ownerId === me.id) {
-          for (const ch of g.channels) this.sql.exec('DELETE FROM messages WHERE channel = ?', ch.id);
-          this.toUsers(g.members, 'guild:delete', { guildId: g.id });
-          delete this.guilds[g.id]; this.unstore('guild', g.id);
+          await this.deleteGuild(g);
         } else {
           g.members = g.members.filter((m) => m !== me.id);
           if (g.roles) delete g.roles[me.id];
@@ -678,12 +834,13 @@ export class Hub extends DurableObject {
         return { ok: true, name };
       }),
 
-      'channel:delete': H(function ({ me, d }) {
+      'channel:delete': H(async function ({ me, d }) {
         const g = this.guilds[d.guildId];
         if (this.rank(g, me.id) < 2) return { ok: false, error: 'Só dono ou admin' };
+        if (!g.channels.some((c) => c.id === d.channelId)) return { ok: false, error: 'Canal não existe' };
         g.channels = g.channels.filter((c) => c.id !== d.channelId); this.store('guild', g);
-        this.sql.exec('DELETE FROM messages WHERE channel = ?', String(d.channelId));
         this.toUsers(g.members, 'guild:update', g);
+        await this.deleteChannelMessages(String(d.channelId));
       }),
 
       // ----- DMs -----
@@ -694,6 +851,8 @@ export class Hub extends DurableObject {
           dm = { id: newId(), members: [me.id, d.userId], created: Date.now() };
           this.dms[dm.id] = dm; this.store('dm', dm);
           this.toUsers([d.userId], 'dm:new', { dm, user: this.publicUser(me) });
+          this.toUsers([d.userId], 'presence', { userId: me.id, online: true });
+          if (this.isOnline(d.userId)) this.toUsers([me.id], 'presence', { userId: d.userId, online: true });
         }
         return { ok: true, dm };
       }),
@@ -740,13 +899,14 @@ export class Hub extends DurableObject {
         this.toUsers(this.audience(m.channelId), 'msg:update', m);
       }),
 
-      'msg:delete': H(function ({ me, d }) {
+      'msg:delete': H(async function ({ me, d }) {
         const m = this.getMessage(String(d.messageId || ''));
         if (!m) return { ok: false, error: 'Não existe' };
         const a = this.access(me.id, m.channelId);
         if (m.authorId !== me.id && !(a?.guild && this.rank(a.guild, me.id) >= 1 && this.rank(a.guild, me.id) > this.rank(a.guild, m.authorId))) return { ok: false, error: 'Não pode' };
         this.sql.exec('DELETE FROM messages WHERE id = ?', m.id);
         this.toUsers(this.audience(m.channelId), 'msg:delete', { channelId: m.channelId, messageId: m.id });
+        await this.dropMessageFiles([m]);
       }),
 
       'msg:react': H(function ({ me, d }) {
@@ -867,7 +1027,7 @@ export class Hub extends DurableObject {
         return { ok: true, item };
       }),
 
-      'media:remove': H(function ({ me, d }) {
+      'media:remove': H(async function ({ me, d }) {
         const g = this.guilds[d.guildId];
         const list = g?.media?.[d.kind];
         const item = list?.find((x) => x.id === d.id);
@@ -876,6 +1036,7 @@ export class Hub extends DurableObject {
         g.media[d.kind] = list.filter((x) => x.id !== d.id);
         this.store('guild', g);
         this.toUsers(g.members, 'guild:update', g);
+        if (!Object.values(g.media).flat().some((x) => x.url === item.url)) await this.dropFiles([item.url], item.by);
       }),
 
       'sound:play': H(function ({ ws, att, me, d }) {

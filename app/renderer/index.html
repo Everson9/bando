@@ -36,7 +36,11 @@
       </label>
       <label class="field">
         <span>Senha</span>
-        <input name="password" type="password" minlength="6" placeholder="6+ caracteres" autocomplete="current-password" required />
+        <input name="password" type="password" minlength="8" placeholder="8+ caracteres" autocomplete="current-password" required />
+      </label>
+      <label class="consent" data-only="register">
+        <input type="checkbox" name="terms" />
+        <span>Tenho 13 anos ou mais e li a <a href="#" data-privacy>Política de Privacidade</a>.</span>
       </label>
       <p class="form-error" id="auth-error" role="alert"></p>
       <button class="btn primary big" type="submit" id="auth-submit">Criar conta e entrar</button>
