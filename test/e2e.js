@@ -241,9 +241,13 @@ app.whenReady().then(async () => {
   const aw = overlay.window();
   const arr = { visible: !!aw?.isVisible(), mode: await aw.webContents.executeJavaScript("document.body.classList.contains('arrange')") };
   aw.setPosition(400, 300); await wait(200);
+  await js(A, "window.__bando.engine.speaking.add('me'); window.__bando.engine.dispatchEvent(new Event('speaking')); return 1"); await wait(300); // redraw request mid-drag
+  const midDrag = aw.getBounds();
   fs.writeFileSync(path.join(out, '10e-overlay-arrange.png'), (await aw.webContents.capturePage()).toPNG());
   await aw.webContents.executeJavaScript("document.getElementById('done').click()");
   await wait(600);
+  const afterDone = overlay.window()?.getBounds();
+  console.log('OVERLAY drag kept mid-drag:', midDrag.x === 400 && midDrag.y === 300, '| after Pronto at', JSON.stringify(afterDone && { x: afterDone.x, y: afterDone.y }), '(want 400,300)');
   console.log('OVERLAY arrange:', JSON.stringify(arr), 'saved:', await js(A, "return localStorage.getItem('bando.overlayCorner') + ' ' + localStorage.getItem('bando.overlayPos')"));
   await js(A, "localStorage.setItem('bando.overlayScale', '100'); localStorage.setItem('bando.overlayCorner', JSON.stringify('tl')); localStorage.removeItem('bando.overlayPos'); document.querySelector('.overlay').dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); return 1");
   await wait(5500);

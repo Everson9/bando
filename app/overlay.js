@@ -17,6 +17,8 @@ function createOverlay({ BrowserWindow, screen, ipcMain, getMain, onPos }) {
   let state = { on: true, corner: 'tl', people: [], scale: 1, bg: 0.72, bright: 1, onlySpeaking: false, names: true };
   let previewUntil = 0, previewTimer = null;
   let arranging = false; // "Posicionar arrastando": the overlay takes the mouse until "Pronto"
+  let arrangeDrawn = false; // drawn once while arranging: redrawing (people talking) aborts the drag
+  let savedPos = null, savedAt = 0; // position just saved here, until the app echoes it back
   const shown = () => (state.onlySpeaking ? state.people.filter((p) => p.speaking) : state.people);
 
   function ensure() {
@@ -41,8 +43,8 @@ function createOverlay({ BrowserWindow, screen, ipcMain, getMain, onPos }) {
   function place(count) {
     const n = Math.min(MAX, Math.max(1, count));
     const s = state.scale;
-    const w = Math.round((state.names ? WIDTH : 64) * s);
-    const h = Math.round((PAD * 2 + n * ROW) * s) + (arranging ? 44 : 0);
+    const w = Math.round((state.names || arranging ? WIDTH : 64) * s); // arranging: room for "Pronto"
+    const h = Math.round((PAD * 2 + n * ROW + (arranging ? 44 : 0)) * s);
     let x, y;
     if (state.corner === 'custom' && state.pos) {
       // Free position (dragged): keep it on whichever screen it was dropped on.
@@ -71,7 +73,9 @@ function createOverlay({ BrowserWindow, screen, ipcMain, getMain, onPos }) {
     if (!ready) return;
     const real = shown().slice(0, MAX);
     const people = arranging || (Date.now() < previewUntil && !real.length) ? PREVIEW : real;
-    if (!arranging || !ov.isVisible()) place(people.length); // don't fight the user's drag
+    if (arranging && arrangeDrawn && ov.isVisible()) return; // leave it alone while it's being dragged
+    place(people.length);
+    if (arranging) arrangeDrawn = true;
     ov.webContents.executeJavaScript(`window.render && window.render(${JSON.stringify({ corner: state.corner, people, scale: state.scale, bg: state.bg, bright: state.bright, names: state.names, arrange: arranging })})`).catch(() => {});
     if (!ov.isVisible()) ov.showInactive();
   }
@@ -79,15 +83,20 @@ function createOverlay({ BrowserWindow, screen, ipcMain, getMain, onPos }) {
   function finishArrange() {
     if (!arranging || !ov) return;
     const b = ov.getBounds();
-    arranging = false;
+    arranging = false; arrangeDrawn = false;
     ov.setIgnoreMouseEvents(true);
     state.corner = 'custom';
     state.pos = { x: b.x, y: b.y };
+    savedPos = state.pos; savedAt = Date.now();
     onPos?.(state.pos);
+    // Show the final spot for 2 s, then normal rules (and the Bando window back in front).
+    previewUntil = Date.now() + 2000;
+    clearTimeout(previewTimer);
+    previewTimer = setTimeout(() => { const m = getMain(); if (m && !m.isDestroyed()) m.focus(); apply(); }, 2100);
     apply();
   }
   ipcMain.on('overlay:arrange', () => {
-    arranging = true;
+    arranging = true; arrangeDrawn = false;
     ensure();
     ov.setIgnoreMouseEvents(false);
     if (ready) { ov.hide(); apply(); }
@@ -113,6 +122,12 @@ function createOverlay({ BrowserWindow, screen, ipcMain, getMain, onPos }) {
         initials: String(p.initials || '').slice(0, 2), speaking: !!p.speaking, muted: !!p.muted, deafened: !!p.deafened, live: !!p.live, me: !!p.me,
       })),
     };
+    // Updates sent before the app stored the dragged position would snap it back to the old corner.
+    if (savedPos) {
+      const echoed = state.corner === 'custom' && state.pos && state.pos.x === savedPos.x && state.pos.y === savedPos.y;
+      if (echoed || Date.now() - savedAt > 5000) savedPos = null;
+      else { state.corner = 'custom'; state.pos = savedPos; }
+    }
     apply();
   });
 

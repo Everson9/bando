@@ -69,7 +69,7 @@ function createWindow() {
   });
   win.once('ready-to-show', () => win.show());
   for (const ev of ['focus', 'blur', 'show', 'hide', 'minimize', 'restore']) win.on(ev, () => overlay?.onMainFocus());
-  win.on('closed', () => overlay?.destroy()); // no stale call list left on screen
+  win.on('closed', () => { win = null; overlay?.destroy(); }); // no stale call list left on screen
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -155,17 +155,19 @@ ipcMain.on('perf:boost', (_, on) => {
   const level = on ? os.constants.priority.PRIORITY_ABOVE_NORMAL : os.constants.priority.PRIORITY_NORMAL;
   for (const m of app.getAppMetrics()) { try { os.setPriority(m.pid, level); } catch {} }
 });
+// Messages to the main window; on macOS it can be closed (destroyed) while the app keeps running.
+const toMain = (ch, data) => { if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send(ch, data); };
 // Custom shortcuts (mute, deafen, push-to-talk, leave) that work with a game in front: app/hotkeys.js.
 const hotkeys = require('./hotkeys').createHotkeys({
   ipcMain, globalShortcut, systemPreferences, platform: process.platform,
-  send: (ev) => win?.webContents.send('hotkey', ev),
+  send: (ev) => toMain('hotkey', ev),
   loadHook: () => require('uiohook-napi'),
   logFile: path.join(app.getPath('userData'), 'hotkeys.log'),
 });
 app.on('will-quit', () => hotkeys.stop());
 // Call overlay over games (app/overlay.js); created after the app is ready (needs screen).
 let overlay = null;
-app.whenReady().then(() => { overlay = require('./overlay').createOverlay({ BrowserWindow, screen, ipcMain, getMain: () => win, onPos: (p) => win?.webContents.send('overlay:pos', p) }); });
+app.whenReady().then(() => { overlay = require('./overlay').createOverlay({ BrowserWindow, screen, ipcMain, getMain: () => win, onPos: (p) => toMain('overlay:pos', p) }); });
 // navigator.clipboard is blocked in the sandboxed renderer; copy through the main process.
 ipcMain.handle('clip:write', (_, text) => { clipboard.writeText(String(text).slice(0, 10000)); return true; });
 

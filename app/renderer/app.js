@@ -565,6 +565,7 @@ async function summonFriends() {
 }
 net.on('voice:summon', ({ roomId, room, guildId, guild, from }) => {
   if (engine.roomId === roomId) return;
+  if (mutedIds('mutedGuilds').has(guildId)) return; // silenced bando: no ring, popup or notification
   S.users.set(from.id, from);
   sound.ring();
   if (notif().calls) alertUser(`${from.name} tá chamando`, `Cola na ${room} (${guild})`);
@@ -640,7 +641,14 @@ const DEFAULT_HOTKEYS = {
 const hotkeyMap = () => ({ ...DEFAULT_HOTKEYS, ...LS.get('hotkeys', {}) });
 let lastKeysCfg = '';
 let hotkeysAvailable = false;
-window.bando.hotkeys?.status?.().then((s) => { hotkeysAvailable = !!s?.available; hookCodes = s?.codes || null; syncGlobalKeys(true); }).catch(() => {});
+async function refreshHotkeyStatus() {
+  const s = await window.bando.hotkeys?.status?.().catch(() => null);
+  hotkeysAvailable = !!s?.available;
+  hookCodes = s?.codes || hookCodes;
+  syncGlobalKeys(true);
+  return s || { available: false };
+}
+refreshHotkeyStatus();
 function syncGlobalKeys(force) {
   engine.setPttReady(hotkeysAvailable && !!hotkeyMap().ptt);
   // Mute/deafen work anywhere, in a call or not (the state carries into the next call).
@@ -1463,8 +1471,16 @@ function renderComposerExtras() {
 // Pictures go up as WebP: avatars/icons cropped to a 256 px square from the center, chat images
 // at most 2048 px on the long side. GIFs (may be animated) and SVGs go up untouched; if WebP
 // wouldn't be smaller and nothing had to be resized, the original goes.
-async function shrinkImage(file, { square = 0, max = 2048 } = {}) {
+// One conversion at a time: decoding several big phone photos at once can eat >1 GB.
+let shrinkChain = Promise.resolve();
+function shrinkImage(file, opts) {
+  const run = shrinkChain.then(() => shrinkImageNow(file, opts));
+  shrinkChain = run.catch(() => {});
+  return run.catch(() => file);
+}
+async function shrinkImageNow(file, { square = 0, max = 2048 } = {}) {
   if (!/^image\/(png|jpe?g|webp|bmp)$/i.test(file.type || '')) return file;
+  if (file.size > 40 * 1024 * 1024) return file; // too big to decode safely; the server limit applies
   let bmp;
   try { bmp = await createImageBitmap(file); } catch { return file; }
   const sw = bmp.width, sh = bmp.height;
@@ -2938,7 +2954,7 @@ function recordShortcut() {
 function tabKeys(body) {
   let recordingId = null;
   const render = async () => {
-    const st = (await window.bando.hotkeys?.status?.().catch(() => null)) || { available: false };
+    const st = await refreshHotkeyStatus();
     const map = hotkeyMap();
     body.innerHTML = `
       <h2>Atalhos</h2>
@@ -2957,7 +2973,12 @@ function tabKeys(body) {
       <small class="muted">Jogo aberto como administrador não deixa nenhum app ouvir as teclas (o Discord tem o mesmo limite).</small>`;
     $('[data-gkeys]', body).onclick = (e) => { LS.set('globalKeys', !LS.get('globalKeys', true)); e.currentTarget.classList.toggle('on', LS.get('globalKeys', true)); syncGlobalKeys(); };
     const perm = $('[data-perm]', body);
-    if (perm) perm.onclick = async () => { await window.bando.hotkeys.permission(); toast('Ligue o Bando em Acessibilidade e volte aqui'); };
+    if (perm) perm.onclick = async () => {
+      await window.bando.hotkeys.permission();
+      toast('Ligue o Bando em Acessibilidade e volte aqui');
+      // Re-check for a minute so it starts working without restarting the app.
+      for (let i = 0; i < 30 && document.body.contains(body); i++) { await new Promise((r) => setTimeout(r, 2000)); if ((await refreshHotkeyStatus()).available) return render(); }
+    };
     $$('[data-clear]', body).forEach((b) => (b.onclick = () => {
       LS.set('hotkeys', { ...LS.get('hotkeys', {}), [b.dataset.clear]: null });
       syncGlobalKeys(); render();
