@@ -41,6 +41,29 @@ function safeEqual(a, b) {
   return r === 0;
 }
 
+// What the app 0.2.21+ sends instead of the password (same math as app/renderer/e2e.js): the server
+// only ever stores a hash of it. For older apps, which still send the password, the server
+// computes it itself.
+const isAuth = (x) => typeof x === 'string' && /^[0-9a-f]{64}$/.test(x);
+async function authKeyOf(username, password) {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: new TextEncoder().encode('bando-auth:' + username), iterations: 100000, hash: 'SHA-256' }, key, 256);
+  return [...new Uint8Array(bits)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+const SEALED_NOTE = '🔒 Mensagem protegida. Atualize o Bando pra ler.';
+// A protected DM message as the app makes it (see app/renderer/e2e.js seal()).
+function cleanEnc(e) {
+  const ok = (x, max) => typeof x === 'string' && x.length <= max && /^[A-Za-z0-9+/=]+$/.test(x);
+  if (!e || e.v !== 1 || !ok(e.iv, 40) || !ok(e.ct, 60000) || !ok(e.from, 200) || !ok(e.to, 200)) return null;
+  return { v: 1, iv: e.iv, ct: e.ct, from: e.from, to: e.to };
+}
+// A wrapped private key as the app makes it: base64 fields of bounded size.
+function cleanBox(b) {
+  const ok = (x, max) => typeof x === 'string' && x.length <= max && /^[A-Za-z0-9+/=]+$/.test(x);
+  if (!b || b.v !== 1 || !ok(b.pub, 200) || !ok(b.salt, 40) || !ok(b.iv, 40) || !ok(b.ct, 400)) return null;
+  return { v: 1, pub: b.pub, salt: b.salt, iv: b.iv, ct: b.ct };
+}
+
 const BROWSER = {
   'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36',
   'accept-language': 'pt-BR,pt;q=0.9,en;q=0.8',
@@ -464,7 +487,22 @@ export class Hub extends DurableObject {
     this.toUsers([userId], 'guild:delete', { guildId: g.id });
   }
 
-  publicUser(u) { return u && { id: u.id, name: u.name, username: u.username, color: u.color, avatar: u.avatar || null, status: u.status || '' }; }
+  publicUser(u) { return u && { id: u.id, name: u.name, username: u.username, color: u.color, avatar: u.avatar || null, status: u.status || '', pub: u.pub || null }; }
+
+  // true / false, or 'need-password': an account from before 0.2.21 still holds a hash of the
+  // raw password, so the app sends it once (with `auth`) and the account moves to `auth`.
+  async checkSecret(u, d) {
+    const auth = isAuth(d.auth) ? d.auth : null;
+    if (u.v2) {
+      const key = auth || (typeof d.password === 'string' ? await authKeyOf(u.username, d.password) : null);
+      return !!key && safeEqual((await hashPassword(key, u.salt)).hash, u.hash);
+    }
+    if (typeof d.password !== 'string') return 'need-password';
+    if (!safeEqual((await hashPassword(d.password, u.salt)).hash, u.hash)) return false;
+    Object.assign(u, await hashPassword(auth || (await authKeyOf(u.username, d.password))), { v2: true });
+    this.store('user', u);
+    return true;
+  }
   access(userId, channelId) {
     const dm = this.dms[channelId];
     if (dm) return dm.members.includes(userId) ? { dm } : null;
@@ -658,6 +696,8 @@ export class Hub extends DurableObject {
     return {
       ok: true,
       me: this.publicUser(me),
+      // Only to its owner: the wrapped DM key, opened on the PC with the password.
+      keyBox: me.keyBox || null,
       guilds: Object.values(this.guilds).filter((g) => g.members.includes(me.id)),
       dms: Object.values(this.dms).filter((d) => d.members.includes(me.id)),
       users: this.knownUsers(me.id),
@@ -682,9 +722,11 @@ export class Hub extends DurableObject {
       'auth:register': H(async function ({ ws, d }) {
         const username = String(d.username || '').trim().toLowerCase();
         const name = String(d.name || d.username || '').trim().slice(0, 32);
+        // Apps from 0.2.21 send `auth` (the password stays on the PC; length checked there).
+        const auth = isAuth(d.auth) ? d.auth : null;
         const password = String(d.password || '');
         if (!/^[a-z0-9_.]{3,20}$/.test(username)) return { ok: false, error: 'Usuário: 3 a 20 letras, números, _ ou .' };
-        if (password.length < MIN_PASSWORD) return { ok: false, error: `Senha precisa de ${MIN_PASSWORD}+ caracteres` };
+        if (!auth && password.length < MIN_PASSWORD) return { ok: false, error: `Senha precisa de ${MIN_PASSWORD}+ caracteres` };
         if (Object.values(this.users).some((u) => u.username === username)) return { ok: false, error: 'Esse usuário já existe' };
         const att = this.att(ws);
         if ((att.regs || 0) >= 3) return { ok: false, error: 'Muitas contas criadas daqui. Tenta mais tarde.' };
@@ -696,9 +738,9 @@ export class Hub extends DurableObject {
         if (att.ip && ipN >= 6) return { ok: false, error: 'Muitas contas criadas daqui hoje. Tenta amanhã.' };
         this.setAtt(ws, { regs: (att.regs || 0) + 1 });
         this.regIps.set(ipKey, { day, n: ipN + 1 });
-        const { salt, hash } = await hashPassword(password);
+        const { salt, hash } = await hashPassword(auth || (await authKeyOf(username, password)));
         const colors = ['#C8F25A', '#5AD7F2', '#F2A65A', '#F25AA8', '#9C8CFF', '#5AF2B4'];
-        const u = { id: newId(), username, name: name || username, color: /^#[0-9a-f]{6}$/i.test(d.color) ? d.color : colors[Math.floor(Math.random() * colors.length)], salt, hash, created: Date.now() };
+        const u = { id: newId(), username, name: name || username, color: /^#[0-9a-f]{6}$/i.test(d.color) ? d.color : colors[Math.floor(Math.random() * colors.length)], salt, hash, v2: true, created: Date.now() };
         // When this account accepted the privacy policy (apps from 0.2.20 on ask before creating it).
         if (d.terms === true) u.termsAt = Date.now();
         this.users[u.id] = u; this.store('user', u);
@@ -719,8 +761,9 @@ export class Hub extends DurableObject {
         };
         const u = Object.values(this.users).find((x) => x.username === username);
         if (!u) return fail();
-        const { hash } = await hashPassword(String(d.password || ''), u.salt);
-        if (!safeEqual(hash, u.hash)) return fail();
+        const ok = await this.checkSecret(u, d);
+        if (ok === 'need-password') return { ok: false, needPassword: true };
+        if (!ok) return fail();
         this.fails.delete(username);
         return this.login(ws, u, this.newSession(u.id), d.v);
       }, true),
@@ -737,11 +780,43 @@ export class Hub extends DurableObject {
         this.setAtt(ws, { closed: false });
       }, true),
 
+      // Confirms the password of the signed-in account (before the app wraps a new key with it,
+      // so a typo can't lock the conversations away). Moves an old account to `auth` on the way.
+      'auth:check': H(async function ({ me, d }) {
+        const c = (this.checks ||= new Map()).get(me.id);
+        if (c && c.n >= 8 && Date.now() < c.until) return { ok: false, error: 'Muitas tentativas. Espera 1 minuto.' };
+        const ok = await this.checkSecret(me, d);
+        if (ok === 'need-password') return { ok: false, needPassword: true };
+        if (!ok) {
+          const cur = c && Date.now() < c.until ? c : { n: 0 };
+          this.checks.set(me.id, { n: cur.n + 1, until: Date.now() + 60_000 });
+          return { ok: false, error: 'Senha errada' };
+        }
+        this.checks.delete(me.id);
+      }),
+
       'auth:password': H(async function ({ att, me, d }) {
-        const { hash } = await hashPassword(String(d.current || ''), me.salt);
-        if (!safeEqual(hash, me.hash)) return { ok: false, error: 'Senha atual errada' };
-        if (String(d.next || '').length < MIN_PASSWORD) return { ok: false, error: `Senha nova precisa de ${MIN_PASSWORD}+ caracteres` };
-        Object.assign(me, await hashPassword(String(d.next)));
+        // App 0.2.21+: currentAuth/nextAuth (+ the conversation key wrapped again under the new
+        // password). Older apps: current/next in the clear.
+        const cur = isAuth(d.currentAuth) ? { auth: d.currentAuth } : { password: String(d.current || '') };
+        const okCur = await this.checkSecret(me, cur);
+        if (okCur === 'need-password') return { ok: false, needPassword: true };
+        if (okCur !== true) return { ok: false, error: 'Senha atual errada' };
+        let next;
+        if (isAuth(d.nextAuth)) {
+          if (me.keyBox) {
+            const box = cleanBox(d.box);
+            if (!box || box.pub !== me.pub) return { ok: false, error: 'Não deu pra proteger suas conversas com a senha nova' };
+            me.keyBox = box;
+          }
+          next = d.nextAuth;
+        } else {
+          if (String(d.next || '').length < MIN_PASSWORD) return { ok: false, error: `Senha nova precisa de ${MIN_PASSWORD}+ caracteres` };
+          // The conversation key is wrapped under the old password; only a new app can re-wrap it.
+          if (me.keyBox) return { ok: false, error: 'Atualize o Bando pra trocar a senha (suas conversas protegidas dependem dela)' };
+          next = await authKeyOf(me.username, String(d.next));
+        }
+        Object.assign(me, await hashPassword(next), { v2: true });
         this.store('user', me);
         // New password = every other PC signs in again (someone who knew the old one is out).
         this.endOtherSessions(me.id, att.token);
@@ -754,9 +829,22 @@ export class Hub extends DurableObject {
       // LGPD: the account and everything personal in it goes. Owned bandos pass to the next in
       // line (admin, then mod, then oldest member) instead of vanishing for the friends.
       'auth:delete': H(async function ({ ws, me, d }) {
-        const { hash } = await hashPassword(String(d.password || ''), me.salt);
-        if (!safeEqual(hash, me.hash)) return { ok: false, error: 'Senha errada' };
+        const ok = await this.checkSecret(me, d);
+        if (ok === 'need-password') return { ok: false, needPassword: true };
+        if (ok !== true) return { ok: false, error: 'Senha errada' };
         await this.deleteAccount(me, ws);
+      }),
+
+      // The account's DM key: public half for everyone, private half wrapped by the password.
+      // Set once; replacing it would make every protected conversation unreadable.
+      'e2e:setup': H(function ({ me, d }) {
+        if (me.pub) return { ok: false, error: 'Já ativada', box: me.keyBox };
+        const box = cleanBox(d.box);
+        if (!box || box.pub !== d.pub) return { ok: false, error: 'Chave inválida' };
+        me.pub = box.pub; me.keyBox = box;
+        this.store('user', me);
+        this.toUsers(this.relatedIds(me.id), 'user:update', this.publicUser(me));
+        return { ok: true, me: this.publicUser(me) };
       }),
 
       'profile:update': H(function ({ me, d }) {
@@ -967,15 +1055,19 @@ export class Hub extends DurableObject {
 
       'msg:send': H(function ({ me, d }) {
         if (!this.access(me.id, d.channelId)) return { ok: false, error: 'Sem acesso' };
-        const content = String(d.content || '').slice(0, 4000);
+        const a = this.access(me.id, d.channelId);
+        // Protected DM: the text and the files' names live inside `enc`; `content` is only a note
+        // for apps that can't read it yet.
+        const enc = a.dm ? cleanEnc(d.enc) : null;
+        const content = enc ? SEALED_NOTE : String(d.content || '').slice(0, 4000);
         const attachments = (Array.isArray(d.attachments) ? d.attachments : [])
           .filter((x) => x && typeof x.url === 'string' && x.url.startsWith('/f/'))
           .slice(0, 10)
           .map((x) => ({ url: x.url, name: String(x.name || '').slice(0, 80), type: String(x.type || ''), size: +x.size || 0 }));
-        const a = this.access(me.id, d.channelId);
         const sticker = d.sticker && a.guild ? (a.guild.media?.sticker || []).find((x) => x.id === d.sticker) : null;
         if (!content.trim() && !attachments.length && !sticker) return { ok: false, error: 'vazio' };
         const m = { id: newId(), channelId: d.channelId, authorId: me.id, content, attachments, ts: Date.now(), reactions: {} };
+        if (enc) m.enc = enc;
         if (sticker) m.sticker = { id: sticker.id, url: sticker.url, name: sticker.name };
         if (d.replyTo && this.getMessage(d.replyTo)?.channelId === d.channelId) m.replyTo = d.replyTo;
         this.putMessage(m);
@@ -992,7 +1084,8 @@ export class Hub extends DurableObject {
       'msg:edit': H(function ({ me, d }) {
         const m = this.getMessage(String(d.messageId || ''));
         if (!m || m.authorId !== me.id || !this.access(me.id, m.channelId)) return { ok: false, error: 'Não pode' };
-        m.content = String(d.content || '').slice(0, 4000);
+        const enc = this.dms[m.channelId] ? cleanEnc(d.enc) : null;
+        if (enc) { m.enc = enc; m.content = SEALED_NOTE; } else { delete m.enc; m.content = String(d.content || '').slice(0, 4000); }
         m.edited = Date.now();
         this.putMessage(m);
         this.toUsers(this.audience(m.channelId), 'msg:update', m);

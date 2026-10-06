@@ -410,6 +410,17 @@ svg.i { width: 20px; height: 20px; flex: none; stroke: currentColor; fill: none;
 .row { display: flex; align-items: center; gap: 12px; }
 .row.between { justify-content: space-between; }
 .muted { color: var(--muted); }
+.e2e-tag { display: inline-flex; align-items: center; gap: 4px; margin-left: 8px; padding: 2px 8px; border-radius: var(--r-sm); background: transparent; border: 1px solid var(--line); color: var(--muted); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+.e2e-tag .i { width: 14px; height: 14px; }
+.e2e-tag.on { color: var(--online); border-color: color-mix(in srgb, var(--online) 45%, transparent); }
+.e2e-tag.off { cursor: default; max-width: 280px; overflow: hidden; text-overflow: ellipsis; }
+.e2e-tag:not(.off):hover { color: var(--text); background: var(--hover); }
+.sealed-note { display: flex; align-items: center; gap: 6px; color: var(--muted); font-style: normal; }
+.sealed-note[data-unlock] { cursor: pointer; }
+.sealed-note[data-unlock]:hover { color: var(--text); }
+.sealed-note .i { width: 16px; height: 16px; flex: none; }
+.sealed-bad { opacity: 0.5; }
+.safety-code { font-size: 24px; font-weight: 800; letter-spacing: 0.08em; color: var(--accent); }
 .consent { display: flex; gap: 10px; align-items: flex-start; font-size: 15px; color: var(--muted); line-height: 1.4; cursor: pointer; }
 .consent input { accent-color: var(--accent); width: 18px; height: 18px; margin: 1px 0 0; flex: none; }
 .consent a, .privacy a { color: var(--text); }

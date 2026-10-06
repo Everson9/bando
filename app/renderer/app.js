@@ -1,5 +1,6 @@
 import { Net } from './net.js';
 import { VoiceEngine, SCREEN_PRESETS } from './rtc.js';
+import * as e2e from './e2e.js';
 
 const DEFAULT_SERVER = 'https://bando.ej061222.workers.dev';
 const QUICK_REACTIONS = ['👍', '❤️', '😂', '🔥', '😮', '😢'];
@@ -68,6 +69,7 @@ const P = {
   play: '<path d="m6 4 14 8-14 8z"/>',
   pause: '<path d="M6 4h4v16H6zM14 4h4v16h-4z"/>',
   shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
+  lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
   hammer: '<path d="m15 12-8.5 8.5a2.1 2.1 0 0 1-3-3L12 9M17.6 15 22 10.6M20 12.5l-6.5-6.5M9 6.5 13.5 2l7 7"/>',
   crown: '<path d="m2 6 4 11h12l4-11-6 5-4-7-4 7z"/>',
   invite: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6M22 11h-6"/>',
@@ -342,7 +344,7 @@ net.on('connect', async () => {
   setConn('');
   if (S.token) {
     const res = await net.request('auth:token', { token: S.token, v: window.bando.version });
-    if (res.ok) return applyBootstrap(res);
+    if (res.ok) { const first = !S.booted; applyBootstrap(res); if (first || !e2e.ready()) e2eStart(res); else S.keyBox = res.keyBox || S.keyBox; return; }
     S.token = null; LS.del('token');
   }
   showAuth();
@@ -387,12 +389,24 @@ $('#auth-form').onsubmit = async (e) => {
   if (authMode === 'register' && !f.get('terms')) { $('#auth-error').textContent = 'Marque que leu a Política de Privacidade pra criar a conta'; return; }
   const btn = $('#auth-submit');
   btn.disabled = true;
-  const res = await net.request(authMode === 'register' ? 'auth:register' : 'auth:login', {
-    username: f.get('username'), password: f.get('password'), name: f.get('name'), terms: authMode === 'register', v: window.bando.version,
-  });
+  const username = String(f.get('username') || '').trim().toLowerCase();
+  const password = String(f.get('password') || '');
+  const v = window.bando.version;
+  let res;
+  try {
+    const auth = await e2e.authKey(username, password);
+    if (authMode === 'register') {
+      res = password.length < 8 ? { ok: false, error: 'Senha precisa de 8+ caracteres' } : await net.request('auth:register', { username, auth, name: f.get('name'), terms: true, v });
+    } else {
+      res = await net.request('auth:login', { username, auth, v });
+      // Account from before the password stopped going to the server: send it this one time.
+      if (res.needPassword) res = await net.request('auth:login', { username, auth, password, v });
+    }
+  } catch { res = { ok: false, error: 'Não deu certo' }; }
   btn.disabled = false;
   if (!res.ok) { $('#auth-error').textContent = res.error || 'Não deu certo'; return; }
   applyBootstrap(res);
+  e2eStart(res, password);
 };
 
 function applyBootstrap(res) {
@@ -469,7 +483,8 @@ net.on('dm:new', ({ dm, user: u }) => {
   mark('sidebar');
 });
 
-net.on('msg:new', (m) => {
+net.on('msg:new', async (m) => {
+  await openMsg(m);
   const st = S.msgs.get(m.channelId);
   if (st?.loaded && !st.list.some((x) => x.id === m.id)) {
     st.list.push(m);
@@ -489,13 +504,14 @@ net.on('msg:new', (m) => {
     const g = guildOfChannel(m.channelId);
     const where = dm ? author.name : `${author.name} em #${g?.channels.find((c) => c.id === m.channelId)?.name || ''}`;
     if (!isSilenced(m.channelId)) {
-      alertUser(where, m.content || (m.sticker ? '🖼️ figurinha' : '📎 anexo'));
+      alertUser(where, m.locked ? '🔒 mensagem protegida' : m.content || (m.sticker ? '🖼️ figurinha' : '📎 anexo'));
       if (!viewing || !focused) sound.msg();
     }
   }
   mark('rail', 'sidebar');
 });
-net.on('msg:update', (m) => {
+net.on('msg:update', async (m) => {
+  await openMsg(m);
   const st = S.msgs.get(m.channelId);
   if (!st?.loaded) return;
   const i = st.list.findIndex((x) => x.id === m.id);
@@ -1189,7 +1205,11 @@ function chatHeadHTML(channelId, ctx) {
   if (ctx.dm) {
     const inCall = (S.voice[channelId] || []).length;
     const joined = engine.roomId === channelId;
-    return `${avatar(ctx.other, { dot: true })}<h3>${esc(ctx.other.name)}</h3><span class="sub">${S.online.has(ctx.other.id) ? 'online' : 'offline'}</span><span class="spacer"></span>
+    const prot = sealTarget(channelId)
+      ? `<button class="e2e-tag on" data-safety title="Só você e ${esc(ctx.other.name)} conseguem ler. Clique pra ver o código de segurança.">${icon('lock')}Protegida</button>`
+      : !e2e.ready() ? `<button class="e2e-tag" data-unlock title="Digite sua senha pra proteger e ler as conversas privadas neste PC">${icon('lock')}Proteger</button>`
+      : `<span class="e2e-tag off" title="${esc(ctx.other.name)} ainda usa uma versão do Bando sem proteção. As mensagens vão sem criptografia de ponta a ponta.">Sem proteção: ${esc(ctx.other.name)} precisa atualizar</span>`;
+    return `${avatar(ctx.other, { dot: true })}<h3>${esc(ctx.other.name)}</h3><span class="sub">${S.online.has(ctx.other.id) ? 'online' : 'offline'}</span>${prot}<span class="spacer"></span>
       ${joined ? '' : `<button class="btn ${inCall ? 'primary' : ''}" data-call>${icon('phone')}${inCall ? 'Entrar na chamada' : 'Ligar'}</button>`}`;
   }
   return `<h3>${icon('hash')}${esc(ctx.channel.name)}</h3><span class="sub">${esc(ctx.guild.name)}</span>`;
@@ -1200,6 +1220,17 @@ function refreshChatHead(channelId, ctx) {
   head.innerHTML = chatHeadHTML(channelId, ctx);
   const b = $('[data-call]', head);
   if (b) b.onclick = () => joinVoice(channelId);
+  const u = $('[data-unlock]', head);
+  if (u) u.onclick = () => askUnlock(true);
+  const sf = $('[data-safety]', head);
+  if (sf) sf.onclick = async () => {
+    const code = await e2e.safetyCode(e2e.myPub(), ctx.other.pub);
+    const m = modal(`<div class="modal-head"><h2>Conversa protegida</h2><p>Só você e ${esc(ctx.other.name)} conseguem ler estas mensagens e anexos. Nem o servidor do Bando lê.</p></div>
+      <div class="field"><span>Código de segurança</span><b class="safety-code">${esc(code)}</b></div>
+      <p class="muted">Quer ter certeza absoluta? Compare este código com o de ${esc(ctx.other.name)} (por ligação ou pessoalmente). Se for igual nos dois PCs, ninguém está no meio.</p>
+      <div class="modal-foot"><button class="btn primary" data-x>Fechar</button></div>`);
+    $('[data-x]', m.el).onclick = () => m.close();
+  };
 }
 
 function mountChat(main, channelId, ctx) {
@@ -1213,7 +1244,7 @@ function mountChat(main, channelId, ctx) {
       <div id="composer-extras"></div>
       <div class="composer">
         <button class="icon-btn" data-attach title="Anexar arquivo">${icon('clip')}</button>
-        <textarea id="composer" rows="1" placeholder="Mensagem ${ctx.dm ? 'para ' + esc(ctx.other.name) : 'em #' + esc(ctx.channel.name)} · / pra comandos"></textarea>
+        <textarea id="composer" rows="1" placeholder="Mensagem ${ctx.dm ? (sealTarget(channelId) ? 'protegida ' : '') + 'para ' + esc(ctx.other.name) : 'em #' + esc(ctx.channel.name)} · / pra comandos"></textarea>
         <button class="icon-btn" data-emoji title="Emojis, emotes e figurinhas">${icon('smile')}</button>
         <button class="icon-btn" data-send title="Enviar">${icon('send')}</button>
       </div>
@@ -1276,6 +1307,7 @@ async function loadHistory(channelId) {
   $('#messages').innerHTML = '';
   const res = await net.request('msg:history', { channelId });
   if (!res.ok) return;
+  await openAll(res.messages);
   S.msgs.set(channelId, { list: res.messages, more: res.more, loaded: true });
   if (S.view.c === channelId) renderMessages();
 }
@@ -1285,6 +1317,7 @@ async function loadOlder(channelId) {
   if (!st?.loaded || !st.more || st.loading || !st.list.length) return;
   st.loading = true;
   const res = await net.request('msg:history', { channelId, before: st.list[0].ts });
+  if (res.ok) await openAll(res.messages);
   st.loading = false;
   if (!res.ok) return;
   st.list = [...res.messages, ...st.list];
@@ -1308,9 +1341,114 @@ function fmt(text, guild) {
   return s.replace(/\u0000(\d+)\u0000/g, (_, i) => keep[+i]);
 }
 
-function attachmentsHTML(list) {
+// ---------- protected DMs (see e2e.js) ----------
+// The other person's public key when this DM can be protected right now (both apps ready).
+function sealTarget(channelId) {
+  const dm = S.dms.get(channelId);
+  if (!dm || !e2e.ready()) return null;
+  return dmOther(dm)?.pub || null;
+}
+async function openMsg(m) {
+  if (!m?.enc || m.opened) return m;
+  if (!e2e.ready()) { Object.assign(m, { locked: true, content: '', attachments: [] }); return m; }
+  try {
+    const body = await e2e.open(m.channelId, m.enc, m.authorId === S.me.id);
+    Object.assign(m, { content: String(body.content || ''), attachments: Array.isArray(body.attachments) ? body.attachments : [], opened: true, locked: false, broken: false });
+  } catch { Object.assign(m, { broken: true, locked: false, content: '', attachments: [] }); }
+  return m;
+}
+const openAll = (list) => Promise.all(list.map(openMsg));
+const sealedFiles = new Map(); // url -> Promise<object URL>
+function hydrateSealed(el) {
+  for (const n of $$('[data-sealed]', el)) {
+    const { sealed: url, iv, mime, k } = n.dataset;
+    const [dmId, pub] = k.split('|');
+    n.removeAttribute('data-sealed');
+    if (!sealedFiles.has(url)) {
+      sealedFiles.set(url, fetch(S.server + url)
+        .then((r) => { if (!r.ok) throw new Error('arquivo'); return r.arrayBuffer(); })
+        .then((b) => e2e.openFile(dmId, pub, iv, b))
+        .then((pt) => URL.createObjectURL(new Blob([pt], { type: mime || 'application/octet-stream' }))));
+      sealedFiles.get(url).catch(() => sealedFiles.delete(url));
+    }
+    sealedFiles.get(url).then((src) => { if (n.tagName === 'A') n.href = src; else n.src = src; })
+      .catch(() => { n.classList.add('sealed-bad'); n.title = 'Não deu pra abrir o anexo'; });
+  }
+}
+
+// After sign-in: open (or create) this account's DM key. With the password in hand it's silent;
+// a token sign-in uses the copy on this PC, or asks once.
+async function e2eStart(res, password) {
+  S.keyBox = res.keyBox || null;
+  try {
+    if (password) return await e2eUnlock(password);
+    if (await e2e.loadSaved(S.me.id, S.me.pub)) return reopenSealed();
+    if (LS.get('e2eSkip', 0) > Date.now()) return;
+    setTimeout(() => askUnlock(false), 1500);
+  } catch (e) { console.warn('e2e', e); }
+}
+async function e2eUnlock(password) {
+  const made = await e2e.unlock(S.me.id, password, S.keyBox);
+  if (made) {
+    const r = await net.request('e2e:setup', made);
+    if (r.ok) { S.me = r.me; S.users.set(r.me.id, r.me); S.keyBox = made.box; }
+    else if (r.box) { S.keyBox = r.box; await e2e.unlock(S.me.id, password, r.box); } // another PC set it up first
+    else { e2e.lock(); throw new Error(r.error || 'Não deu pra ativar'); }
+  }
+  reopenSealed();
+}
+function reopenSealed() {
+  const all = [];
+  for (const st of S.msgs.values()) for (const m of st.list) if (m.enc && !m.opened) all.push(openMsg(m));
+  Promise.all(all).then(() => { if (S.view.c && S.msgs.get(S.view.c)?.loaded) renderMessages({ keepScroll: true }); mark('main'); });
+}
+let unlockOpen = false;
+function askUnlock(fromClick) {
+  if (unlockOpen || e2e.ready() || !S.me) return;
+  unlockOpen = true;
+  const fresh = !S.keyBox;
+  const m = modal(`
+    <div class="modal-head"><h2>${fresh ? 'Proteger suas conversas privadas' : 'Abrir suas conversas protegidas'}</h2>
+      <p>${fresh ? 'Com isso, só você e a outra pessoa leem as conversas privadas e os anexos. Nem o servidor do Bando consegue ler. Digite sua senha pra ativar.' : 'Digite sua senha pra ler as conversas protegidas neste PC. É só desta vez.'}</p></div>
+    <label class="field"><span>Sua senha</span><input type="password" data-pw autocomplete="current-password"></label>
+    ${fresh ? '<p class="muted">Importante: se esquecer a senha, as conversas protegidas não têm como voltar.</p>' : ''}
+    <p class="form-error" data-err role="alert"></p>
+    <div class="modal-foot"><button class="btn ghost" data-x>Agora não</button><button class="btn primary" data-ok>${fresh ? 'Ativar' : 'Abrir'}</button></div>`,
+  { onClose: () => { unlockOpen = false; } });
+  const go = async () => {
+    const pw = $('[data-pw]', m.el).value;
+    if (!pw) return;
+    const btn = $('[data-ok]', m.el);
+    btn.disabled = true;
+    try {
+      // Confirm with the server first: a typo here would lock the conversations under a wrong password.
+      const auth = await e2e.authKey(S.me.username, pw);
+      let r = await net.request('auth:check', { auth });
+      if (r.needPassword) r = await net.request('auth:check', { auth, password: pw });
+      if (!r.ok) throw new Error(r.error || 'Senha errada');
+      await e2eUnlock(pw);
+      m.close();
+      toast(fresh ? 'Conversas privadas protegidas' : 'Conversas protegidas abertas');
+    } catch (e) { btn.disabled = false; $('[data-err]', m.el).textContent = e.message || 'Não deu certo'; }
+  };
+  $('[data-x]', m.el).onclick = () => { if (!fromClick) LS.set('e2eSkip', Date.now() + 86400000); m.close(); };
+  $('[data-ok]', m.el).onclick = go;
+  $('[data-pw]', m.el).onkeydown = (e) => { if (e.key === 'Enter') go(); };
+}
+
+function attachmentsHTML(list, m) {
   if (!list?.length) return '';
   return `<div class="attachments">${list.map((a) => {
+    if (a.iv && m?.enc) {
+      // Protected file: downloaded and opened here (hydrateSealed), never readable on the server.
+      const k = esc(m.channelId + '|' + e2e.otherPub(m.enc, m.authorId === S.me.id));
+      const sa = `data-sealed="${esc(a.url)}" data-iv="${esc(a.iv)}" data-mime="${esc(a.type || '')}" data-k="${k}"`;
+      const type = String(a.type || '');
+      if (type.startsWith('image/')) return `<img ${sa} alt="${esc(a.name)}" data-zoom>`;
+      if (type.startsWith('video/')) return `<video ${sa} controls preload="metadata"></video>`;
+      if (type.startsWith('audio/')) return `<audio ${sa} controls preload="none"></audio>`;
+      return `<a class="file-chip" ${sa} href="#" download="${esc(a.name)}">${icon('lock')}<span>${esc(a.name)}<br><small>${fmtSize(a.size)}</small></span></a>`;
+    }
     const url = esc(S.server + a.url);
     if (a.type.startsWith('image/')) return `<img src="${url}" alt="${esc(a.name)}" loading="lazy" data-zoom>`;
     if (a.type.startsWith('video/')) return `<video src="${url}" controls preload="metadata"></video>`;
@@ -1339,7 +1477,9 @@ function messageHTML(m, prev) {
       ${first ? `<div class="meta"><b style="color:${esc(u.color)}" data-user="${u.id}">${esc(u.name)}</b><time>${fmtDate(m.ts)}</time></div>` : ''}
       ${m.content ? `<div class="body ${isJumbo(m.content, g) ? 'jumbo' : ''}">${fmt(m.content, g)}${m.edited ? '<span class="edited">(editada)</span>' : ''}</div>` : ''}
       ${m.sticker ? `<img class="sticker" src="${esc(S.server + m.sticker.url)}" alt="${esc(m.sticker.name)}" title="${esc(m.sticker.name)}">` : ''}
-      ${attachmentsHTML(m.attachments)}
+      ${m.locked ? `<div class="body sealed-note" data-unlock>${icon('lock')}Mensagem protegida. Clique pra digitar sua senha e ler.</div>` : ''}
+      ${m.broken ? `<div class="body sealed-note">${icon('lock')}Não deu pra abrir esta mensagem.</div>` : ''}
+      ${attachmentsHTML(m.attachments, m)}
       ${reactions.length ? `<div class="reactions">${reactions.map(([e, ids]) => `<button class="reaction ${ids.includes(S.me.id) ? 'mine' : ''}" data-react="${esc(e)}" title="${esc(ids.map((i) => user(i).name).join(', '))}">${reactionFace(e, g)} ${ids.length}</button>`).join('')}</div>` : ''}
     </div>
     <div class="msg-tools">
@@ -1432,6 +1572,8 @@ function bindMessages(box, only) {
       document.body.append(lb);
     }));
     $$('[data-user]', el).forEach((n) => (n.onclick = (e) => memberMenu(n.dataset.user, e.clientX, e.clientY)));
+    $$('[data-unlock]', el).forEach((n) => (n.onclick = () => askUnlock(true)));
+    hydrateSealed(el);
     $$('.avatar', el).forEach((n) => (n.onclick = (e) => memberMenu(find()?.authorId, e.clientX, e.clientY)));
     const jump = $('[data-jump]', el);
     if (jump) jump.onclick = () => {
@@ -1465,7 +1607,11 @@ function startEdit(m) {
       e.preventDefault();
       const content = ta.value.trim();
       if (!content && !m.attachments?.length) return deleteMessage(m);
-      if (content !== m.content) await net.request('msg:edit', { messageId: m.id, content });
+      if (content !== m.content) {
+        const pub = m.enc ? sealTarget(m.channelId) : null;
+        if (m.enc && !pub) { toast('Abra suas conversas protegidas (senha) pra editar', true); return replaceMessage(m); }
+        await net.request('msg:edit', pub ? { messageId: m.id, enc: await e2e.seal(m.channelId, pub, { content, attachments: m.attachments || [] }) } : { messageId: m.id, content });
+      }
       else replaceMessage(m);
       $('#composer')?.focus();
     }
@@ -1523,6 +1669,13 @@ async function shrinkImageNow(file, { square = 0, max = 2048 } = {}) {
   return new File([blob], name, { type: 'image/webp' });
 }
 
+async function uploadSealed(file, dmId, pub) {
+  const f = await shrinkImage(file, {});
+  const { iv, data } = await e2e.sealFile(dmId, pub, await f.arrayBuffer());
+  const res = await uploadFile(new File([data], 'protegido.bin', { type: 'application/octet-stream' }), false);
+  return { ...res, name: f.name || file.name || 'arquivo', type: f.type || 'application/octet-stream', size: f.size, iv };
+}
+
 async function uploadFile(file, shrink) {
   if (shrink !== false) file = await shrinkImage(file, shrink || {});
   const r = await fetch(S.server + '/upload', {
@@ -1536,11 +1689,12 @@ async function uploadFile(file, shrink) {
 }
 
 function addFiles(files) {
+  const dmId = S.view.c, pub = sealTarget(dmId);
   for (const f of files.slice(0, 10)) {
     if (f.size > MAX_UPLOAD) { toast(`${f.name} passa de 25 MB`, true); continue; }
     const p = { id: Math.random().toString(36).slice(2), name: f.name || 'imagem colada', status: 'loading', preview: f.type.startsWith('image/') ? URL.createObjectURL(f) : null };
     S.pending.push(p);
-    uploadFile(f).then((res) => { p.status = 'done'; p.res = res; renderComposerExtras(); })
+    (pub ? uploadSealed(f, dmId, pub) : uploadFile(f)).then((res) => { p.status = 'done'; p.res = res; renderComposerExtras(); })
       .catch((e) => { S.pending = S.pending.filter((x) => x !== p); toast(e.message, true); renderComposerExtras(); });
   }
   renderComposerExtras();
@@ -1560,7 +1714,17 @@ async function sendMessage(channelId) {
   S.pending.forEach((p) => p.preview && URL.revokeObjectURL(p.preview));
   S.pending = []; S.reply = null;
   renderComposerExtras();
-  const r = await net.request('msg:send', { channelId, content, attachments, replyTo });
+  const pub = sealTarget(channelId);
+  let payload = { channelId, content, attachments, replyTo };
+  if (attachments.some((a) => a.iv) && !pub) { toast('O anexo foi protegido pra outra conversa. Anexe de novo.', true); ta.value = content; return; }
+  if (pub) {
+    try {
+      // The server keeps only the sealed text and an anonymous list of the files (to delete them later).
+      const enc = await e2e.seal(channelId, pub, { content, attachments });
+      payload = { channelId, enc, replyTo, attachments: attachments.map((a) => ({ url: a.url, name: 'arquivo', type: 'application/octet-stream', size: a.size })) };
+    } catch { toast('Não deu pra proteger a mensagem', true); ta.value = content; return; }
+  }
+  const r = await net.request('msg:send', payload);
   if (!r.ok) { toast(r.error || 'Não enviou', true); ta.value = content; }
 }
 
@@ -2726,6 +2890,7 @@ function openSettings(tab = 'conta') {
     if (!(await confirmDialog('Sair da conta?', 'Você volta pra tela de entrada.', 'Sair'))) return;
     await leaveVoice();
     net.emit('auth:logout', { token: S.token }, () => {});
+    await e2e.forgetLocal(S.me.id);
     LS.del('token');
     location.reload();
   };
@@ -2807,7 +2972,10 @@ function tabAccount(body) {
     $('[data-x]', m.el).onclick = () => m.close();
     $('[data-ok]', m.el).onclick = async (e) => {
       e.target.disabled = true;
-      const r = await net.request('auth:delete', { password: $('[data-delpw]', m.el).value });
+      const pw = $('[data-delpw]', m.el).value;
+      let r = await net.request('auth:delete', { auth: await e2e.authKey(S.me.username, pw) });
+      if (r.needPassword) r = await net.request('auth:delete', { password: pw });
+      if (r.ok) await e2e.forgetLocal(S.me.id);
       if (!r.ok) { e.target.disabled = false; $('[data-delerr]', m.el).textContent = r.error || 'Não deu certo'; return; }
       await leaveVoice();
       S.token = null; LS.del('token');
@@ -2815,7 +2983,14 @@ function tabAccount(body) {
     };
   };
   $('[data-pw]', body).onclick = async () => {
-    const r = await net.request('auth:password', { current: $('[data-cur]', body).value, next: $('[data-next]', body).value });
+    const cur = $('[data-cur]', body).value, next = $('[data-next]', body).value;
+    if (next.length < 8) return toast('Senha nova precisa de 8+ caracteres', true);
+    const payload = { currentAuth: await e2e.authKey(S.me.username, cur), nextAuth: await e2e.authKey(S.me.username, next) };
+    // The conversation key is wrapped by the password: wrap it again under the new one.
+    if (S.keyBox) { try { payload.box = await e2e.rewrap(S.keyBox, cur, next); } catch { return toast('Senha atual errada', true); } }
+    let r = await net.request('auth:password', payload);
+    if (r.needPassword) r = await net.request('auth:password', { current: cur, next });
+    if (r.ok && payload.box) S.keyBox = payload.box;
     toast(r.ok ? 'Senha trocada' : r.error, !r.ok);
     if (r.ok) { $('[data-cur]', body).value = ''; $('[data-next]', body).value = ''; }
   };
@@ -3109,6 +3284,7 @@ function tabPerf(body) {
 window.__bando = { engine, S, get music() { return music; } };
 window.__bandoNet = net;
 window.__bandoUpload = uploadFile; // tests
+Object.assign(window, { __bandoOpenDM: openDM, __bandoAddFiles: addFiles, __bandoE2E: e2e }); // tests
 document.body.classList.add('os-' + window.bando.platform);
 if (window.bando.platform === 'darwin') {
   for (const el of document.querySelectorAll('[title*="Ctrl+"]')) el.title = el.title.replace(/Ctrl\+/g, '⌘');
