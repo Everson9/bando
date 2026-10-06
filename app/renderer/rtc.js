@@ -1169,18 +1169,24 @@ export class VoiceEngine extends EventTarget {
     let out = null;
     const codecs = {};
     stats.forEach((s) => { if (s.type === 'codec') codecs[s.id] = s.mimeType; });
-    stats.forEach((s) => {
-      if (s.type === 'inbound-rtp' && s.kind === 'video') {
-        const prev = memo.lastIn?.[s.id];
-        const kbps = prev ? ((s.bytesReceived - prev.bytes) * 8) / (s.timestamp - prev.ts) : 0;
-        (memo.lastIn ||= {})[s.id] = { bytes: s.bytesReceived, ts: s.timestamp };
-        out = {
-          width: s.frameWidth, height: s.frameHeight, fps: Math.round(s.framesPerSecond || 0),
-          mbps: Math.round(kbps / 100) / 10, codec: (codecs[s.codecId] || '').replace('video/', ''),
-          decoder: s.decoderImplementation || '', sfu: !direct,
-        };
-      }
-    });
+    // Through the SFU the report can hold more than one video entry and may leave size/fps out:
+    // take the busiest entry, and derive fps from frames decoded and size from the track.
+    let best = null;
+    stats.forEach((s) => { if (s.type === 'inbound-rtp' && s.kind === 'video' && (!best || (s.bytesReceived || 0) > (best.bytesReceived || 0))) best = s; });
+    if (best) {
+      const s = best;
+      const prev = memo.lastIn?.[s.id];
+      const secs = prev ? (s.timestamp - prev.ts) / 1000 : 0;
+      const kbps = prev ? ((s.bytesReceived - prev.bytes) * 8) / (s.timestamp - prev.ts) : 0;
+      const fps = s.framesPerSecond || (prev && secs > 0 ? ((s.framesDecoded || 0) - prev.frames) / secs : 0);
+      (memo.lastIn ||= {})[s.id] = { bytes: s.bytesReceived, frames: s.framesDecoded || 0, ts: s.timestamp };
+      const set = track.getSettings?.() || {};
+      out = {
+        width: s.frameWidth || set.width, height: s.frameHeight || set.height, fps: Math.round(fps || 0),
+        mbps: Math.round(kbps / 100) / 10, codec: (codecs[s.codecId] || '').replace('video/', ''),
+        decoder: s.decoderImplementation || '', sfu: !direct,
+      };
+    }
     return out;
   }
 

@@ -2321,6 +2321,16 @@ setInterval(async () => {
     } else {
       const [sid, streamId] = el.dataset.stats.split('|');
       const s = await engine.inboundStats(sid, streamId);
+      // Through the SFU, Chromium leaves size/fps out of the link report: read what the tile shows.
+      const v = $('video', el);
+      if (s && v && (!s.width || !s.fps)) {
+        const q = v.getVideoPlaybackQuality?.();
+        const now = performance.now(), shown = q?.totalVideoFrames || 0;
+        const prev = v.__fpsAt;
+        v.__fpsAt = { now, shown };
+        s.width = s.width || v.videoWidth; s.height = s.height || v.videoHeight;
+        if (!s.fps && prev && now > prev.now) s.fps = Math.round(((shown - prev.shown) * 1000) / (now - prev.now));
+      }
       if (s) out.textContent = `${s.width || '?'}×${s.height || '?'} · ${s.fps}fps · ${s.mbps} Mbps${s.codec ? ' · ' + s.codec : ''}${s.sfu ? ' · via servidor' : ''}`;
     }
   }
