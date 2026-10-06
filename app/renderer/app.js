@@ -1620,8 +1620,8 @@ function renderMusicPanel(stage) {
           <button class="icon-btn" data-mskip title="Pular">${icon('skip')}</button>
           <button class="icon-btn" data-mstop title="Parar e limpar a fila">${icon('x')}</button>
         </div>
-      </div>` : '<p class="muted">Nada tocando. Cole um link do YouTube aqui embaixo: todo mundo da call ouve junto.</p>'}
-    <form class="row" data-madd><input class="input" data-url placeholder="Link do YouTube" style="flex:1;min-width:0"><button class="btn primary">Pôr</button></form>
+      </div>` : '<p class="muted">Nada tocando. Digite o nome da música (ex.: billie jean) ou cole um link do YouTube: todo mundo da call ouve junto.</p>'}
+    <form class="row" data-madd><input class="input" data-url placeholder="Nome da música ou link" style="flex:1;min-width:0"><button class="btn primary">Pôr</button></form>
     <label class="field"><span>Volume da música (só pra você)</span><input type="range" min="0" max="100" value="${LS.get('musicVolume', 40)}" data-mvol style="accent-color:var(--accent)"></label>
     ${st.queue.length ? `<span class="label">Na fila — ${st.queue.length}</span><div class="music-queue">${st.queue.map((q, i) => `
       <div class="music-q"><span>${i + 1}</span><div><b>${esc(q.title)}</b><small>${esc(q.by)}</small></div><button class="icon-btn" data-mrm="${esc(q.key)}" title="Tirar da fila">${icon('x')}</button></div>`).join('')}</div>` : ''}`;

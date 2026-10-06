@@ -32,6 +32,38 @@ function safeEqual(a, b) {
   return r === 0;
 }
 
+// YouTube search without an API key: read the results page's embedded ytInitialData (what music
+// bots like Jockie/ytsr do). Returns [{ id, title, author, seconds }].
+async function youtubeSearch(q, limit = 6) {
+  const r = await fetch('https://www.youtube.com/results?search_query=' + encodeURIComponent(q) + '&sp=EgIQAQ%253D%253D', {
+    headers: {
+      'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36',
+      'accept-language': 'pt-BR,pt;q=0.9,en;q=0.8',
+      cookie: 'CONSENT=YES+1; SOCS=CAI',
+    },
+  });
+  if (!r.ok) return [];
+  const html = await r.text();
+  const m = /var ytInitialData = (\{.*?\});<\/script>/s.exec(html) || /ytInitialData"\] = (\{.*?\});/s.exec(html);
+  if (!m) return [];
+  let data;
+  try { data = JSON.parse(m[1]); } catch { return []; }
+  const out = [];
+  const walk = (o) => {
+    if (!o || typeof o !== 'object' || out.length >= limit) return;
+    if (o.videoRenderer?.videoId) {
+      const v = o.videoRenderer;
+      const len = v.lengthText?.simpleText || '';
+      const seconds = len.split(':').reduce((a, x) => a * 60 + (+x || 0), 0);
+      if (len) out.push({ id: v.videoId, title: v.title?.runs?.[0]?.text || '', author: v.ownerText?.runs?.[0]?.text || '', seconds });
+      return;
+    }
+    for (const k in o) walk(o[k]);
+  };
+  walk(data.contents);
+  return out;
+}
+
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
@@ -730,11 +762,18 @@ export class Hub extends DurableObject {
       'music:add': H(async function ({ att, me, d }) {
         if (att.voice?.roomId !== d.roomId) return { ok: false, error: 'Entre na call pra pôr música' };
         const url = String(d.url || '').trim();
-        const m = /(?:youtu\.be\/|youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/|live\/|embed\/))([\w-]{11})/.exec(url) || /^([\w-]{11})$/.exec(url);
-        if (!m) return { ok: false, error: 'Cole um link do YouTube' };
-        const id = m[1];
+        const m = /(?:youtu\.be\/|youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/|live\/|embed\/))([\w-]{11})/.exec(url);
+        let id = m?.[1];
         let title = 'Vídeo do YouTube', author = '';
-        try {
+        if (!id) {
+          // Typed a name ("billie jean"): search like music bots do, prefer songs under 15 min.
+          if (url.length < 2) return { ok: false, error: 'Digite o nome da música ou cole um link' };
+          const found = await youtubeSearch(url).catch(() => []);
+          const pick = found.find((v) => v.seconds > 30 && v.seconds <= 900) || found[0];
+          if (!pick) return { ok: false, error: 'Não achei nada com esse nome' };
+          id = pick.id; title = pick.title.slice(0, 120); author = pick.author.slice(0, 60);
+        }
+        if (title === 'Vídeo do YouTube') try {
           const r = await fetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent('https://www.youtube.com/watch?v=' + id)}`);
           if (r.ok) { const j = await r.json(); title = String(j.title || title).slice(0, 120); author = String(j.author_name || '').slice(0, 60); }
           else if (r.status === 401 || r.status === 403) return { ok: false, error: 'Esse vídeo não pode tocar fora do YouTube' };

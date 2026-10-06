@@ -96,6 +96,7 @@ app.whenReady().then(async () => {
     await js(B, `window.__sfuDebug = true;`);
   }
   if (process.env.GPU === '0') await js(A, `window.__bando.engine.settings.gpuLive = false;`);
+  if (process.env.GPU === '1') await js(A, `window.__bando.engine.settings.gpuLive = true;`);
   // voice: both join "Resenha" (A without AI denoise so the fake beep isn't scrubbed; gate stays on)
   await js(A, `window.__bando.engine.settings.noise = 'off'; window.__bando.engine.settings.gate = true;`);
   await js(A, `[...document.querySelectorAll('[data-v]')][0].click();`);
@@ -115,7 +116,7 @@ app.whenReady().then(async () => {
   // Rádio: A queues a video; both should be playing it in sync
   await js(A, `document.querySelector('[data-a="music"]').click()`);
   await wait(500);
-  await js(A, `document.querySelector('[data-url]').value = 'https://www.youtube.com/watch?v=jNQXAC9IVRw'; document.querySelector('[data-madd]').requestSubmit();`);
+  await js(A, `document.querySelector('[data-url]').value = 'billie jean'; document.querySelector('[data-madd]').requestSubmit();`);
   await wait(9000);
   await shot(A, '05b-music.png');
   const mus = `const m = window.__bando.music; return { title: m.state?.current?.title, ready: m.ready, t: Math.round(m.t * 10) / 10, d: Math.round(m.d) };`;
@@ -141,6 +142,10 @@ app.whenReady().then(async () => {
   await js(B, `document.querySelector('[data-act="watch"]').click()`);
   await wait(8000);
   await shot(B, '08-viewer-live.png');
+  if (process.env.GPU === '1') {
+    console.log('GPU A:', JSON.stringify(await js(A, `const e = window.__bando.engine; const t = e.screen?.getVideoTracks()[0]; const out = []; for (const p of e.peers.values()) { const st = await p.pc.getStats(); st.forEach(s => { if (s.type === 'outbound-rtp' && s.kind === 'video') out.push({ enc: s.encoderImplementation, fe: s.framesEncoded, fs: s.framesSent, w: s.frameWidth, lim: s.qualityLimitationReason }); if (s.type === 'media-source' && s.kind === 'video') out.push({ src: true, frames: s.frames, w: s.width, fps: s.framesPerSecond }); }); for (const tr of p.pc.getTransceivers()) out.push({ mid: tr.mid, dir: tr.direction, cur: tr.currentDirection, kind: tr.sender.track?.kind, sendTrack: tr.sender.track === t }); } return { track: t && { ctor: t.constructor.name, state: t.readyState, muted: t.muted, settings: t.getSettings() }, out };`)));
+    console.log('GPU B:', JSON.stringify(await js(B, `const e = window.__bando.engine; const out = []; for (const p of e.peers.values()) { const st = await p.pc.getStats(); st.forEach(s => { if (s.type === 'inbound-rtp' && s.kind === 'video') out.push({ fr: s.framesReceived, fd: s.framesDecoded, w: s.frameWidth, kb: Math.round(s.bytesReceived / 1024), dec: s.decoderImplementation }); }); } return out;`)));
+  }
   console.log('VIEWER path:', JSON.stringify(await js(B, `const e = window.__bando.engine; const v = document.querySelector('.tile video'); const q = v?.getVideoPlaybackQuality?.(); return { sfuStreams: [...e.sfuStreams.values()].map(x => ({ pending: x.pending, tracks: x.stream?.getTracks().map(t => t.kind + ':' + t.readyState) })), watchState: e.watchState, video: v ? { w: v.videoWidth, h: v.videoHeight, frames: q?.totalVideoFrames } : null }`)));
   if (process.env.SFU) { await wait(10000); console.log('VIEWER +10s:', JSON.stringify(await js(B, `const e = window.__bando.engine; const v = document.querySelector('.tile video'); const q = v?.getVideoPlaybackQuality?.(); return { sfu: [...e.sfuStreams.values()].map(x => ({ pending: x.pending, tracks: x.stream?.getTracks().map(t => t.kind + ':' + t.readyState + ':' + t.muted) })), pc: e.sfu?.pc?.connectionState, ice: e.sfu?.pc?.iceConnectionState, video: v ? { w: v.videoWidth, h: v.videoHeight, frames: q?.totalVideoFrames, src: !!v.srcObject } : null }`))); await shot(B, '08c-viewer-sfu.png'); }
   console.log('SHARER sfu:', JSON.stringify(await js(A, `const e = window.__bando.engine; return e.sfuScreen ? { session: e.sfuScreen.session.slice(0, 8), video: e.sfuScreen.video } : null`)));

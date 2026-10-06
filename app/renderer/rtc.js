@@ -73,15 +73,15 @@ function preferH264(transceiver) {
 }
 
 // Experimental (off by default, settings.gpuLive = true): re-emit screen frames through a
-// generated track so Chromium treats it as a camera and uses the GPU encoder. Measured 2026-10-05:
-// viewers got a black tile with it, so it stays off until fixed.
+// generated track hoping Chromium uses the GPU encoder. Measured 2026-10-06: works (no more black
+// tile) but Chromium still picks OpenH264 for it, even with camera-like params — no gain, so off.
 function asGpuEncodableTrack(track) {
   try {
     if (typeof MediaStreamTrackProcessor !== 'function' || typeof MediaStreamTrackGenerator !== 'function') return track;
     const proc = new MediaStreamTrackProcessor({ track, maxBufferSize: 2 });
     const gen = new MediaStreamTrackGenerator({ kind: 'video' });
     proc.readable.pipeTo(gen.writable).catch(() => {});
-    gen.contentHint = track.contentHint;
+    gen.contentHint = '';
     gen.source = track;
     return gen;
   } catch {
@@ -497,7 +497,7 @@ export class VoiceEngine extends EventTarget {
     const out = gpu === vt ? stream : new MediaStream([gpu, ...stream.getAudioTracks()]);
     out.source = stream; // original capture, stopped together
     this.screen = out;
-    for (const p of this.peers.values()) this.#addStream(p, stream, 'screen');
+    for (const p of this.peers.values()) this.#addStream(p, out, 'screen');
     this.#pushState();
     this.#emit('change');
   }
