@@ -8,37 +8,48 @@ import { SfuClient } from './sfu.js';
 
 const DEFAULT_ICE = [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }];
 
+// bitrate = ceiling, floor = what congestion control may never go below while live ("modo
+// estável"). The group is on wired 250Mb+ links, so holding 7+ Mbps beats WebRTC's timid default
+// that collapses to ~1 Mbps on a motion spike and then crawls back up.
 export const SCREEN_PRESETS = {
-  '720p60': { label: '720p · 60fps', hint: 'Internet fraca', width: 1280, height: 720, fps: 60, bitrate: 4_500_000, content: 'motion' },
-  '1080p60': { label: '1080p · 60fps', hint: 'Jogo, vídeo — padrão', width: 1920, height: 1080, fps: 60, bitrate: 8_000_000, content: 'motion' },
-  '1080p30': { label: '1080p · 30fps', hint: 'Texto, código, slides', width: 1920, height: 1080, fps: 30, bitrate: 5_000_000, content: 'detail' },
-  '1440p60': { label: '1440p · 60fps', hint: 'Fonte, rede boa', width: 2560, height: 1440, fps: 60, bitrate: 12_000_000, content: 'motion' },
+  '720p60': { label: '720p · 60fps', hint: 'Internet fraca', width: 1280, height: 720, fps: 60, bitrate: 6_000_000, floor: 3_000_000, content: 'motion' },
+  '1080p60': { label: '1080p · 60fps', hint: 'Jogo, vídeo — padrão', width: 1920, height: 1080, fps: 60, bitrate: 12_000_000, floor: 7_000_000, content: 'motion' },
+  '1080p30': { label: '1080p · 30fps', hint: 'Texto, código, slides', width: 1920, height: 1080, fps: 30, bitrate: 8_000_000, floor: 4_000_000, content: 'detail' },
+  '1440p60': { label: '1440p · 60fps', hint: 'Fonte, rede boa', width: 2560, height: 1440, fps: 60, bitrate: 18_000_000, floor: 10_000_000, content: 'motion' },
 };
 
 const CAMERA = { width: 1280, height: 720, fps: 30, bitrate: 1_800_000 };
 
-// Raise Chromium's conservative start bitrate so the first seconds of a share aren't mush.
-function mungeSdp(sdp) {
-  const lines = sdp.split('\r\n');
-  const videoPts = new Set();
-  const opusPts = new Set();
-  for (const l of lines) {
-    const m = /^a=rtpmap:(\d+) (H264|VP8|VP9|AV1)\//i.exec(l);
-    if (m) videoPts.add(m[1]);
-    const o = /^a=rtpmap:(\d+) opus\//i.exec(l);
-    if (o) opusPts.add(o[1]);
-  }
-  return lines.map((l) => {
-    const f = /^a=fmtp:(\d+) (.*)$/.exec(l);
-    if (!f) return l;
-    if (videoPts.has(f[1]) && !l.includes('x-google-start-bitrate')) {
-      return `${l};x-google-start-bitrate=4000;x-google-min-bitrate=800;x-google-max-bitrate=14000`;
+// Bitrate hints per m-section. Live sections get start = ceiling and a hard floor
+// (x-google-min-bitrate) so a motion spike can't drop it to ~1 Mbps; everything else stays modest.
+// Applied to local AND remote descriptions.
+export function mungeSdp(sdp, isScreenSection = () => false, preset = null) {
+  const parts = sdp.split('\r\nm=');
+  return parts.map((sec, i) => {
+    if (i === 0) return sec;
+    const lines = ('m=' + sec).split('\r\n');
+    const kind = lines[0].slice(2).split(' ')[0];
+    const mid = (lines.find((l) => l.startsWith('a=mid:')) || '').slice(6);
+    const msid = (lines.find((l) => l.startsWith('a=msid:')) || '').slice(7).split(' ')[0];
+    const screen = kind === 'video' && preset && isScreenSection(mid, msid);
+    const pts = new Set();
+    for (const l of lines) {
+      const m = /^a=rtpmap:(\d+) (H264|VP8|VP9|AV1|opus)\//i.exec(l);
+      if (m) pts.add(m[1]);
     }
-    if (opusPts.has(f[1]) && !l.includes('maxaveragebitrate')) {
-      return `${l};maxaveragebitrate=128000;stereo=1;sprop-stereo=1;useinbandfec=1;usedtx=0`;
-    }
-    return l;
-  }).join('\r\n');
+    const out = lines.map((l) => {
+      const f = /^a=fmtp:(\d+) (.*)$/.exec(l);
+      if (!f || !pts.has(f[1])) return l;
+      const clean = l.replace(/;x-google-(start|min|max)-bitrate=\d+/g, '');
+      if (kind === 'audio') return clean.includes('maxaveragebitrate') ? clean : `${clean};maxaveragebitrate=128000;stereo=1;sprop-stereo=1;useinbandfec=1;usedtx=0`;
+      if (screen) {
+        const k = (x) => Math.round(x / 1000);
+        return `${clean};x-google-start-bitrate=${k(preset.bitrate)};x-google-min-bitrate=${k(preset.floor)};x-google-max-bitrate=${k(preset.bitrate * 1.15)}`;
+      }
+      return `${clean};x-google-start-bitrate=1500;x-google-min-bitrate=300;x-google-max-bitrate=14000`;
+    });
+    return out.join('\r\n').slice(2);
+  }).join('\r\nm=');
 }
 
 function preferH264(transceiver) {
@@ -61,9 +72,9 @@ function preferH264(transceiver) {
   } catch {}
 }
 
-// Chromium forces software H.264 for anything it knows is a screen capture, which drops fps on
-// fast motion. Re-emitting the frames through a generated track (insertable streams) makes it a
-// plain video track, so the GPU encoder (Media Foundation: NVENC/AMF/QSV) can take it.
+// Experimental (off by default, settings.gpuLive = true): re-emit screen frames through a
+// generated track so Chromium treats it as a camera and uses the GPU encoder. Measured 2026-10-05:
+// viewers got a black tile with it, so it stays off until fixed.
 function asGpuEncodableTrack(track) {
   try {
     if (typeof MediaStreamTrackProcessor !== 'function' || typeof MediaStreamTrackGenerator !== 'function') return track;
@@ -80,7 +91,7 @@ function asGpuEncodableTrack(track) {
 
 function applyScreenParams(params, pr) {
   const enc = params.encodings[0];
-  enc.maxBitrate = pr.bitrate;
+  enc.maxBitrate = Math.round(pr.bitrate * 1.15);
   enc.maxFramerate = pr.fps;
   enc.scaleResolutionDownBy = 1;
   enc.priority = enc.networkPriority = 'high';
@@ -339,7 +350,7 @@ export class VoiceEngine extends EventTarget {
       const id = stream.id.replace(/[^\w]/g, '').slice(0, 40);
       const items = [{ track: v, name: `scr-${id}-v`, stream, prepare: (tr) => preferH264(tr), tune: (s) => tuneScreenSender(s, this.screenPreset) }];
       if (a) items.push({ track: a, name: `scr-${id}-a`, stream, tune: (s) => tuneAudioSender(s, 160_000) });
-      const r = await this.#getSfu().push(items, mungeSdp);
+      const r = await this.#getSfu().push(items, (sdp) => mungeSdp(sdp, () => true, this.screenPreset));
       if (this.screen !== stream) return this.sfu.close(r.mids); // stopped meanwhile
       this.sfuScreen = { session: r.sessionId, video: items[0].name, audio: a ? items[1].name : null, mids: r.mids };
       this.#pushState();
@@ -464,8 +475,9 @@ export class VoiceEngine extends EventTarget {
     for (const e of this.sfuStreams.values()) e.el?.setSinkId?.(deviceId || '').catch(() => {});
   }
 
-  async startScreen(presetKey, sourceId, withAudio) {
-    const preset = SCREEN_PRESETS[presetKey] || SCREEN_PRESETS['1080p60'];
+  async startScreen(presetKey, sourceId, withAudio, mbps) {
+    let preset = SCREEN_PRESETS[presetKey] || SCREEN_PRESETS['1080p60'];
+    if (mbps > 0) preset = { ...preset, bitrate: Math.round(mbps * 1e6), floor: Math.round(mbps * 0.6e6) };
     this.screenPreset = preset;
     await window.bando.selectScreen({ id: sourceId, audio: !!withAudio });
     const stream = await navigator.mediaDevices.getDisplayMedia({
@@ -481,7 +493,7 @@ export class VoiceEngine extends EventTarget {
     try { await vt.applyConstraints({ frameRate: { ideal: preset.fps, max: preset.fps }, width: { max: preset.width }, height: { max: preset.height } }); } catch {}
     vt.addEventListener('ended', () => this.stopScreen());
     if (this.screen) this.stopScreen(true);
-    const gpu = this.settings.gpuLive === false ? vt : asGpuEncodableTrack(vt);
+    const gpu = this.settings.gpuLive === true ? asGpuEncodableTrack(vt) : vt;
     const out = gpu === vt ? stream : new MediaStream([gpu, ...stream.getAudioTracks()]);
     out.source = stream; // original capture, stopped together
     this.screen = out;
@@ -543,7 +555,7 @@ export class VoiceEngine extends EventTarget {
         p.makingOffer = true;
         const offer = await pc.createOffer();
         if (pc.signalingState !== 'stable') return;
-        await pc.setLocalDescription({ type: offer.type, sdp: mungeSdp(offer.sdp) });
+        await pc.setLocalDescription({ type: offer.type, sdp: this.#munge(p, offer.sdp) });
         send({ description: pc.localDescription });
       } catch (e) {
         console.warn('negotiation', e?.name, e?.message);
@@ -627,6 +639,21 @@ export class VoiceEngine extends EventTarget {
     }
   }
 
+  // Which m-sections carry a live (ours or a friend's): by msid (stream id) or by mid of our own
+  // screen senders / the transceivers receiving a friend's screen.
+  #munge(p, sdp) {
+    const mids = new Set();
+    for (const [sender, kind] of p.senderStreams) {
+      if (kind !== 'screen') continue;
+      const tr = p.pc.getTransceivers().find((t) => t.sender === sender);
+      if (tr?.mid) mids.add(tr.mid);
+    }
+    for (const [id, set] of p.recvByStream) if (this.screenIds.has(id)) for (const tr of set) if (tr.mid) mids.add(tr.mid);
+    const ids = new Set([this.screen?.id, ...this.screenIds].filter(Boolean));
+    const preset = this.screen ? this.screenPreset : SCREEN_PRESETS['1080p60'];
+    return mungeSdp(sdp, (mid, msid) => mids.has(mid) || ids.has(msid), preset);
+  }
+
   // Bitrate / framerate caps per sender. Must run after negotiation creates encodings.
   async #tune(p) {
     for (const [sender, kind] of p.senderStreams) {
@@ -660,10 +687,10 @@ export class VoiceEngine extends EventTarget {
         const collision = description.type === 'offer' && (p.makingOffer || pc.signalingState !== 'stable');
         p.ignoreOffer = !p.polite && collision;
         if (p.ignoreOffer) return;
-        await pc.setRemoteDescription(description);
+        await pc.setRemoteDescription({ type: description.type, sdp: this.#munge(p, description.sdp) });
         if (description.type === 'offer') {
           const answer = await pc.createAnswer();
-          await pc.setLocalDescription({ type: answer.type, sdp: mungeSdp(answer.sdp) });
+          await pc.setLocalDescription({ type: answer.type, sdp: this.#munge(p, answer.sdp) });
           this.socket.emit('rtc:signal', { to: from, data: { description: pc.localDescription } });
         }
         this.#tune(p);

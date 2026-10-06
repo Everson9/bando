@@ -1574,6 +1574,7 @@ async function openScreenPicker() {
   let chosen = sources.find((s) => s.kind === 'screen')?.id;
   let preset = LS.get('preset', '1080p60');
   let audio = LS.get('shareAudio', false);
+  let mbps = LS.get('liveMbps', {}); // per-preset override
   const m = modal(`
     <div class="modal-head"><h2>Transmitir</h2><p>Escolhe o que mostrar pra galera.</p></div>
     <div class="modal-body">
@@ -1581,6 +1582,10 @@ async function openScreenPicker() {
       <div class="picker-grid"></div>
       <span class="label">Qualidade</span>
       <div class="presets">${Object.entries(SCREEN_PRESETS).map(([k, p]) => `<button class="preset" data-p="${k}"><b>${p.label}</b><small>${p.hint}</small></button>`).join('')}</div>
+      <label class="field"><span>Banda da live: <b data-mbps-val></b></span>
+        <input type="range" min="3" max="25" step="1" data-mbps style="accent-color:var(--accent)">
+        <small class="muted">Mais alto = imagem firme em movimento rápido. Cada amigo assistindo direto puxa isso do seu upload. Com cabo e 250 Mb, 12 a 15 vai liso.</small>
+      </label>
       ${window.bando.platform === 'win32' ? `<div class="row between"><div><b>Som do PC</b><br><small class="muted">Transmite o áudio do Windows junto. Quem tá na call pode se ouvir com atraso.</small></div><button class="toggle" data-audio aria-label="Som do PC"></button></div>` : ''}
     </div>
     <div class="modal-foot"><button class="btn ghost" data-x>Cancelar</button><button class="btn primary" data-go>${icon('screen')}Transmitir</button></div>`, { wide: true });
@@ -1593,18 +1598,22 @@ async function openScreenPicker() {
       <span class="nm">${s.icon ? `<img src="${s.icon}" alt="">` : ''}${esc(s.name)}</span></button>`).join('') : '<p class="muted">Nada aqui.</p>';
     $$('[data-s]', grid).forEach((b) => (b.onclick = () => { chosen = b.dataset.s; draw(); }));
     $$('[data-p]', m.el).forEach((b) => b.classList.toggle('on', b.dataset.p === preset));
+    const cur = mbps[preset] || SCREEN_PRESETS[preset].bitrate / 1e6;
+    $('[data-mbps]', m.el).value = cur;
+    $('[data-mbps-val]', m.el).textContent = `${cur} Mbps · nunca abaixo de ${Math.round(cur * 0.6)}`;
     $('[data-audio]', m.el)?.classList.toggle('on', audio);
   };
   $$('[data-k]', m.el).forEach((b) => (b.onclick = () => { kind = b.dataset.k; if (!sources.some((s) => s.id === chosen && s.kind === kind)) chosen = sources.find((s) => s.kind === kind)?.id; draw(); }));
   $$('[data-p]', m.el).forEach((b) => (b.onclick = () => { preset = b.dataset.p; draw(); }));
+  $('[data-mbps]', m.el).oninput = (e) => { mbps = { ...mbps, [preset]: +e.target.value }; draw(); };
   const a = $('[data-audio]', m.el);
   if (a) a.onclick = () => { audio = !audio; draw(); };
   $('[data-x]', m.el).onclick = () => m.close();
   $('[data-go]', m.el).onclick = async () => {
     if (!chosen) return toast('Escolhe uma tela ou janela');
-    LS.set('preset', preset); LS.set('shareAudio', audio);
+    LS.set('preset', preset); LS.set('shareAudio', audio); LS.set('liveMbps', mbps);
     m.close();
-    try { await engine.startScreen(preset, chosen, audio); sound.join(); }
+    try { await engine.startScreen(preset, chosen, audio, mbps[preset]); sound.join(); }
     catch (e) { console.error(e); toast('Não deu pra transmitir: ' + (e.message || e.name), true); }
   };
   draw();
@@ -1763,8 +1772,8 @@ function tabPerf(body) {
     </div>
     <div class="row between"><div><b>Prévia da minha tela</b><br><small class="muted">Desligar economiza GPU enquanto você transmite.</small></div><button class="toggle ${S.selfPreview ? 'on' : ''}" data-prev aria-label="Prévia da minha tela"></button></div>
     <ul class="tips">
-      <li><b>Live em H.264</b> pela placa de vídeo quando ela tem encoder: a CPU fica livre pro jogo.</li>
-      <li><b>1080p a 60fps</b> a 8 Mbps por pessoa assistindo. Se o selo da live mostrar "limitado: internet", baixe pra 720p60.</li>
+      <li><b>Modo estável:</b> 1080p60 fica entre 7 e 12 Mbps e não despenca em movimento rápido. A banda se ajusta na hora de transmitir.</li>
+      <li>Se o selo da sua live mostrar <b>"limitado: CPU"</b>, use 720p60. Se mostrar <b>"limitado: internet"</b>, baixe a banda.</li>
       <li>Em call, cada pessoa que assiste puxa um envio seu: até ~5 pessoas vai liso numa internet de 50 Mbps de upload.</li>
       <li>Sem React, sem anúncio, sem loja: o app é HTML puro numa janela só.</li>
     </ul>`;

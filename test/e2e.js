@@ -95,6 +95,7 @@ app.whenReady().then(async () => {
     await wait(4000);
     await js(B, `window.__sfuDebug = true;`);
   }
+  if (process.env.GPU === '0') await js(A, `window.__bando.engine.settings.gpuLive = false;`);
   // voice: both join "Resenha" (A without AI denoise so the fake beep isn't scrubbed; gate stays on)
   await js(A, `window.__bando.engine.settings.noise = 'off'; window.__bando.engine.settings.gate = true;`);
   await js(A, `[...document.querySelectorAll('[data-v]')][0].click();`);
@@ -138,7 +139,7 @@ app.whenReady().then(async () => {
   console.log('viewer stats:', JSON.stringify(stats));
   const myStats = await js(A, `return [...document.querySelectorAll('.stats')].map(e => e.textContent)`);
   console.log('sharer stats:', JSON.stringify(myStats));
-  const encs = `const out=[]; for (const p of window.__bando.engine.peers.values()) { const st = await p.pc.getStats(); st.forEach(s => { if (s.type==='outbound-rtp' && s.kind==='video') out.push(s.encoderImplementation + ' ' + s.frameWidth + 'x' + s.frameHeight + '@' + s.framesPerSecond + ' ' + (s.powerEfficientEncoder ? 'HW' : 'SW')); }); } return out;`;
+  const encs = `const out=[]; for (const p of window.__bando.engine.peers.values()) { const st = await p.pc.getStats(); st.forEach(s => { if (s.type==='outbound-rtp' && s.kind==='video') out.push(s.encoderImplementation + ' ' + s.frameWidth + 'x' + s.frameHeight + '@' + s.framesPerSecond + ' ' + (s.powerEfficientEncoder ? 'HW' : 'SW') + ' target=' + Math.round((s.targetBitrate||0)/1e5)/10 + 'Mbps limit=' + s.qualityLimitationReason); }); } return out;`;
   console.log('A encoders:', JSON.stringify(await js(A, encs)), 'B encoders:', JSON.stringify(await js(B, encs)));
   console.log('raw outbound:', JSON.stringify(await js(A, `return await window.__bando.engine.outboundStats()`)));
 
