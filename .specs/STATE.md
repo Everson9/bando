@@ -11,6 +11,9 @@
 - 0.2.15: sobreposição no jogo (app/overlay.js: janela transparente, clique atravessa, sempre por cima; aparece em call com outro app na frente; anel verde = falando). Voz e vídeo: liga/desliga + canto; atalho "Mostrar / esconder sobreposição". Não injeta no jogo → tela cheia exclusiva pode esconder.
 - Diagnóstico: inspector do main do app do dono via `process._debugProcess(pid)` + CDP em 127.0.0.1:9229 (só leitura). Meus keyTap de teste também chegam no Bando do dono — não usar com ele aberto.
 
+- 0.2.17: aba Sobreposição (tamanho, fundo, brilho, nomes, só quem fala, arrastar pra posicionar, atalho, prévia); uploads viram WebP (avatar/ícone 256 quadrado do centro, chat ≤2048, emote 128, figurinha 320; GIF intacto); avatar oval/vazando corrigido (img absoluta).
+- 0.2.18: revisão Codex (gpt-5.5, 3 rodadas → aprovado) + agente: PTT não fica preso (fail-safe por repetição, exceto modificadores), cota de upload reservada antes do await e devolvida em falha, nome malformado não queima cota, chamar a galera limitado por pessoa. Servidor publicado.
+
 ## Corrida da noite 2026-10-06 (dono dormindo, /loop) → v0.2.9
 - **v0.2.9 publicada ~04h08 (Win+Mac)** + servidor e site (~03h40). Feed conferido (latest.yml 0.2.9, exe 74390287 bytes). Fluxo: tag `v*` → CI → `gh run download -R Everson9/bando` → copiar pra dist/ → `node scripts/publicar.js`. O publicar agora recusa exe velho em dist/ (aconteceu 1 min: 0.2.8 rotulado 0.2.9, sem efeito porque o latest.yml era o velho).
 - **Bug de call corrigido (existia desde a v0.2.5):** depois de reconectar ao servidor, o app derrubava em 20 s os amigos que não tinham caído (timer de "órfão" nunca limpo) e os dois lados podiam travar renegociando ("order of m-lines"), live não chegava. Agora limpa o timer, recalcula polite e, se a oferta não encaixa, recria a conexão. e2e checa 23 s depois.
