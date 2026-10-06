@@ -1385,7 +1385,7 @@ async function e2eStart(res, password) {
   try {
     if (password) return await e2eUnlock(password);
     if (await e2e.loadSaved(S.me.id, S.me.pub)) return reopenSealed();
-    if (LS.get('e2eSkip', 0) > Date.now()) return;
+    if (unlockDismissed || LS.get('e2eSkip', 0) > Date.now()) return;
     setTimeout(() => askUnlock(false), 1500);
   } catch (e) { console.warn('e2e', e); }
 }
@@ -1404,7 +1404,7 @@ function reopenSealed() {
   for (const st of S.msgs.values()) for (const m of st.list) if (m.enc && !m.opened) all.push(openMsg(m));
   Promise.all(all).then(() => { if (S.view.c && S.msgs.get(S.view.c)?.loaded) renderMessages({ keepScroll: true }); mark('main'); });
 }
-let unlockOpen = false;
+let unlockOpen = false, unlockDismissed = false; // 'Agora não' holds until the app restarts
 function askUnlock(fromClick) {
   if (unlockOpen || e2e.ready() || !S.me) return;
   unlockOpen = true;
@@ -1433,7 +1433,7 @@ function askUnlock(fromClick) {
       toast(fresh ? 'Conversas privadas protegidas' : 'Conversas protegidas abertas');
     } catch (e) { btn.disabled = false; $('[data-err]', m.el).textContent = e.message || 'Não deu certo'; }
   };
-  $('[data-x]', m.el).onclick = () => { if (!fromClick) LS.set('e2eSkip', Date.now() + 86400000); m.close(); };
+  $('[data-x]', m.el).onclick = () => { unlockDismissed = true; if (!fromClick) LS.set('e2eSkip', Date.now() + 86400000); m.close(); };
   $('[data-ok]', m.el).onclick = go;
   $('[data-pw]', m.el).onkeydown = (e) => { if (e.key === 'Enter') go(); };
 }
