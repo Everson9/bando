@@ -41,7 +41,8 @@ async function startServer() {
 }
 function stopServer() {
   for (const p of serverPids()) try { if (WIN) execSync(`taskkill /PID ${p} /T /F`, { stdio: 'ignore' }); else process.kill(+p, 'SIGKILL'); } catch {}
-  if (!WIN) try { execSync('pkill -9 -f workerd', { stdio: 'ignore' }); } catch {}
+  // macOS: the wrangler parent restarts its runtime if only that dies; take both down.
+  if (!WIN) for (const pat of ['wrangler.*dev --port 8799', 'workerd']) try { execSync("pkill -9 -f '" + pat + "'", { stdio: 'ignore' }); } catch {}
 }
 
 function mk(name, x) {
