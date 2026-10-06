@@ -158,6 +158,7 @@ const hotkeys = require('./hotkeys').createHotkeys({
   ipcMain, globalShortcut, systemPreferences, platform: process.platform,
   send: (ev) => win?.webContents.send('hotkey', ev),
   loadHook: () => require('uiohook-napi'),
+  logFile: path.join(app.getPath('userData'), 'hotkeys.log'),
 });
 app.on('will-quit', () => hotkeys.stop());
 // navigator.clipboard is blocked in the sandboxed renderer; copy through the main process.
@@ -199,7 +200,8 @@ ipcMain.on('app:badge', (_, count) => {
 // Windows: downloads in the background (only the changed blocks when possible, via .blockmap)
 // and installs on "Atualizar agora" or on next quit. macOS can't self-update unsigned apps,
 // so there the renderer shows a download link instead.
-const canAutoUpdate = app.isPackaged && process.platform === 'win32';
+// Test profiles (--perfil=N) never self-update: the installer would replace and restart the real install.
+const canAutoUpdate = app.isPackaged && process.platform === 'win32' && !profile;
 let updater = null;
 let updateState = { status: canAutoUpdate ? 'idle' : 'manual' };
 function sendUpdate(patch) {

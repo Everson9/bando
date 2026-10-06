@@ -9,12 +9,23 @@ const FALLBACK = { 'CommandOrControl+Shift+M': 'mute', 'CommandOrControl+Shift+D
 
 const NICE = { CapsLock: 'Caps Lock', Space: 'Espaço', Backspace: 'Backspace', Enter: 'Enter', Tab: 'Tab', Ctrl: 'Ctrl', CtrlRight: 'Ctrl direito', Shift: 'Shift', ShiftRight: 'Shift direito', Alt: 'Alt', AltRight: 'Alt Gr', Meta: 'Win', MetaRight: 'Win direito', Backquote: '`', Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']', Backslash: '\\', Semicolon: 'ç', Quote: "'", Comma: ',', Period: '.', Slash: '/', ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', PageUp: 'Page Up', PageDown: 'Page Down', PrintScreen: 'Print Screen', ScrollLock: 'Scroll Lock', NumLock: 'Num Lock' };
 
-function createHotkeys({ ipcMain, globalShortcut, systemPreferences, platform, send, loadHook }) {
+function createHotkeys({ ipcMain, globalShortcut, systemPreferences, platform, send, loadHook, logFile }) {
   let lib = null, hookError = null, running = false;
   let bindings = {}; // action -> { k?, m?, ctrl, shift, alt, meta, label }
   let active = false; // in a call and the user wants in-game shortcuts
   let recording = null; // { resolve, mod, timer }
-  const held = new Set();
+  const held = new Map(); // key -> last keydown time (auto-repeat filter)
+  // Small diagnostic log (userData/hotkeys.log): only modifier keys, bound keys and side mouse
+  // buttons — never ordinary typing.
+  const lines = [];
+  const log = (s) => {
+    if (!logFile) return;
+    lines.push(new Date().toISOString().slice(11, 23) + ' ' + s);
+    if (lines.length > 60) lines.splice(0, lines.length - 60);
+    clearTimeout(log.t);
+    log.t = setTimeout(() => { try { require('fs').writeFileSync(logFile, lines.join('\n') + '\n'); } catch {} }, 300);
+  };
+  const isBound = (k) => Object.values(bindings).some((b) => b?.k === k);
   let names = null;
 
   const label = (b) => {
@@ -49,11 +60,12 @@ function createHotkeys({ ipcMain, globalShortcut, systemPreferences, platform, s
   function sync() {
     const usable = !needsPermission() && ensureLib();
     if (usable && want() && !running) {
-      try { lib.uIOhook.start(); running = true; } catch (e) { hookError = String(e?.message || e).slice(0, 200); }
+      try { lib.uIOhook.start(); running = true; log('listener started ' + JSON.stringify(bindings)); } catch (e) { hookError = String(e?.message || e).slice(0, 200); log('start failed ' + hookError); }
     } else if (running && (!want() || !usable)) {
       try { lib.uIOhook.stop(); } catch {}
       running = false;
       held.clear();
+      log('listener stopped');
     }
     // Fallback: fixed shortcuts while in a call when the listener isn't available.
     for (const acc of Object.keys(FALLBACK)) if (globalShortcut.isRegistered(acc)) globalShortcut.unregister(acc);
@@ -71,6 +83,7 @@ function createHotkeys({ ipcMain, globalShortcut, systemPreferences, platform, s
     if (!r) return;
     clearTimeout(r.timer);
     recording = null;
+    log('recorded ' + (b ? JSON.stringify(b) + ' ' + label(b) : 'nothing'));
     r.resolve(b ? { ...b, label: label(b) } : null);
     sync();
   }
@@ -84,11 +97,17 @@ function createHotkeys({ ipcMain, globalShortcut, systemPreferences, platform, s
       return;
     }
     const id = 'k' + e.keycode;
-    if (down) { if (held.has(id)) return; held.add(id); } else held.delete(id); // ignore auto-repeat
+    const watched = MOD_KEYS.has(e.keycode) || isBound(e.keycode);
+    if (watched) log(`key ${down ? 'down' : 'up'} ${e.keycode} ctrl=${+!!e.ctrlKey} alt=${+!!e.altKey} shift=${+!!e.shiftKey} active=${+active}`);
+    // Auto-repeat sends keydown again and again while held: ignore it. A key whose keyup got lost
+    // (AltGr, some mouse/keyboard software) stops counting as held after 1 s without repeats.
+    const now = Date.now();
+    if (down) { const t = held.get(id); held.set(id, now); if (t && now - t < 1000) return; } else held.delete(id);
     if (!active) return;
     for (const [action, b] of Object.entries(bindings)) {
       if (!b || b.k !== e.keycode) continue;
-      if (down && !modsMatch(b, e)) continue;
+      if (down && !modsMatch(b, e)) { log(`  ${action}: modifiers differ`); continue; }
+      log(`  -> ${action} ${down ? 'down' : 'up'}`);
       send({ action, down });
     }
   }
@@ -96,9 +115,10 @@ function createHotkeys({ ipcMain, globalShortcut, systemPreferences, platform, s
   function onMouse(e, down) {
     const btn = +e.button;
     if (btn < 4) return; // left/right/middle are never shortcuts
+    log(`mouse ${btn} ${down ? 'down' : 'up'} active=${+active}`);
     if (recording) { if (down) finish({ m: btn }); return; }
     if (!active) return;
-    for (const [action, b] of Object.entries(bindings)) if (b?.m === btn) send({ action, down });
+    for (const [action, b] of Object.entries(bindings)) if (b?.m === btn) { log(`  -> ${action}`); send({ action, down }); }
   }
 
   ipcMain.on('hotkeys:set', (_, cfg = {}) => {

@@ -645,7 +645,8 @@ let hotkeysAvailable = false;
 window.bando.hotkeys?.status?.().then((s) => { hotkeysAvailable = !!s?.available; syncGlobalKeys(true); }).catch(() => {});
 function syncGlobalKeys(force) {
   engine.setPttReady(hotkeysAvailable && !!hotkeyMap().ptt);
-  const active = !!engine.roomId && LS.get('globalKeys', true);
+  // Mute/deafen work anywhere, in a call or not (the state carries into the next call).
+  const active = LS.get('globalKeys', true);
   globalKeys = active;
   const cfg = JSON.stringify({ bindings: hotkeyMap(), active });
   if (!force && cfg === lastKeysCfg) return;
@@ -655,9 +656,10 @@ function syncGlobalKeys(force) {
 window.bando.hotkeys?.on?.(({ action, down }) => {
   if (action === 'ptt') return engine.settings.inputMode === 'ptt' && engine.roomId && engine.setPtt(down);
   if (!down) return;
-  if (action === 'mute') toggleMute();
-  if (action === 'deafen') toggleDeafen();
-  if (action === 'leave') leaveVoice();
+  const key = hotkeyMap()[action]?.label || '';
+  if (action === 'mute') { toggleMute(); toast(`${engine.muted ? 'Microfone mutado' : 'Microfone ligado'} pelo atalho ${key}`); }
+  if (action === 'deafen') { toggleDeafen(); toast(`${engine.deafened ? 'Ensurdecido' : 'Ouvindo de novo'} pelo atalho ${key}`); }
+  if (action === 'leave' && engine.roomId) leaveVoice();
 });
 engine.addEventListener('speaking', () => updateSpeaking());
 engine.addEventListener('error', (e) => toast(e.detail, true));
@@ -2754,7 +2756,7 @@ function tabKeys(body) {
     const map = hotkeyMap();
     body.innerHTML = `
       <h2>Atalhos</h2>
-      <p class="muted" style="margin:0 0 4px">Funcionam com o jogo na frente, só enquanto você está numa call. A tecla continua indo pro jogo também.</p>
+      <p class="muted" style="margin:0 0 4px">Funcionam em qualquer lugar, com o jogo na frente ou em outra janela, em call ou não. A tecla continua indo pro jogo também.</p>
       ${!st.available ? `<div class="keys-warn">${st.permission
         ? 'O Mac precisa deixar o Bando ler o teclado. <button class="btn" data-perm>Abrir permissão</button>'
         : `Atalhos personalizados não funcionam neste PC agora${st.error ? ` (${esc(st.error)})` : ''}. Vale o padrão: ${mac ? 'Cmd' : 'Ctrl'}+Shift+M muta e ${mac ? 'Cmd' : 'Ctrl'}+Shift+D ensurdece.`}</div>` : ''}
