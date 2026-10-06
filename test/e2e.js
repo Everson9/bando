@@ -141,6 +141,10 @@ app.whenReady().then(async () => {
   await js(A, `window.__bandoNet.ws.close(); return 1;`);
   await wait(6000);
   console.log('RECONNECT:', JSON.stringify(await js(B, `const e = window.__bando.engine; const p = [...e.peers.values()]; let inNow = 0; (await p[0].pc.getStats()).forEach(s => { if (s.type === 'inbound-rtp' && s.kind === 'audio') inNow = s.bytesReceived; }); return { peers: p.length, samePc: p[0].pc === window.__pcRef, conn: p[0].pc.connectionState, audioKBsince: Math.round((inNow - window.__inBefore) / 1024), inRoom: (window.__bando.S.voice[e.roomId] || []).length };`)), 'B raw:', JSON.stringify(await js(B, `return window.__raw.filter(x => !x.includes('"ack"'))`)), 'B ws state:', await js(B, `return window.__bandoNet.ws.readyState + ' connected=' + window.__bandoNet.connected`), 'B list:', JSON.stringify(await js(B, `const e = window.__bando.engine; return (window.__bando.S.voice[e.roomId] || []).map(p => p.socketId)`)), 'A:', JSON.stringify(await js(A, `const e = window.__bando.engine; return { room: !!e.roomId, net: window.__bandoNet.connected, me: window.__bandoNet.id, list: (window.__bando.S.voice[e.roomId] || []).map(p => p.socketId), peers: [...e.peers.keys()] }`)));
+  // The reconnecting side used to keep a 20 s 'orphan' timer on friends whose socket never changed and drop them.
+  await js(A, `window.__pcA = [...window.__bando.engine.peers.values()][0]?.pc; return 1;`);
+  await wait(23000);
+  console.log('AFTER 23s:', JSON.stringify(await js(A, `const p = [...window.__bando.engine.peers.values()]; return { peers: p.length, samePc: p[0]?.pc === window.__pcA, conn: p[0]?.pc.connectionState };`)));
   console.log('mic chain:', JSON.stringify(await js(A, `const e = window.__bando.engine; return { processed: !!e.mic?.release && e.mic.getAudioTracks()[0]?.label === '', wasmKB: Math.round((e.rnnoiseWasm?.byteLength || 0) / 1024), ctx: e.procCtx?.state, rate: e.procCtx?.sampleRate, noise: e.settings.noise, gate: e.settings.gate }`)));
 
   // Rádio: A queues a video; both should be playing it in sync

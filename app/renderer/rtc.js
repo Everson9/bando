@@ -830,7 +830,13 @@ export class VoiceEngine extends EventTarget {
     for (const x of res.peers) {
       if (x.userId) this.bindUser(x.socketId, x.userId);
       if (!this.#adopt(x.socketId, x.userId)) this.#peer(x.socketId);
+      // Still in the room under the same socket (only we reconnected): keep them.
+      const p = this.peers.get(x.socketId);
+      if (p) { clearTimeout(p.orphan); p.orphan = null; }
     }
+    // Our own socket id changed: the polite/impolite roles depend on it and must match what the
+    // friends compute (they re-key us with the new id), or a renegotiation can deadlock.
+    for (const p of this.peers.values()) p.polite = this.socket.id > p.socketId;
     this.#pushState(); // camera / live / watching / sfu info
     this.#emit('change');
   }
@@ -998,6 +1004,20 @@ export class VoiceEngine extends EventTarget {
       }
     } catch (e) {
       console.warn('signal', e?.name, e?.message);
+      // The friend rebuilt their side (new connection) but ours is the old one: the offer can't
+      // apply ("order of m-lines…"). Start over with a fresh connection and take their offer.
+      if (description?.type === 'offer' && e?.name === 'InvalidAccessError' && !p.rebuilt) {
+        this.#dropPeer(from);
+        const fresh = this.#peer(from);
+        fresh.rebuilt = true;
+        try {
+          await fresh.pc.setRemoteDescription({ type: 'offer', sdp: this.#munge(fresh, description.sdp) });
+          const answer = await fresh.pc.createAnswer();
+          await fresh.pc.setLocalDescription({ type: answer.type, sdp: this.#munge(fresh, answer.sdp) });
+          this.socket.emit('rtc:signal', { to: from, data: { description: fresh.pc.localDescription } });
+          this.#tune(fresh);
+        } catch (e2) { console.warn('signal rebuild', e2?.name, e2?.message); }
+      }
     }
   }
 
