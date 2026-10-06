@@ -331,6 +331,7 @@ setTimeout(() => { if (!net.connected && !S.booted) setConn('conectando ao servi
 
 function showAuth() {
   $('#app').hidden = true;
+  $('#rail').innerHTML = '';
   $('#auth').hidden = false;
   $('#server-url').value = S.server;
 }
@@ -616,18 +617,20 @@ function go(g, c) {
 
 // ---------- rail ----------
 function unreadIn(guild) { return guild.channels.reduce((n, c) => n + (S.unread.get(c.id) || 0), 0); }
+// Bandos are tabs across the top of the window (name always visible), not an icon column.
 function renderRail() {
   const dmUnread = [...S.dms.keys()].reduce((n, id) => n + (S.unread.get(id) || 0), 0);
-  let html = `<button class="guild-btn ${S.view.g === 'home' ? 'on' : ''}" data-g="home" title="Conversas">${icon('chat')}${dmUnread ? `<span class="badge">${dmUnread}</span>` : ''}</button><div class="rail-sep"></div>`;
+  let html = `<button class="gtab ${S.view.g === 'home' ? 'on' : ''}" data-g="home" title="Mensagens diretas">${icon('chat')}<span class="gname">Conversas</span>${dmUnread ? `<span class="badge">${dmUnread}</span>` : ''}</button>`;
   for (const g of S.guilds.values()) {
     const n = unreadIn(g);
     const inVoice = engine.roomId && g.channels.some((c) => c.id === engine.roomId);
-    html += `<button class="guild-btn ${S.view.g === g.id ? 'on' : ''} ${n ? 'unread' : ''}" data-g="${g.id}" title="${esc(g.name)}">
-      ${g.icon ? `<img src="${esc(S.server + g.icon)}" alt="">` : esc(initials(g.name))}
-      ${inVoice ? `<span class="voice-dot">${icon('volume')}</span>` : ''}
+    const live = g.channels.some((c) => (S.voice[c.id] || []).some((p) => p.screen));
+    html += `<button class="gtab ${S.view.g === g.id ? 'on' : ''} ${n ? 'unread' : ''}" data-g="${g.id}" title="${esc(g.name)}">
+      <span class="gchip">${g.icon ? `<img src="${esc(S.server + g.icon)}" alt="">` : esc(initials(g.name))}</span><span class="gname">${esc(g.name)}</span>
+      ${inVoice ? `<span class="gvoice" title="Você está numa sala deste bando">${icon('volume')}</span>` : live ? '<span class="gdot live" title="Tem live rolando"></span>' : n ? '<span class="gdot"></span>' : ''}
     </button>`;
   }
-  html += `<button class="guild-btn add" data-add title="Criar ou entrar num bando">${icon('plus')}</button>`;
+  html += `<button class="gtab add" data-add title="Criar ou entrar num bando">${icon('plus')}</button>`;
   const rail = $('#rail');
   rail.innerHTML = html;
   $$('[data-g]', rail).forEach((b) => {
@@ -698,11 +701,22 @@ function renderSidebar() {
 
   const text = g.channels.filter((c) => c.type === 'text');
   const voice = g.channels.filter((c) => c.type === 'voice');
+  // Voice-first: rooms are cards at the top showing who is inside; text channels sit below.
+  const roomCard = (c) => {
+    const list = S.voice[c.id] || [];
+    const here = engine.roomId === c.id;
+    const live = list.some((p) => p.screen);
+    const meta = here ? 'você está aqui' : live ? `live rolando · ${list.length}` : list.length ? `${list.length} na sala` : 'vazia · entrar';
+    return `<div class="room ${here ? 'here' : ''} ${live ? 'live' : ''} ${list.length ? '' : 'empty'} ${S.view.c === c.id ? 'on' : ''}">
+      <button class="room-head" data-v="${c.id}">${icon('volume')}<span class="name">${esc(c.name)}</span><span class="room-meta">${meta}</span></button>
+      ${voiceUsersHTML(c.id)}
+    </div>`;
+  };
   body.innerHTML = `
-    <div class="cat"><span class="label">Canais de texto</span>${owner ? `<button class="icon-btn" data-addc="text" title="Criar canal">${icon('plus')}</button>` : ''}</div>
-    ${text.map((c) => `<button class="chan ${S.view.c === c.id ? 'on' : ''} ${S.unread.get(c.id) ? 'unread' : ''}" data-c="${c.id}">${icon('hash')}<span class="name">${esc(c.name)}</span></button>`).join('')}
-    <div class="cat"><span class="label">Canais de voz</span>${owner ? `<button class="icon-btn" data-addc="voice" title="Criar canal">${icon('plus')}</button>` : ''}</div>
-    ${voice.map((c) => `<button class="chan ${S.view.c === c.id ? 'on' : ''} ${(S.voice[c.id] || []).some((p) => p.screen) ? 'live-room' : ''}" data-v="${c.id}">${icon('volume')}<span class="name">${esc(c.name)}</span></button>${voiceUsersHTML(c.id)}`).join('')}`;
+    <div class="cat"><span class="label">Salas</span>${owner ? `<button class="icon-btn" data-addc="voice" title="Criar sala de voz">${icon('plus')}</button>` : ''}</div>
+    <div class="rooms">${voice.map(roomCard).join('')}</div>
+    <div class="cat"><span class="label">Canais</span>${owner ? `<button class="icon-btn" data-addc="text" title="Criar canal de texto">${icon('plus')}</button>` : ''}</div>
+    ${text.map((c) => `<button class="chan ${S.view.c === c.id ? 'on' : ''} ${S.unread.get(c.id) ? 'unread' : ''}" data-c="${c.id}">${icon('hash')}<span class="name">${esc(c.name)}</span></button>`).join('')}`;
   $$('[data-c]', body).forEach((b) => {
     b.onclick = () => go(g.id, b.dataset.c);
     if (owner) b.oncontextmenu = (e) => { e.preventDefault(); channelMenu(g, b.dataset.c, e); };
@@ -2098,6 +2112,14 @@ function renderMusicPanel(stage) {
 }
 
 // ---------- members ----------
+// "na Resenha" / "ao vivo na Resenha" under a member's name while they're in one of this bando's rooms.
+function whereIs(g, userId) {
+  for (const c of g.channels) {
+    const p = (S.voice[c.id] || []).find((x) => x.userId === userId);
+    if (p) return `<small class="where ${p.screen ? 'live' : ''}">${p.screen ? 'ao vivo' : icon('volume')} na ${esc(c.name)}</small>`;
+  }
+  return '';
+}
 function renderMembers() {
   const el = $('#members');
   if (S.view.g === 'home') { el.hidden = true; return; }
@@ -2108,8 +2130,8 @@ function renderMembers() {
   const on = members.filter((u) => S.online.has(u.id));
   const off = members.filter((u) => !S.online.has(u.id));
   const row = (u) => `<button class="member ${S.online.has(u.id) ? '' : 'off'}" data-m="${u.id}">${avatar(u, { dot: true })}
-    <span class="who"><b>${esc(u.name)}${ROLE[rank(g, u.id)] ? `<span class="role-badge ${ROLE[rank(g, u.id)].cls}" title="${ROLE[rank(g, u.id)].name}">${icon(ROLE[rank(g, u.id)].icon)}</span>` : ''}</b>${u.status ? `<small>${esc(u.status)}</small>` : g.voiceBans?.[u.id] ? '<small>banido das calls</small>' : ''}</span></button>`;
-  el.innerHTML = `<span class="label">Online — ${on.length}</span>${on.map(row).join('')}${off.length ? `<span class="label">Offline — ${off.length}</span>${off.map(row).join('')}` : ''}`;
+    <span class="who"><b>${esc(u.name)}${ROLE[rank(g, u.id)] ? `<span class="role-badge ${ROLE[rank(g, u.id)].cls}" title="${ROLE[rank(g, u.id)].name}">${icon(ROLE[rank(g, u.id)].icon)}</span>` : ''}</b>${whereIs(g, u.id) || (u.status ? `<small>${esc(u.status)}</small>` : g.voiceBans?.[u.id] ? '<small>banido das calls</small>' : '')}</span></button>`;
+  el.innerHTML = `<span class="label">Galera on · ${on.length}</span>${on.map(row).join('')}${off.length ? `<span class="label">Fora · ${off.length}</span>${off.map(row).join('')}` : ''}`;
   $$('[data-m]', el).forEach((b) => {
     b.onclick = (e) => memberMenu(b.dataset.m, e.clientX, e.clientY);
     b.oncontextmenu = (e) => { e.preventDefault(); memberMenu(b.dataset.m, e.clientX, e.clientY); };

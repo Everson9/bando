@@ -45,7 +45,7 @@ function createWindow() {
     icon: path.join(__dirname, 'renderer', 'icon.png'),
     ...(process.platform === 'darwin'
       ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 10 } }
-      : { titleBarStyle: 'hidden', titleBarOverlay: { color: '#0E0F12', symbolColor: '#A3AAB6', height: 34 } }),
+      : { titleBarStyle: 'hidden', titleBarOverlay: { color: '#0E0F12', symbolColor: '#A3AAB6', height: 44 } }),
     show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),

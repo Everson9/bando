@@ -21,6 +21,12 @@ Uso longo, noturno, tela cheia → tema escuro único. Identidade: grafite quase
 | `--online` | `#3DDC84` | presença |
 | `--live` | `#FF4D4D` | selo AO VIVO |
 
+## Composição (decidida em 2026-10-06, pra não ser cópia do Discord)
+
+- **Bandos são abas no topo da janela** (barra de título, 44px), com nome sempre visível; a selecionada é pílula . Não existe trilho de ícones à esquerda.
+- **Salas primeiro**: na coluna esquerda, as salas de voz vêm em cima como cartões (, raio 10) mostrando quem está dentro; a sala onde estou tem borda  + filete de 3px; sala com live tem filete  e "live rolando". Canais de texto vêm embaixo, em lista simples ("Canais").
+- **Galera** (coluna direita): embaixo do nome, em que sala a pessoa está ("na Resenha", verde) ou "ao vivo na Resenha" ().
+
 ## Tipo
 
 Barlow Condensed (local, `@fontsource`). Pesos: 600 corpo, 700 título/botão, 800 marca.
