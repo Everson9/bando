@@ -24,6 +24,14 @@ try {
 
 const put = (key, file, type) => execFileSync('npx', ['wrangler', 'r2', 'object', 'put', `bando-files/${key}`, '--file', path.relative(web, file).replace(/\\/g, '/'), '--content-type', type, '--remote'], { cwd: web, stdio: 'inherit', shell: true });
 
+// A stale Windows build left in dist/ must never go out under the new version's label: the
+// installer's own latest.yml says which version it is.
+if (only !== 'mac' && fs.existsSync(path.join(root, 'dist', files.win))) {
+  const yml = path.join(root, 'dist', 'latest.yml');
+  const built = fs.existsSync(yml) && (/^version:\s*(\S+)/m.exec(fs.readFileSync(yml, 'utf8')) || [])[1];
+  if (built !== version) { console.error(`dist/latest.yml é da versão ${built || '?'}, não ${version}: instalador do Windows velho em dist/. Nada publicado.`); process.exit(1); }
+}
+
 let any = false;
 for (const [platform, name] of Object.entries(files)) {
   if (only && platform !== only) continue;
