@@ -424,6 +424,20 @@ svg.i { width: 20px; height: 20px; flex: none; stroke: currentColor; fill: none;
 .lightbox { position: fixed; inset: 0; background: rgba(5, 6, 8, 0.92); z-index: 80; display: grid; place-items: center; cursor: zoom-out; }
 .lightbox img { max-width: 92vw; max-height: 92vh; border-radius: var(--r-sm); }
 
+/* ---------- motion (see .specs/DESIGN.md → Movimento) ---------- */
+.tile.enter { animation: tile-in 220ms var(--ease); }
+@keyframes tile-in { from { opacity: 0; transform: scale(0.96); } }
+.vu.enter { animation: vu-in 180ms var(--ease); }
+@keyframes vu-in { from { opacity: 0; transform: translateY(-4px); } }
+.live-tag { animation: live-pulse 1.6s ease-in-out infinite; }
+@keyframes live-pulse { 50% { opacity: 0.65; } }
+.ctl { transition: background-color 150ms var(--ease), color 150ms var(--ease), transform 120ms var(--ease); }
+.ctl:active { transform: scale(0.94); }
+.btn { transition: background-color 150ms var(--ease), transform 120ms var(--ease); }
+.btn:active:not(:disabled) { transform: scale(0.97); }
+.vp-actions .btn.active, .ctl.live { box-shadow: 0 0 0 0 rgba(200, 242, 90, 0.5); animation: glow 2.4s ease-in-out infinite; }
+@keyframes glow { 50% { box-shadow: 0 0 0 6px rgba(200, 242, 90, 0); } }
+
 @media (max-width: 1180px) { .members { display: none; } }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }

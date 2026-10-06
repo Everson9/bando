@@ -38,6 +38,11 @@ Espaço base 4: 4 · 8 · 12 · 16 · 24 · 32.
 - Modal: entra `opacity 0→1` + `scale(.96→1)`, 200ms `cubic-bezier(0.23,1,0.32,1)`. Sai sem animar.
 - Toast: sobe 8px + opacity, 180ms mesma curva.
 - Anel de "falando": sem transição de entrada (feedback em tempo real), só `box-shadow` liga/desliga.
+- Quadrado novo na call: `opacity` + `scale(.96→1)`, 220ms, curva de UI.
+- Pessoa entrando na lista de voz (sidebar): `opacity` + `translateY(-4px→0)`, 180ms.
+- Selo AO VIVO: pulso de opacidade 1.6s `ease-in-out` infinito (decorativo).
+- Botão de controle da call: aperto `scale(.94)` 120ms; botões normais `scale(.97)`.
+- Botão de live/câmera ligados: halo verde 2.4s `ease-in-out`.
 - Hover de lista, troca de canal, mensagem nova: **não anima** (ação de 100+ vezes/dia).
 - `prefers-reduced-motion`: corta todas.
 

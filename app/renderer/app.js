@@ -83,6 +83,7 @@ const S = {
   focusKey: null,
   watching: new Set(), // remote screen stream ids I chose to watch
   watchVia: new Map(), // streamId -> 'p2p' | 'sfu'
+  seenVoiceUsers: new Set(), // roomId+socketId already drawn (so only arrivals animate)
   seenScreens: new Set(),
   autoWatch: LS.get('autoWatch', false),
   ping: null,
@@ -129,32 +130,54 @@ function flush() {
 }
 
 // ---------- sounds (generated, no files) ----------
-let actx = null;
-function tone(freqs, dur = 0.09, gap = 0.07, vol = 0.07) {
+// Soft "bell" voice: sine body + quiet octave triangle, fast attack, exponential tail.
+// Master volume lives in settings (Voz e vídeo → Sons do app) and follows the chosen output.
+let actx = null, master = null;
+const NOTE = { A4: 440, C5: 523.25, D5: 587.33, E5: 659.25, G5: 783.99, A5: 880, B5: 987.77, C6: 1046.5, E6: 1318.5 };
+function sfxVolume() { return LS.get('sfxVolume', 60) / 100; }
+function audioOut() {
+  actx ||= new AudioContext({ latencyHint: 'interactive' });
+  if (!master) { master = actx.createGain(); master.connect(actx.destination); }
+  master.gain.value = sfxVolume();
+  if (actx.setSinkId && (actx.sinkId || '') !== (engine.settings.outputId || '')) actx.setSinkId(engine.settings.outputId || '').catch(() => {});
+  return actx;
+}
+function tone(notes, { len = 0.22, gap = 0.075, vol = 0.12 } = {}) {
+  if (sfxVolume() <= 0) return;
   try {
-    actx ||= new AudioContext();
-    let t = actx.currentTime;
-    for (const f of freqs) {
-      const o = actx.createOscillator(), g = actx.createGain();
-      o.type = 'sine'; o.frequency.value = f;
-      g.gain.setValueAtTime(0, t);
-      g.gain.linearRampToValueAtTime(vol, t + 0.01);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-      o.connect(g).connect(actx.destination);
-      o.start(t); o.stop(t + dur + 0.02);
+    const ctx = audioOut();
+    let t = ctx.currentTime + 0.01;
+    for (const n of notes) {
+      const f = NOTE[n] || n;
+      for (const [type, mult, v] of [['sine', 1, vol], ['triangle', 2, vol * 0.18]]) {
+        const o = ctx.createOscillator(), g = ctx.createGain();
+        o.type = type; o.frequency.value = f * mult;
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(v, t + 0.008);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+        o.connect(g).connect(master);
+        o.start(t); o.stop(t + len + 0.03);
+      }
       t += gap;
     }
   } catch {}
 }
 const sound = {
-  join: () => tone([523, 784]),
-  leave: () => tone([784, 523]),
-  other: () => tone([660], 0.08),
-  msg: () => tone([988], 0.07, 0, 0.045),
-  mute: () => tone([392], 0.05, 0, 0.05),
-  unmute: () => tone([587], 0.05, 0, 0.05),
-  ring: () => tone([880, 1175, 880, 1175], 0.14, 0.16, 0.06),
-  cam: () => tone([660, 880], 0.07, 0.06, 0.05),
+  join: () => tone(['C5', 'E5', 'G5']),               // I joined
+  leave: () => tone(['G5', 'E5', 'C5']),              // I left
+  otherJoin: () => tone(['E5', 'A5'], { vol: 0.09 }),
+  otherLeave: () => tone(['A5', 'E5'], { vol: 0.09 }),
+  msg: () => tone(['B5'], { len: 0.16, vol: 0.07 }),
+  mute: () => tone(['A4'], { len: 0.1, vol: 0.09 }),
+  unmute: () => tone(['D5'], { len: 0.1, vol: 0.09 }),
+  deafen: () => tone(['D5', 'A4'], { len: 0.12, gap: 0.06, vol: 0.09 }),
+  undeafen: () => tone(['A4', 'D5'], { len: 0.12, gap: 0.06, vol: 0.09 }),
+  cam: () => tone(['G5', 'B5'], { vol: 0.09 }),
+  camOff: () => tone(['B5', 'G5'], { vol: 0.09 }),
+  liveStart: () => tone(['C5', 'G5', 'C6'], { gap: 0.09 }),
+  liveStop: () => tone(['C6', 'G5'], { vol: 0.09 }),
+  friendLive: () => tone(['E6', 'B5'], { len: 0.3, gap: 0.12, vol: 0.08 }),
+  ring: () => tone(['A5', 'E6', 'A5', 'E6'], { len: 0.14, gap: 0.16, vol: 0.1 }),
 };
 
 // ---------- toasts, modals, menus ----------
@@ -431,14 +454,15 @@ net.on('voice:update', ({ roomId, participants }) => {
     const now = new Set(participants.map((p) => p.socketId));
     const joined = participants.some((p) => !was.has(p.socketId) && p.socketId !== net.id);
     const left = before.some((p) => !now.has(p.socketId) && p.socketId !== net.id);
-    if (joined) sound.join();
-    else if (left) sound.leave();
+    if (joined) sound.otherJoin();
+    else if (left) sound.otherLeave();
     // Friend lives: decide once per stream whether we receive it (opt-in unless auto-watch is on).
     for (const p of participants) {
       if (!p.screen || p.socketId === net.id) continue;
       engine.markScreen(p.screen);
       if (!S.seenScreens.has(p.screen)) {
         S.seenScreens.add(p.screen);
+        sound.friendLive();
         if (S.autoWatch) S.watching.add(p.screen);
         if (!S.focusKey || S.focusKey.startsWith('av:')) S.focusKey = 'scr:' + p.socketId;
       }
@@ -569,7 +593,9 @@ function voiceUsersHTML(roomId) {
   return `<div class="voice-users">${list.map((p) => {
     const u = user(p.userId);
     const sid = p.socketId === net.id ? 'me' : p.socketId;
-    return `<div class="vu" data-user="${u.id}">${avatar(u, { sid })}<span class="name">${esc(u.name)}</span><span class="flags">
+    const fresh = !S.seenVoiceUsers.has(roomId + p.socketId);
+    S.seenVoiceUsers.add(roomId + p.socketId);
+    return `<div class="vu ${fresh && S.booted ? 'enter' : ''}" data-user="${u.id}">${avatar(u, { sid })}<span class="name">${esc(u.name)}</span><span class="flags">
       ${p.screen ? '<span class="live-tag">AO VIVO</span>' : ''}
       ${p.video ? icon('video').replace('class="i"', 'class="i" style="color:var(--muted)"') : ''}
       ${p.deafened ? icon('headOff') : p.muted ? icon('micOff') : ''}
@@ -684,7 +710,7 @@ function toggleMute() {
 function toggleDeafen() {
   engine.setDeafened(!engine.deafened);
   LS.set('muted', engine.muted); LS.set('deafened', engine.deafened);
-  engine.deafened ? sound.mute() : sound.unmute();
+  engine.deafened ? sound.deafen() : sound.undeafen();
   mark('user', 'voicepanel', 'stage');
 }
 
@@ -715,7 +741,7 @@ function cameraError(e) {
   }[e?.name] || 'Não deu pra abrir a câmera.';
 }
 async function toggleCamera() {
-  if (engine.cam) return engine.stopCamera();
+  if (engine.cam) { engine.stopCamera(); return sound.camOff(); }
   // First time (or the saved camera is gone): show the picker. Otherwise turn it on straight away.
   let cams = [];
   try { cams = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput'); } catch {}
@@ -786,7 +812,11 @@ async function openCameraPicker(turnOn) {
   await refresh();
   show();
 }
-function toggleScreen() { engine.screen ? engine.stopScreen() : openScreenPicker(); }
+function toggleScreen() {
+  if (!engine.screen) return openScreenPicker();
+  engine.stopScreen();
+  sound.liveStop();
+}
 
 // ---------- main area ----------
 let mainMode = null; // key describing what's mounted, to avoid tearing down chat on unrelated renders
@@ -1321,6 +1351,8 @@ function renderStage() {
       el = document.createElement('div');
       el.dataset.key = t.key;
       el.innerHTML = `<div class="tile-body"></div><span class="tag"></span><div class="tile-actions"></div>`;
+      el.classList.add('enter');
+      el.addEventListener('animationend', () => el.classList.remove('enter'), { once: true });
       el.onclick = (e) => {
         const cur = el._tile;
         const act = e.target.closest('[data-act]')?.dataset.act;
@@ -1339,7 +1371,7 @@ function renderStage() {
     const actsHTML = acts.map(([a, i, title]) => `<button data-act="${a}" title="${esc(title)}">${icon(i)}</button>`).join('');
     const actsBox = $('.tile-actions', el);
     if (actsBox.dataset.sig !== actsHTML) { actsBox.innerHTML = actsHTML; actsBox.dataset.sig = actsHTML; }
-    el.className = `tile ${t.kind === 'cam' ? 'cam' : ''} ${t.isMe && t.kind === 'cam' ? 'self-cam' : ''}`;
+    el.className = `tile ${t.kind === 'cam' ? 'cam' : ''} ${t.isMe && t.kind === 'cam' ? 'self-cam' : ''} ${el.classList.contains('enter') ? 'enter' : ''}`;
     el.dataset.sid = t.kind === 'avatar' || t.kind === 'cam' ? (t.isMe ? 'me' : t.sid) : '';
     const body = $('.tile-body', el);
     body.style.cssText = 'width:100%;height:100%;display:grid;place-items:center';
@@ -1690,7 +1722,7 @@ async function openScreenPicker() {
     if (!chosen) return toast('Escolhe uma tela ou janela');
     LS.set('preset', preset); LS.set('shareAudio', audio); LS.set('liveMbps', mbps);
     m.close();
-    try { await engine.startScreen(preset, chosen, audio, mbps[preset]); sound.join(); }
+    try { await engine.startScreen(preset, chosen, audio, mbps[preset]); sound.liveStart(); }
     catch (e) { console.error(e); toast('Não deu pra transmitir: ' + (e.message || e.name), true); }
   };
   draw();
@@ -1797,10 +1829,16 @@ function tabVoice(body) {
         <small class="muted">Mais pra esquerda = pega voz baixa. Mais pra direita = corta mais barulho. Use o Testar pra achar o ponto.</small>
       </label>
       <div class="row between"><div><b>Abrir lives sozinho</b><br><small class="muted">Desligado: a live de um amigo só chega até você quando você clica em Assistir.</small></div><button class="toggle ${S.autoWatch ? 'on' : ''}" data-autowatch aria-label="Abrir lives sozinho"></button></div>
+      <label class="field"><span>Sons do app: <b data-sfx-val>${LS.get('sfxVolume', 60)}%</b></span>
+        <input type="range" min="0" max="100" step="5" value="${LS.get('sfxVolume', 60)}" data-sfx style="accent-color:var(--accent)">
+        <small class="muted">Entrar e sair da call, mutar, câmera, live, mensagem. Em 0 fica tudo mudo.</small>
+      </label>
       <div><span class="label">Atalhos</span><p class="muted" style="margin:6px 0 0">${window.bando.platform === 'darwin' ? '⌘' : 'Ctrl'}+Shift+M muta · ${window.bando.platform === 'darwin' ? '⌘' : 'Ctrl'}+Shift+D ensurdece</p></div>`;
     $('[data-in]', body).onchange = async (e) => { await engine.setInput(e.target.value); saveVoiceSettings(); if (testStream) startTest(); };
     $('[data-out]', body).onchange = (e) => { engine.setOutput(e.target.value); saveVoiceSettings(); };
     $('[data-cam-pick]', body).onclick = () => openCameraPicker(false);
+    $('[data-sfx]', body).oninput = (e) => { $('[data-sfx-val]', body).textContent = e.target.value + '%'; LS.set('sfxVolume', +e.target.value); };
+    $('[data-sfx]', body).onchange = () => sound.join();
     const applyMic = async () => { saveVoiceSettings(); if (engine.roomId) await engine.reloadMic(); if (testStream) startTest(); };
     $$('[data-n]', body).forEach((b) => (b.onclick = () => { s.noise = b.dataset.n; $$('[data-n]', body).forEach((x) => x.classList.toggle('on', x === b)); applyMic(); }));
     $('[data-gate]', body).onclick = (e) => { s.gate = s.gate === false; e.currentTarget.classList.toggle('on', s.gate); $('[data-gate-row]', body).hidden = !s.gate; applyMic(); };
