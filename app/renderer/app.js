@@ -61,6 +61,7 @@ const P = {
   hammer: '<path d="m15 12-8.5 8.5a2.1 2.1 0 0 1-3-3L12 9M17.6 15 22 10.6M20 12.5l-6.5-6.5M9 6.5 13.5 2l7 7"/>',
   crown: '<path d="m2 6 4 11h12l4-11-6 5-4-7-4 7z"/>',
   invite: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6M22 11h-6"/>',
+  up: '<path d="m18 15-6-6-6 6"/>',
   down: '<path d="m6 9 6 6 6-6"/>',
   eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   eyeOff: '<path d="M9.9 4.2A10 10 0 0 1 12 4c6.5 0 10 8 10 8a17 17 0 0 1-2.2 3.2M6.6 6.6A17 17 0 0 0 2 12s3.5 8 10 8a10 10 0 0 0 5.4-1.6M14.1 14.1a3 3 0 1 1-4.2-4.2M2 2l20 20"/>',
@@ -713,11 +714,13 @@ function renderVoicePanel() {
     <div class="vp-actions">
       <button class="btn ${engine.cam ? 'active' : ''}" data-cam>${icon(engine.cam ? 'video' : 'videoOff')}Câmera</button>
       <button class="btn ${engine.screen ? 'active' : ''}" data-screen>${icon('screen')}${engine.screen ? 'Parar' : 'Tela'}</button>
+      <button class="btn ${music.state?.current ? 'playing' : ''}" data-music title="Rádio do bando">${icon('music')}Rádio</button>
     </div>`;
   $('[data-goto]', el).onclick = () => go(r.g, r.c);
   $('[data-leave]', el).onclick = leaveVoice;
   $('[data-cam]', el).onclick = toggleCamera;
   $('[data-screen]', el).onclick = toggleScreen;
+  $('[data-music]', el).onclick = openRadio;
 }
 
 function renderUserPanel() {
@@ -968,10 +971,11 @@ function mountChat(main, channelId, ctx) {
     ${callHere ? '<div class="stage in-dm" id="stage"><div class="stage-grid"></div><div class="stage-controls"></div></div>' : ''}
     <div class="messages" id="messages"></div>
     <div class="composer-wrap">
+      <div class="cmd-pop" id="cmd-pop" hidden></div>
       <div id="composer-extras"></div>
       <div class="composer">
         <button class="icon-btn" data-attach title="Anexar arquivo">${icon('clip')}</button>
-        <textarea id="composer" rows="1" placeholder="Mensagem ${ctx.dm ? 'para ' + esc(ctx.other.name) : 'em #' + esc(ctx.channel.name)}"></textarea>
+        <textarea id="composer" rows="1" placeholder="Mensagem ${ctx.dm ? 'para ' + esc(ctx.other.name) : 'em #' + esc(ctx.channel.name)} · / pra comandos"></textarea>
         <button class="icon-btn" data-send title="Enviar">${icon('send')}</button>
       </div>
     </div>
@@ -985,9 +989,11 @@ function mountChat(main, channelId, ctx) {
   let lastTyping = 0;
   ta.addEventListener('input', () => {
     grow();
+    updateCmdPop(ta);
     if (ta.value && Date.now() - lastTyping > 3000) { lastTyping = Date.now(); net.emit('typing', { channelId }); }
   });
   ta.addEventListener('keydown', (e) => {
+    if (cmdPopKey(e, ta)) return;
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(channelId); }
     if (e.key === 'ArrowUp' && !ta.value) {
       const mine = (S.msgs.get(channelId)?.list || []).filter((m) => m.authorId === S.me.id).pop();
@@ -1264,12 +1270,130 @@ async function sendMessage(channelId) {
   const attachments = S.pending.filter((p) => p.status === 'done').map((p) => p.res);
   if (!content && !attachments.length) return;
   const replyTo = S.reply?.id;
+  const cmd = parseCommand(content);
+  if (cmd) { ta.value = ''; ta.style.height = 'auto'; hideCmdPop(); return runCommand(cmd, channelId); }
+  if (/^\/\S/.test(content) && !attachments.length) { ta.value = ''; return botSay(`Não conheço <b>${esc(content.split(/\s/)[0])}</b>. Digite <b>/ajuda</b> pra ver os comandos.`); }
   ta.value = ''; ta.style.height = 'auto';
   S.pending.forEach((p) => p.preview && URL.revokeObjectURL(p.preview));
   S.pending = []; S.reply = null;
   renderComposerExtras();
   const r = await net.request('msg:send', { channelId, content, attachments, replyTo });
   if (!r.ok) { toast(r.error || 'Não enviou', true); ta.value = content; }
+}
+
+// ---------- chat commands (/ or !) with autocomplete ----------
+const COMMANDS = [
+  { name: 'tocar', args: '<música ou link>', desc: 'Põe uma música na Rádio da call (busca no YouTube pelo nome)' },
+  { name: 'pular', desc: 'Pula a música que está tocando' },
+  { name: 'pausar', desc: 'Pausa a música' },
+  { name: 'continuar', desc: 'Volta a tocar a música pausada' },
+  { name: 'fila', desc: 'Mostra o que está tocando e o que vem depois' },
+  { name: 'parar', desc: 'Para a música e limpa a fila' },
+  { name: 'radio', desc: 'Abre o painel da Rádio na call' },
+  { name: 'ajuda', desc: 'Lista todos os comandos' },
+];
+const ALIASES = { play: 'tocar', p: 'tocar', skip: 'pular', s: 'pular', pause: 'pausar', resume: 'continuar', queue: 'fila', q: 'fila', stop: 'parar', help: 'ajuda', música: 'tocar', musica: 'tocar' };
+function parseCommand(text) {
+  const m = /^[/!](\S+)\s*([\s\S]*)$/.exec(text.trim());
+  if (!m) return null;
+  const name = ALIASES[m[1].toLowerCase()] || m[1].toLowerCase();
+  const def = COMMANDS.find((c) => c.name === name);
+  return def ? { ...def, arg: m[2].trim() } : null;
+}
+let cmdSel = 0, cmdList = [];
+function hideCmdPop() { const p = $('#cmd-pop'); if (p) p.hidden = true; cmdList = []; }
+function updateCmdPop(ta) {
+  const pop = $('#cmd-pop');
+  if (!pop) return;
+  const m = /^[/!](\S*)$/.exec(ta.value);
+  if (!m) return hideCmdPop();
+  const q = m[1].toLowerCase();
+  cmdList = COMMANDS.filter((c) => c.name.startsWith(q) || Object.entries(ALIASES).some(([a, n]) => n === c.name && a.startsWith(q) && q));
+  if (!cmdList.length) return hideCmdPop();
+  cmdSel = Math.min(cmdSel, cmdList.length - 1);
+  const pre = ta.value[0];
+  pop.innerHTML = `<div class="cmd-head">Comandos ${q ? `com "${esc(q)}"` : ''}<small>↑↓ escolher · Tab/Enter completar · Esc fechar</small></div>${cmdList.map((c, i) => `
+    <button class="cmd-item ${i === cmdSel ? 'on' : ''}" data-i="${i}"><b>${pre}${c.name}</b>${c.args ? `<span class="cmd-args">${esc(c.args)}</span>` : ''}<small>${esc(c.desc)}</small></button>`).join('')}`;
+  pop.hidden = false;
+  $$('[data-i]', pop).forEach((b) => (b.onmousedown = (e) => { e.preventDefault(); cmdSel = +b.dataset.i; completeCmd(ta); }));
+}
+function completeCmd(ta) {
+  const c = cmdList[cmdSel];
+  if (!c) return;
+  ta.value = `${ta.value[0] || '/'}${c.name}${c.args ? ' ' : ''}`;
+  hideCmdPop();
+  ta.focus();
+  if (!c.args) return; // no-arg command: the next Enter runs it
+  ta.setSelectionRange(ta.value.length, ta.value.length);
+}
+function cmdPopKey(e, ta) {
+  if (!cmdList.length || $('#cmd-pop')?.hidden) return false;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    cmdSel = (cmdSel + (e.key === 'ArrowDown' ? 1 : -1) + cmdList.length) % cmdList.length;
+    updateCmdPop(ta);
+    return true;
+  }
+  if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
+    // Enter on an exact no-arg command runs it right away
+    const exact = cmdList.find((c) => ta.value.slice(1).toLowerCase() === c.name);
+    if (e.key === 'Enter' && exact && !exact.args) { hideCmdPop(); return false; }
+    e.preventDefault();
+    completeCmd(ta);
+    return true;
+  }
+  if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); hideCmdPop(); return true; }
+  return false;
+}
+
+// Ephemeral "only you can see this" reply from the app itself (not sent to anyone).
+function botSay(html) {
+  const box = $('#messages');
+  if (!box) return toast(html.replace(/<[^>]+>/g, ''));
+  box.insertAdjacentHTML('beforeend', `<div class="msg first bot-msg">
+    <div class="avatar bot-avatar">${icon('music')}</div>
+    <div><div class="meta"><b style="color:var(--accent)">Bando</b><span class="bot-tag">APP</span><time>só você vê isto</time></div><div class="body">${html}</div></div></div>`);
+  box.scrollTop = box.scrollHeight;
+}
+
+async function runCommand(cmd, channelId) {
+  if (cmd.name === 'ajuda') {
+    return botSay(`<b>Comandos</b> (funciona com <b>/</b> ou <b>!</b>):<br>${COMMANDS.map((c) => `<b>/${c.name}</b>${c.args ? ` <i>${esc(c.args)}</i>` : ''} · ${esc(c.desc)}`).join('<br>')}<br><br>A Rádio toca pra todo mundo que está na sua call.`);
+  }
+  if (!engine.roomId) return botSay('Entre numa call primeiro: a Rádio toca pra quem está na call com você.');
+  const room = engine.roomId;
+  const req = (ev, d = {}) => net.request(ev, { roomId: room, ...d });
+  const cur = music.state?.current;
+  switch (cmd.name) {
+    case 'tocar': {
+      if (!cmd.arg) return botSay('Diga o que tocar, ex.: <b>/tocar billie jean</b> ou cole um link do YouTube.');
+      botSay(`Procurando <b>${esc(cmd.arg)}</b>…`);
+      const r = await req('music:add', { url: cmd.arg });
+      return botSay(r.ok ? `🎵 <b>${esc(r.title)}</b> ${cur ? 'entrou na fila' : 'vai tocar agora'}.` : esc(r.error || 'Não deu'));
+    }
+    case 'pular':
+      if (!cur) return botSay('Nada tocando.');
+      await req('music:skip');
+      return botSay(`Pulei <b>${esc(cur.title)}</b>.`);
+    case 'pausar':
+      if (!cur) return botSay('Nada tocando.');
+      await req('music:pause', { on: true });
+      return botSay('Pausado. <b>/continuar</b> pra voltar.');
+    case 'continuar':
+      if (!cur) return botSay('Nada tocando.');
+      await req('music:pause', { on: false });
+      return botSay('Tocando de novo.');
+    case 'parar':
+      await req('music:stop');
+      return botSay('Parei a música e limpei a fila.');
+    case 'fila': {
+      const q = music.state?.queue || [];
+      if (!cur && !q.length) return botSay('Fila vazia. Use <b>/tocar</b> e o nome da música.');
+      return botSay(`${cur ? `Tocando: <b>${esc(cur.title)}</b> (pedido por ${esc(cur.by)})` : 'Nada tocando agora.'}${q.length ? `<br>${q.map((x, i) => `${i + 1}. ${esc(x.title)} · ${esc(x.by)}`).join('<br>')}` : '<br>Nada na fila.'}`);
+    }
+    case 'radio':
+      return openRadio();
+  }
 }
 
 function renderTyping() {
@@ -1522,10 +1646,18 @@ function updateBadge() {
   window.bando.badge(n);
 }
 
+// Open the radio panel from anywhere: jump to the call view and show the panel.
+function openRadio() {
+  if (!engine.roomId) return toast('Entre numa call pra usar a Rádio');
+  S.musicOpen = true;
+  const r = roomLabel(engine.roomId);
+  if (S.view.c !== r.c) go(r.g, r.c); else renderStage();
+}
+
 // ---------- Rádio do bando ----------
 // Everyone in the call plays the official YouTube embed locally, synced to the server's clock.
 // The embed lives in a page on our server (the YouTube player refuses file:// pages).
-const music = { roomId: null, state: null, offset: 0, frame: null, loadedKey: null, t: 0, d: 0, ready: false, paused: null };
+const music = { roomId: null, state: null, offset: 0, frame: null, loadedKey: null, t: 0, d: 0, ready: false, paused: null, seen: new Set(), shownNow: null, busy: false, flash: null };
 function musicFrame() {
   if (music.frame) return music.frame;
   const f = document.createElement('iframe');
@@ -1594,6 +1726,11 @@ function updateMusicProgress() {
   if (bar && music.d) bar.style.width = Math.min(100, (music.t / music.d) * 100) + '%';
   if (time && music.d) time.textContent = `${fmtClock(music.t)} / ${fmtClock(music.d)}`;
 }
+function musicFlash(text, bad) {
+  music.flash = { text, bad };
+  clearTimeout(musicFlash.t);
+  musicFlash.t = setTimeout(() => { music.flash = null; const st = $('#stage'); if (st) renderMusicPanel(st); }, 2600);
+}
 function renderMusicPanel(stage) {
   let panel = $('.music-panel', stage);
   if (!S.musicOpen) { panel?.remove(); return; }
@@ -1605,14 +1742,14 @@ function renderMusicPanel(stage) {
   const st = music.state || { queue: [], current: null };
   const cur = st.current;
   const paused = cur?.pausedAt != null;
-  const sig = JSON.stringify([cur?.key, paused, st.queue.map((q) => q.key)]);
+  const sig = JSON.stringify([cur?.key, paused, st.queue.map((q) => q.key), music.busy, music.flash?.text]);
   if (panel.dataset.sig === sig) return;
   panel.dataset.sig = sig;
   const draft = $('[data-url]', panel)?.value || '';
   panel.innerHTML = `
     <div class="row between"><b class="music-title">${icon('music')}Rádio do bando</b><button class="icon-btn" data-mclose title="Fechar">${icon('x')}</button></div>
     ${cur ? `
-      <div class="music-now">
+      <div class="music-now ${music.shownNow !== cur.key ? 'fresh' : ''}">
         <img src="https://i.ytimg.com/vi/${esc(cur.id)}/mqdefault.jpg" alt="">
         <div><b>${esc(cur.title)}</b><small>${esc(cur.author || '')}${cur.author ? ' · ' : ''}pedido por ${esc(cur.by)}</small></div>
       </div>
@@ -1624,22 +1761,43 @@ function renderMusicPanel(stage) {
           <button class="icon-btn" data-mstop title="Parar e limpar a fila">${icon('x')}</button>
         </div>
       </div>` : '<p class="muted">Nada tocando. Digite o nome da música (ex.: billie jean) ou cole um link do YouTube: todo mundo da call ouve junto.</p>'}
-    <form class="row" data-madd><input class="input" data-url placeholder="Nome da música ou link" style="flex:1;min-width:0"><button class="btn primary">Pôr</button></form>
+    <form class="row" data-madd><input class="input" data-url placeholder="Nome da música ou link" style="flex:1;min-width:0" ${music.busy ? 'disabled' : ''}><button class="btn primary" ${music.busy ? 'disabled' : ''}>${music.busy ? '<i class="spin"></i>Buscando…' : 'Pôr'}</button></form>
+    ${music.flash ? `<div class="music-flash ${music.flash.bad ? 'bad' : ''}">${music.flash.bad ? icon('x') : '<svg class="i check" viewBox="0 0 24 24"><path d="M5 12.5 10 17 19 7"/></svg>'}<span>${esc(music.flash.text)}</span></div>` : ''}
     <label class="field"><span>Volume da música (só pra você)</span><input type="range" min="0" max="100" value="${LS.get('musicVolume', 40)}" data-mvol style="accent-color:var(--accent)"></label>
-    ${st.queue.length ? `<span class="label">Na fila — ${st.queue.length}</span><div class="music-queue">${st.queue.map((q, i) => `
-      <div class="music-q"><span>${i + 1}</span><div><b>${esc(q.title)}</b><small>${esc(q.by)}</small></div><button class="icon-btn" data-mrm="${esc(q.key)}" title="Tirar da fila">${icon('x')}</button></div>`).join('')}</div>` : ''}`;
+    <span class="label">${st.queue.length ? `A seguir — ${st.queue.length}` : 'Fila vazia'}</span>
+    ${st.queue.length ? `<div class="music-queue">${st.queue.map((q, i) => `
+      <div class="music-q ${music.seen.has(q.key) ? '' : 'fresh'}">
+        <span class="music-n">${i + 1}</span>
+        <img src="https://i.ytimg.com/vi/${esc(q.id)}/default.jpg" alt="">
+        <div class="music-q-txt"><b title="${esc(q.title)}">${esc(q.title)}</b><small>${esc(q.by)}</small></div>
+        <div class="music-q-acts">
+          <button class="icon-btn" data-mjump="${esc(q.key)}" title="Tocar agora">${icon('play')}</button>
+          <button class="icon-btn" data-mup="${esc(q.key)}" title="Subir" ${i === 0 ? 'disabled' : ''}>${icon('up')}</button>
+          <button class="icon-btn" data-mdown="${esc(q.key)}" title="Descer" ${i === st.queue.length - 1 ? 'disabled' : ''}>${icon('down')}</button>
+          <button class="icon-btn" data-mrm="${esc(q.key)}" title="Tirar da fila">${icon('x')}</button>
+        </div>
+      </div>`).join('')}</div>` : '<p class="muted small" style="margin:0">Pôr outra música com algo tocando manda ela pra cá.</p>'}`;
   $('[data-url]', panel).value = draft;
+  st.queue.forEach((q) => music.seen.add(q.key));
+  if (cur) music.shownNow = cur.key;
   const room = engine.roomId;
   const req = (ev, d = {}) => net.request(ev, { roomId: room, ...d }).then((r) => { if (r && r.ok === false && r.error) toast(r.error, true); return r; });
   $('[data-mclose]', panel).onclick = () => { S.musicOpen = false; renderStage(); };
   $('[data-madd]', panel).onsubmit = async (e) => {
     e.preventDefault();
     const inp = $('[data-url]', panel);
-    if (!inp.value.trim()) return;
-    const btn = $('button', e.target); btn.disabled = true;
-    const r = await req('music:add', { url: inp.value });
-    btn.disabled = false;
-    if (r.ok) { inp.value = ''; toast(`Na fila: ${r.title}`); }
+    const text = inp.value.trim();
+    if (!text || music.busy) return;
+    const wasPlaying = !!music.state?.current;
+    music.busy = true; inp.value = '';
+    renderMusicPanel(stage);
+    const r = await net.request('music:add', { roomId: room, url: text });
+    music.busy = false;
+    musicFlash(r.ok ? `${wasPlaying ? 'Na fila' : 'Tocando'}: ${r.title}` : (r.error || 'Não deu'), !r.ok);
+    if (!r.ok) { const i = $('[data-url]', panel); if (i) i.value = text; }
+    if (r.ok) sound.otherJoin();
+    renderMusicPanel(stage);
+    $('.music-panel [data-url]')?.focus({ preventScroll: true });
   };
   $('[data-mvol]', panel).oninput = (e) => { LS.set('musicVolume', +e.target.value); musicVolume(); };
   const b = (sel, fn) => { const el = $(sel, panel); if (el) el.onclick = fn; };
@@ -1647,6 +1805,9 @@ function renderMusicPanel(stage) {
   b('[data-mskip]', () => req('music:skip'));
   b('[data-mstop]', () => req('music:stop'));
   $$('[data-mrm]', panel).forEach((x) => (x.onclick = () => req('music:remove', { key: x.dataset.mrm })));
+  $$('[data-mjump]', panel).forEach((x) => (x.onclick = () => req('music:jump', { key: x.dataset.mjump })));
+  $$('[data-mup]', panel).forEach((x) => (x.onclick = () => req('music:move', { key: x.dataset.mup, dir: -1 })));
+  $$('[data-mdown]', panel).forEach((x) => (x.onclick = () => req('music:move', { key: x.dataset.mdown, dir: 1 })));
   updateMusicProgress();
 }
 

@@ -169,7 +169,8 @@ svg.i { width: 20px; height: 20px; flex: none; stroke: currentColor; fill: none;
 .vp-status small { color: var(--muted); font-weight: 600; font-size: 13px; }
 .vp-room { color: var(--muted); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
 .vp-room:hover { color: var(--text); text-decoration: underline; }
-.vp-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 8px; }
+.vp-actions { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; margin-top: 8px; }
+.vp-actions .btn.playing { color: var(--accent); }
 .vp-actions .btn { height: 34px; font-size: 15px; padding: 0 8px; }
 .vp-actions .btn.active { background: var(--accent); color: var(--accent-ink); }
 .user-panel { height: 58px; background: #111317; display: flex; align-items: center; gap: 8px; padding: 0 8px; flex: none; }
@@ -229,7 +230,19 @@ svg.i { width: 20px; height: 20px; flex: none; stroke: currentColor; fill: none;
 .edit-box textarea { width: 100%; min-height: 40px; resize: none; background: var(--bg); border: 1px solid var(--accent); border-radius: var(--r-sm); padding: 8px 10px; outline: none; }
 .edit-box small { color: var(--muted); font-size: 13px; }
 
-.composer-wrap { padding: 0 16px 6px; flex: none; }
+.composer-wrap { padding: 0 16px 6px; flex: none; position: relative; }
+.cmd-pop { position: absolute; left: 16px; right: 16px; bottom: calc(100% - 2px); background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-md); padding: 6px; z-index: 6; max-height: 320px; overflow-y: auto; box-shadow: 0 -12px 32px rgba(0, 0, 0, 0.35); animation: menu-in 150ms var(--ease); }
+.cmd-head { display: flex; justify-content: space-between; align-items: baseline; padding: 4px 8px 8px; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+.cmd-head small { text-transform: none; letter-spacing: 0; font-weight: 600; }
+.cmd-item { width: 100%; display: grid; grid-template-columns: auto 1fr; column-gap: 8px; align-items: baseline; text-align: left; padding: 8px 10px; border-radius: var(--r-sm); }
+.cmd-item b { font-size: 16px; color: var(--accent); }
+.cmd-item .cmd-args { color: var(--muted); font-size: 14px; }
+.cmd-item small { grid-column: 1 / -1; color: var(--muted); font-size: 14px; }
+.cmd-item.on, .cmd-item:hover { background: var(--hover); }
+.bot-msg { background: rgba(200, 242, 90, 0.05); }
+.bot-avatar { background: var(--accent); color: var(--accent-ink); }
+.bot-avatar svg.i { width: 20px; height: 20px; }
+.bot-tag { background: var(--accent); color: var(--accent-ink); font-size: 11px; font-weight: 800; padding: 0 5px; border-radius: 3px; letter-spacing: 0.06em; }
 .reply-bar { background: var(--panel); border-radius: var(--r-md) var(--r-md) 0 0; padding: 8px 12px; display: flex; align-items: center; gap: 8px; font-size: 15px; color: var(--muted); }
 .reply-bar b { color: var(--text); }
 .reply-bar .icon-btn { margin-left: auto; width: 24px; height: 24px; }
@@ -444,15 +457,38 @@ svg.i { width: 20px; height: 20px; flex: none; stroke: currentColor; fill: none;
 .music-bar { height: 4px; background: var(--bg); border-radius: 2px; overflow: hidden; }
 .music-bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width 1s linear; }
 .music-queue { display: flex; flex-direction: column; gap: 4px; }
-.music-q { display: flex; align-items: center; gap: 10px; background: var(--raised); border-radius: var(--r-sm); padding: 6px 4px 6px 10px; }
-.music-q > span { color: var(--muted); font-size: 13px; width: 14px; }
-.music-q div { flex: 1; min-width: 0; }
-.music-q b { display: block; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.music-q small { color: var(--muted); font-size: 12px; }
+.music-q { position: relative; display: flex; align-items: center; gap: 8px; background: var(--raised); border-radius: var(--r-sm); padding: 6px 6px 6px 8px; }
+.music-n { color: var(--muted); font-size: 13px; width: 14px; flex: none; }
+.music-q img { width: 48px; height: 36px; object-fit: cover; border-radius: 4px; flex: none; }
+.music-q-txt { flex: 1; min-width: 0; }
+.music-q-txt b { display: block; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.music-q-txt small { color: var(--muted); font-size: 12px; }
+.music-q-acts { display: none; gap: 0; }
+.music-q:hover .music-q-acts, .music-q:focus-within .music-q-acts { display: flex; }
+.music-q:hover .music-q-txt { max-width: calc(100% - 180px); }
+.music-q-acts .icon-btn { width: 28px; height: 28px; }
+.music-q-acts .icon-btn svg.i { width: 16px; height: 16px; }
+.music-q-acts .icon-btn:disabled { opacity: 0.3; cursor: default; }
 .ctl.playing { color: var(--accent); }
 .vp-music { display: flex; align-items: center; gap: 6px; margin-top: 6px; color: var(--accent); font-size: 13px; }
 .vp-music svg.i { width: 14px; height: 14px; }
 .vp-music span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Rádio feedback */
+.spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; display: inline-block; animation: spin 700ms linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.music-flash { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: var(--r-sm); background: rgba(200, 242, 90, 0.12); color: var(--accent); font-size: 14px; animation: flash-in 220ms var(--ease); }
+.music-flash.bad { background: rgba(255, 92, 97, 0.12); color: var(--danger); }
+.music-flash span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.music-flash svg.i { width: 18px; height: 18px; flex: none; stroke-width: 3; }
+.music-flash .check path { stroke-dasharray: 24; stroke-dashoffset: 24; animation: draw 300ms 80ms var(--ease) forwards; }
+@keyframes draw { to { stroke-dashoffset: 0; } }
+@keyframes flash-in { from { opacity: 0; transform: translateY(-4px); } }
+.music-q.fresh { animation: q-in 260ms var(--ease), q-glow 1.2s ease-out; }
+@keyframes q-in { from { opacity: 0; transform: translateX(12px); } }
+@keyframes q-glow { from { box-shadow: inset 0 0 0 2px var(--accent); } to { box-shadow: inset 0 0 0 2px transparent; } }
+.music-now.fresh { animation: now-in 280ms var(--ease); }
+@keyframes now-in { from { opacity: 0; transform: scale(0.97); } }
 
 /* ---------- motion (see .specs/DESIGN.md → Movimento) ---------- */
 .tile.enter { animation: tile-in 220ms var(--ease); }

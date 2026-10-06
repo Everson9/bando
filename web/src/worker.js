@@ -813,6 +813,26 @@ export class Hub extends DurableObject {
         this.musicSet(d.roomId, st);
       }),
 
+      // Play a queued song right now (it jumps the line; the current one is dropped).
+      'music:jump': H(function ({ att, d }) {
+        if (att.voice?.roomId !== d.roomId) return { ok: false, error: 'Só quem está na call' };
+        const st = this.musicGet(d.roomId);
+        const i = st.queue.findIndex((x) => x.key === d.key);
+        if (i < 0) return { ok: false, error: 'Não está mais na fila' };
+        st.queue.unshift(...st.queue.splice(i, 1));
+        this.musicNext(d.roomId, st);
+      }),
+
+      'music:move': H(function ({ att, d }) {
+        if (att.voice?.roomId !== d.roomId) return { ok: false, error: 'Só quem está na call' };
+        const st = this.musicGet(d.roomId);
+        const i = st.queue.findIndex((x) => x.key === d.key);
+        const j = i + (d.dir < 0 ? -1 : 1);
+        if (i < 0 || j < 0 || j >= st.queue.length) return;
+        [st.queue[i], st.queue[j]] = [st.queue[j], st.queue[i]];
+        this.musicSet(d.roomId, st);
+      }),
+
       'music:stop': H(function ({ att, d }) {
         if (att.voice?.roomId !== d.roomId) return { ok: false, error: 'Só quem está na call' };
         this.musicSet(d.roomId, { queue: [], current: null });
