@@ -60,7 +60,9 @@
 - Atualiza ao abrir (splash) — caminho "tem versão nova" ainda não visto rodando de verdade.
 
 ## Próximo passo
-1. Confirmado pelo dono (06/10): Alt Gr muta com o Bando na frente em call; sobreposição arrastável ok. Falta: apertar pra falar dentro de jogo e Mac (Acessibilidade). Se falhar, ler %APPDATA%/Bando/hotkeys.log.
+1. Turma atualizar pra 0.2.21 (correção da call só vale entre quem está na versão nova). Amigo do Mac: instalar 0.2.21 e liberar Acessibilidade.
+2. Testar apertar pra falar dentro de jogo de verdade (e no Mac). Se falhar, ler %APPDATA%/Bando/hotkeys.log.
+3. Próximo lote: selo de estatística vazio na live via SFU; teste do aviso de atualização no Mac (app velho + versão nova).
 2. Domínio → e-mail (cadastro com confirmação + esqueci senha).
 
 ## Decisões
