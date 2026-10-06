@@ -1,6 +1,6 @@
 // Electron main process. Kept deliberately small: one window, no extra helper windows,
 // talks to the hosted Bando server (Cloudflare), see web/.
-const { app, BrowserWindow, ipcMain, desktopCapturer, session, shell, Notification, clipboard, Tray, Menu, nativeImage, globalShortcut } = require('electron');
+const { app, BrowserWindow, ipcMain, desktopCapturer, session, shell, Notification, clipboard, Tray, Menu, nativeImage, globalShortcut, systemPreferences } = require('electron');
 const path = require('path');
 
 const profile = (process.argv.find((a) => a.startsWith('--perfil=')) || '').split('=')[1];
@@ -153,17 +153,13 @@ ipcMain.on('perf:boost', (_, on) => {
   const level = on ? os.constants.priority.PRIORITY_ABOVE_NORMAL : os.constants.priority.PRIORITY_NORMAL;
   for (const m of app.getAppMetrics()) { try { os.setPriority(m.pid, level); } catch {} }
 });
-// Mute/deafen from inside a game: system-wide shortcuts, registered only while in a call so they
-// don't steal Ctrl+Shift+M/D from other apps the rest of the time.
-const HOTKEYS = { 'CommandOrControl+Shift+M': 'mute', 'CommandOrControl+Shift+D': 'deafen' };
-ipcMain.on('hotkeys', (_, on) => {
-  for (const acc of Object.keys(HOTKEYS)) if (globalShortcut.isRegistered(acc)) globalShortcut.unregister(acc);
-  if (!on) return;
-  for (const [acc, act] of Object.entries(HOTKEYS)) {
-    try { globalShortcut.register(acc, () => win?.webContents.send('hotkey', act)); } catch {}
-  }
+// Custom shortcuts (mute, deafen, push-to-talk, leave) that work with a game in front: app/hotkeys.js.
+const hotkeys = require('./hotkeys').createHotkeys({
+  ipcMain, globalShortcut, systemPreferences, platform: process.platform,
+  send: (ev) => win?.webContents.send('hotkey', ev),
+  loadHook: () => require('uiohook-napi'),
 });
-app.on('will-quit', () => globalShortcut.unregisterAll());
+app.on('will-quit', () => hotkeys.stop());
 // navigator.clipboard is blocked in the sandboxed renderer; copy through the main process.
 ipcMain.handle('clip:write', (_, text) => { clipboard.writeText(String(text).slice(0, 10000)); return true; });
 

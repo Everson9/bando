@@ -406,7 +406,7 @@ export class VoiceEngine extends EventTarget {
       this.mic = null;
       this.#emit('error', 'Sem acesso ao microfone — entrou só ouvindo.');
     }
-    if (this.mic) this.mic.getAudioTracks().forEach((t) => (t.enabled = !this.muted && !this.deafened));
+    if (this.mic) this.mic.getAudioTracks().forEach((t) => (t.enabled = this.#micOpen()));
     this.roomId = roomId;
     const res = await new Promise((r) => this.socket.emit('voice:join', { roomId, state: { muted: this.muted || !this.mic, deafened: this.deafened } }, r));
     if (!res?.ok) {
@@ -538,16 +538,36 @@ export class VoiceEngine extends EventTarget {
   setMuted(v) {
     this.muted = !!v;
     if (!this.muted && this.deafened) this.setDeafened(false);
-    this.mic?.getAudioTracks().forEach((t) => (t.enabled = !this.muted && !this.deafened));
+    this.mic?.getAudioTracks().forEach((t) => (t.enabled = this.#micOpen()));
     this.#pushState();
     this.#emit('change');
+  }
+
+  // Mic goes out only when not muted/deafened and, in push-to-talk mode, while the key is held.
+  // pttReady (set by the app): a push-to-talk key exists and the listener works. Without it, push-to-talk
+  // mode would leave the mic shut forever, so it behaves like voice mode instead.
+  #micOpen() { return !this.muted && !this.deafened && (this.settings.inputMode !== 'ptt' || !this.pttReady || !!this.pttDown); }
+  setPttReady(v) { this.pttReady = !!v; this.#applyMic(); }
+  #applyMic() { this.mic?.getAudioTracks().forEach((t) => (t.enabled = this.#micOpen())); }
+
+  // Push-to-talk key held / released. Release keeps the mic open 200 ms so the last word isn't cut.
+  setPtt(down) {
+    clearTimeout(this.pttTimer);
+    if (down) { this.pttDown = true; this.#applyMic(); this.#emit('ptt'); return; }
+    this.pttTimer = setTimeout(() => { this.pttDown = false; this.#applyMic(); this.#emit('ptt'); }, 200);
+  }
+
+  setInputMode(mode) {
+    this.settings.inputMode = mode === 'ptt' ? 'ptt' : 'voice';
+    this.pttDown = false;
+    this.#applyMic();
   }
 
   setDeafened(v) {
     this.deafened = !!v;
     for (const p of this.peers.values()) this.#applyVolume(p);
     for (const e of this.sfuStreams.values()) if (e.el) this.#level(e.el, e.el.srcObject, this.settings.streamVolumes?.[e.userId] ?? 1);
-    this.mic?.getAudioTracks().forEach((t) => (t.enabled = !this.muted && !this.deafened));
+    this.mic?.getAudioTracks().forEach((t) => (t.enabled = this.#micOpen()));
     this.#pushState();
     this.#emit('change');
   }
@@ -590,7 +610,7 @@ export class VoiceEngine extends EventTarget {
     if (!this.roomId || !this.mic) return;
     const fresh = await this.#getMic();
     const track = fresh.getAudioTracks()[0];
-    track.enabled = !this.muted && !this.deafened;
+    track.enabled = this.#micOpen();
     for (const p of this.peers.values()) {
       const sender = p.pc.getSenders().find((s) => s.track?.kind === 'audio' && p.senderStreams.get(s) === 'mic');
       if (sender) await sender.replaceTrack(track);
@@ -1054,7 +1074,7 @@ export class VoiceEngine extends EventTarget {
         let sum = 0;
         for (let i = 0; i < m.buf.length; i++) { const v = (m.buf[i] - 128) / 128; sum += v * v; }
         const rms = Math.sqrt(sum / m.buf.length);
-        const silenced = key === 'me' ? this.muted || this.deafened : false;
+        const silenced = key === 'me' ? !this.#micOpen() : false;
         if (rms > 0.035 && !silenced) m.hold = 4; else if (m.hold > 0) m.hold--;
         const now = m.hold > 0;
         if (now !== this.speaking.has(key)) { now ? this.speaking.add(key) : this.speaking.delete(key); changed = true; }

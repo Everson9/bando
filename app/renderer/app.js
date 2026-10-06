@@ -596,13 +596,40 @@ net.on('call:declined', ({ userId }) => toast(`${user(userId).name} recusou a ch
 engine.addEventListener('change', () => { mark('sidebar', 'rail', 'voicepanel', 'user', 'stage'); syncGlobalKeys(); });
 // Ctrl+Shift+M / D also work with a game in focus, but only while in a call.
 let globalKeys = false;
-function syncGlobalKeys() {
-  const want = !!engine.roomId && LS.get('globalKeys', true) && !!window.bando.hotkeys;
-  if (want === globalKeys) return;
-  globalKeys = want;
-  window.bando.hotkeys?.(want);
+// Customizable shortcuts (Configurações → Atalhos). Codes are uiohook key codes (main process).
+const mac = window.bando.platform === 'darwin';
+const HOTKEY_ACTIONS = [
+  { id: 'ptt', name: 'Apertar pra falar', hint: 'Segura pra falar. Vale quando o modo do microfone é "Apertar pra falar" (Voz e vídeo).' },
+  { id: 'mute', name: 'Mutar / desmutar microfone' },
+  { id: 'deafen', name: 'Ensurdecer / voltar a ouvir' },
+  { id: 'leave', name: 'Sair da call' },
+];
+const DEFAULT_HOTKEYS = {
+  mute: { k: 50, shift: true, ...(mac ? { meta: true } : { ctrl: true }), label: mac ? 'Shift+Cmd+M' : 'Ctrl+Shift+M' },
+  deafen: { k: 32, shift: true, ...(mac ? { meta: true } : { ctrl: true }), label: mac ? 'Shift+Cmd+D' : 'Ctrl+Shift+D' },
+  ptt: null,
+  leave: null,
+};
+const hotkeyMap = () => ({ ...DEFAULT_HOTKEYS, ...LS.get('hotkeys', {}) });
+let lastKeysCfg = '';
+let hotkeysAvailable = false;
+window.bando.hotkeys?.status?.().then((s) => { hotkeysAvailable = !!s?.available; syncGlobalKeys(true); }).catch(() => {});
+function syncGlobalKeys(force) {
+  engine.setPttReady(hotkeysAvailable && !!hotkeyMap().ptt);
+  const active = !!engine.roomId && LS.get('globalKeys', true);
+  globalKeys = active;
+  const cfg = JSON.stringify({ bindings: hotkeyMap(), active });
+  if (!force && cfg === lastKeysCfg) return;
+  lastKeysCfg = cfg;
+  window.bando.hotkeys?.set?.(JSON.parse(cfg));
 }
-window.bando.onHotkey?.((action) => { if (action === 'mute') toggleMute(); if (action === 'deafen') toggleDeafen(); });
+window.bando.hotkeys?.on?.(({ action, down }) => {
+  if (action === 'ptt') return engine.settings.inputMode === 'ptt' && engine.roomId && engine.setPtt(down);
+  if (!down) return;
+  if (action === 'mute') toggleMute();
+  if (action === 'deafen') toggleDeafen();
+  if (action === 'leave') leaveVoice();
+});
 engine.addEventListener('speaking', () => updateSpeaking());
 engine.addEventListener('error', (e) => toast(e.detail, true));
 engine.addEventListener('device', (e) => {
@@ -2474,6 +2501,7 @@ function openSettings(tab = 'conta') {
       <nav>
         <button data-tab="conta">Minha conta</button>
         <button data-tab="voz">Voz e vídeo</button>
+        <button data-tab="atalhos">Atalhos</button>
         <button data-tab="desempenho">Desempenho e versão</button>
         <button class="danger" data-logout>Sair da conta</button>
       </nav>
@@ -2483,7 +2511,7 @@ function openSettings(tab = 'conta') {
   const show = (t) => {
     stopTab?.(); stopTab = null;
     $$('[data-tab]', m.el).forEach((b) => b.classList.toggle('on', b.dataset.tab === t));
-    stopTab = ({ conta: tabAccount, voz: tabVoice, desempenho: tabPerf })[t](body);
+    stopTab = ({ conta: tabAccount, voz: tabVoice, atalhos: tabKeys, desempenho: tabPerf })[t](body);
   };
   $$('[data-tab]', m.el).forEach((b) => (b.onclick = () => show(b.dataset.tab)));
   $('[data-logout]', m.el).onclick = async () => {
@@ -2583,7 +2611,13 @@ function tabVoice(body) {
         <input type="range" min="0" max="100" step="5" value="${LS.get('sfxVolume', 60)}" data-sfx style="accent-color:var(--accent)">
         <small class="muted">Entrar e sair da call, mutar, câmera, live, mensagem. Em 0 fica tudo mudo.</small>
       </label>
-      <div class="row between"><div><b>Atalhos dentro do jogo</b><br><small class="muted">${window.bando.platform === 'darwin' ? '⌘' : 'Ctrl'}+Shift+M muta · ${window.bando.platform === 'darwin' ? '⌘' : 'Ctrl'}+Shift+D ensurdece. Ligado: funcionam mesmo com o jogo na frente, só enquanto você está numa call.</small></div><button class="toggle ${LS.get('globalKeys', true) ? 'on' : ''}" data-gkeys aria-label="Atalhos dentro do jogo"></button></div>`;
+      <div class="field"><span>Modo do microfone</span>
+        <div class="seg" data-imode>
+          <button data-m="voice" class="${s.inputMode !== 'ptt' ? 'on' : ''}">Detectar voz</button>
+          <button data-m="ptt" class="${s.inputMode === 'ptt' ? 'on' : ''}">Apertar pra falar</button>
+        </div>
+        <small class="muted" data-imode-hint>${s.inputMode === 'ptt' ? (hotkeyMap().ptt ? `Segura <b>${esc(hotkeyMap().ptt.label)}</b> pra falar. Troca a tecla em Atalhos.` : 'Falta escolher a tecla em Configurações → Atalhos. Até lá, o microfone abre sozinho quando você fala.') : 'O microfone abre sozinho quando você fala.'}</small>
+      </div>`;
     $('[data-in]', body).onchange = async (e) => { await engine.setInput(e.target.value); saveVoiceSettings(); if (testStream) startTest(); };
     $('[data-out]', body).onchange = (e) => { engine.setOutput(e.target.value); saveVoiceSettings(); };
     $('[data-cam-pick]', body).onclick = () => openCameraPicker(false);
@@ -2595,7 +2629,7 @@ function tabVoice(body) {
     $('[data-gate-db]', body).oninput = (e) => { $('[data-gate-val]', body).textContent = e.target.value + ' dB'; };
     $('[data-gate-db]', body).onchange = (e) => { s.gateDb = +e.target.value; applyMic(); };
     $('[data-test]', body).onclick = () => (testStream ? stopTest() : startTest());
-    $('[data-gkeys]', body).onclick = (e) => { LS.set('globalKeys', !LS.get('globalKeys', true)); e.currentTarget.classList.toggle('on', LS.get('globalKeys', true)); syncGlobalKeys(); };
+    $$('[data-m]', body).forEach((b) => (b.onclick = () => { engine.setInputMode(b.dataset.m); saveVoiceSettings(); render(); }));
     $('[data-autowatch]', body).onclick = (e) => { S.autoWatch = !S.autoWatch; LS.set('autoWatch', S.autoWatch); e.currentTarget.classList.toggle('on', S.autoWatch); };
   };
   const startTest = async () => {
@@ -2627,6 +2661,53 @@ function tabVoice(body) {
   };
   render();
   return stopTest;
+}
+
+function tabKeys(body) {
+  let recordingId = null;
+  const render = async () => {
+    const st = (await window.bando.hotkeys?.status?.().catch(() => null)) || { available: false };
+    const map = hotkeyMap();
+    body.innerHTML = `
+      <h2>Atalhos</h2>
+      <p class="muted" style="margin:0 0 4px">Funcionam com o jogo na frente, só enquanto você está numa call. A tecla continua indo pro jogo também.</p>
+      ${!st.available ? `<div class="keys-warn">${st.permission
+        ? 'O Mac precisa deixar o Bando ler o teclado. <button class="btn" data-perm>Abrir permissão</button>'
+        : `Atalhos personalizados não funcionam neste PC agora${st.error ? ` (${esc(st.error)})` : ''}. Vale o padrão: ${mac ? 'Cmd' : 'Ctrl'}+Shift+M muta e ${mac ? 'Cmd' : 'Ctrl'}+Shift+D ensurdece.`}</div>` : ''}
+      <div class="row between"><div><b>Atalhos dentro do jogo</b><br><small class="muted">Desligado: nenhum atalho funciona fora da janela do Bando.</small></div><button class="toggle ${LS.get('globalKeys', true) ? 'on' : ''}" data-gkeys aria-label="Atalhos dentro do jogo"></button></div>
+      <div class="keys">${HOTKEY_ACTIONS.map((a) => `
+        <div class="key-row">
+          <div><b>${a.name}</b>${a.hint ? `<br><small class="muted">${a.hint}</small>` : ''}</div>
+          <span class="kbd ${map[a.id] ? '' : 'none'} ${recordingId === a.id ? 'rec' : ''}">${recordingId === a.id ? 'Aperte a tecla… (Esc cancela)' : map[a.id] ? esc(map[a.id].label) : 'Sem atalho'}</span>
+          <button class="btn" data-rec="${a.id}" ${st.available ? '' : 'disabled'}>${recordingId === a.id ? 'Cancelar' : 'Gravar'}</button>
+          <button class="icon-btn" data-clear="${a.id}" title="Tirar atalho" ${map[a.id] ? '' : 'disabled'}>${icon('x')}</button>
+        </div>`).join('')}</div>
+      <small class="muted">Jogo aberto como administrador não deixa nenhum app ouvir as teclas (o Discord tem o mesmo limite).</small>`;
+    $('[data-gkeys]', body).onclick = (e) => { LS.set('globalKeys', !LS.get('globalKeys', true)); e.currentTarget.classList.toggle('on', LS.get('globalKeys', true)); syncGlobalKeys(); };
+    const perm = $('[data-perm]', body);
+    if (perm) perm.onclick = async () => { await window.bando.hotkeys.permission(); toast('Ligue o Bando em Acessibilidade e volte aqui'); };
+    $$('[data-clear]', body).forEach((b) => (b.onclick = () => {
+      LS.set('hotkeys', { ...LS.get('hotkeys', {}), [b.dataset.clear]: null });
+      syncGlobalKeys(); render();
+    }));
+    $$('[data-rec]', body).forEach((b) => (b.onclick = async () => {
+      const id = b.dataset.rec;
+      if (recordingId) { window.bando.hotkeys.cancel(); return; }
+      recordingId = id; render();
+      const got = await window.bando.hotkeys.record().catch(() => null);
+      recordingId = null;
+      if (got?.error) toast(got.error === 'permission' ? 'Falta a permissão de Acessibilidade' : 'Não deu pra gravar neste PC', true);
+      else if (got) {
+        const same = (x) => x && (x.m ? x.m === got.m : x.k === got.k && !!x.ctrl === !!got.ctrl && !!x.shift === !!got.shift && !!x.alt === !!got.alt && !!x.meta === !!got.meta);
+        const clash = HOTKEY_ACTIONS.find((a) => a.id !== id && same(hotkeyMap()[a.id]));
+        if (clash) toast(`${got.label} já é o atalho de "${clash.name}"`, true);
+        else { LS.set('hotkeys', { ...LS.get('hotkeys', {}), [id]: got }); syncGlobalKeys(); }
+      }
+      render();
+    }));
+  };
+  render();
+  return () => { if (recordingId) window.bando.hotkeys?.cancel?.(); };
 }
 
 function tabPerf(body) {

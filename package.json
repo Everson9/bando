@@ -101,9 +101,14 @@
         "url": "https://bando.ej061222.workers.dev/update",
         "channel": "latest"
       }
-    ]
+    ],
+    "asarUnpack": [
+      "node_modules/uiohook-napi/**"
+    ],
+    "npmRebuild": false
   },
   "dependencies": {
-    "electron-updater": "^6.8.9"
+    "electron-updater": "^6.8.9",
+    "uiohook-napi": "^1.5.5"
   }
 }

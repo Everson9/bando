@@ -389,6 +389,14 @@ svg.i { width: 20px; height: 20px; flex: none; stroke: currentColor; fill: none;
 .seg { display: flex; background: var(--bg); padding: 4px; border-radius: var(--r-sm); gap: 4px; }
 .seg button { flex: 1; height: 34px; border-radius: 4px; color: var(--muted); font-weight: 700; }
 .seg button.on { background: var(--raised); color: var(--text); }
+/* Atalhos */
+.keys { display: flex; flex-direction: column; gap: 8px; }
+.key-row { display: grid; grid-template-columns: 1fr auto auto auto; align-items: center; gap: 10px; padding: 10px 12px; background: var(--raised); border: 1px solid var(--line); border-radius: var(--r-md); }
+.key-row small { font-size: 13px; }
+.kbd { min-width: 120px; text-align: center; padding: 6px 10px; border-radius: var(--r-sm); background: var(--bg); border: 1px solid var(--line); font-size: 15px; font-weight: 700; white-space: nowrap; }
+.kbd.none { color: var(--muted); }
+.kbd.rec { border-color: var(--accent); color: var(--accent); }
+.keys-warn { padding: 10px 12px; border-radius: var(--r-sm); background: rgba(255, 92, 97, 0.12); border: 1px solid var(--danger); font-size: 15px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .invite-code { display: flex; gap: 8px; }
 .invite-code code { flex: 1; height: 50px; display: grid; place-items: center; background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-sm); font: 800 26px/1 'Barlow Condensed'; letter-spacing: 0.2em; color: var(--accent); user-select: all; }
 .invite-code .btn { height: 50px; }

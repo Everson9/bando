@@ -34,8 +34,14 @@ ipcMain.handle('asset:read', async (_, name) => { const b = fs.readFileSync(path
 ipcMain.on('app:badge', () => {});
 ipcMain.handle('audio:excludable', () => false);
 ipcMain.on('perf:boost', () => {});
-const hotkeyLog = [];
-ipcMain.on('hotkeys', (e, on) => hotkeyLog.push(on));
+// Real shortcut module (app/hotkeys.js) with a fake system listener; only window A talks to it.
+const onlyA = (fn) => (e, ...a) => (e.sender === global.__A?.webContents ? fn(e, ...a) : null);
+const hotkeys = require('../app/hotkeys').createHotkeys({
+  ipcMain: { on: (ch, fn) => ipcMain.on(ch, onlyA(fn)), handle: (ch, fn) => ipcMain.handle(ch, onlyA(fn)) },
+  globalShortcut: require('electron').globalShortcut, systemPreferences: null, platform: 'win32',
+  send: (ev) => global.__A?.webContents.send('hotkey', ev),
+  loadHook: () => ({ uIOhook: { on() {}, start() {}, stop() {} }, UiohookKey: { M: 50, D: 32, V: 47 } }),
+});
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 function mk(name, x) {
@@ -124,10 +130,37 @@ app.whenReady().then(async () => {
   await shot(A, '05-call-avatars.png');
   const audioDiag = `const out=[]; for (const p of window.__bando.engine.peers.values()) { const st = await p.pc.getStats(); let inA=0, outA=0; st.forEach(s => { if (s.type==='inbound-rtp' && s.kind==='audio') inA += s.bytesReceived; if (s.type==='outbound-rtp' && s.kind==='audio') outA += s.bytesSent; }); out.push({ conn: p.pc.connectionState, sig: p.pc.signalingState, inAudioKB: Math.round(inA/1024), outAudioKB: Math.round(outA/1024), els: p.audioEls.size, paused: [...p.audioEls.values()].map(e=>e.paused), muted: [...p.audioEls.values()].map(e=>e.muted) }); } return out;`;
   const lr = `const p = [...window.__bando.engine.peers.values()][0]; const st = [...p.streams.values()].find(x => x.getAudioTracks().length); const ctx = new AudioContext(); const src = ctx.createMediaStreamSource(st); const sp = ctx.createChannelSplitter(2); src.connect(sp); const an = [0,1].map(i => { const a = ctx.createAnalyser(); a.fftSize = 2048; sp.connect(a, i); return a; }); const tot=[0,0]; for (let k=0;k<20;k++){ await new Promise(r=>setTimeout(r,100)); an.forEach((a,i)=>{ const b=new Float32Array(2048); a.getFloatTimeDomainData(b); let s=0; for (const v of b) s+=v*v; tot[i]+=Math.sqrt(s/2048); }); } ctx.close(); return { left: +(tot[0]/20).toFixed(4), right: +(tot[1]/20).toFixed(4), channels: st.getAudioTracks()[0].getSettings().channelCount };`;
-  console.log('HOTKEYS registered on join:', JSON.stringify(hotkeyLog));
-  A.webContents.send('hotkey', 'mute'); await wait(300);
-  console.log('HOTKEY mute -> A muted:', await js(A, 'return window.__bando.engine.muted'));
-  A.webContents.send('hotkey', 'mute'); await wait(300);
+  // Default Ctrl+Shift+M through the shortcut module (auto-repeat ignored, plain M ignored)
+  for (const down of [true, true, false]) hotkeys.inject('key', { keycode: 50, ctrlKey: true, shiftKey: true, down });
+  hotkeys.inject('key', { keycode: 50, down: true }); hotkeys.inject('key', { keycode: 50, down: false });
+  await wait(300);
+  console.log('HOTKEY Ctrl+Shift+M -> A muted:', await js(A, 'return window.__bando.engine.muted'));
+  hotkeys.inject('key', { keycode: 50, ctrlKey: true, shiftKey: true, down: true }); hotkeys.inject('key', { keycode: 50, down: false });
+  await wait(300);
+  // Record push-to-talk = Mouse 4 through the real Atalhos tab, then use it
+  await js(A, `document.querySelector('[data-settings]').click()`); await wait(300);
+  await js(A, `document.querySelector('[data-tab=atalhos]').click()`); await wait(500);
+  await js(A, `document.querySelector('[data-rec=ptt]').click()`); await wait(400);
+  await shot(A, '10b-keys-recording.png');
+  hotkeys.inject('mouse', { button: 4, down: true }); await wait(400);
+  await shot(A, '10c-keys.png');
+  console.log('PTT recorded:', JSON.stringify(await js(A, `return JSON.parse(localStorage.getItem('bando.hotkeys') || '{}').ptt`)));
+  // same button for another action is refused
+  await js(A, `document.querySelector('[data-rec=leave]').click()`); await wait(300);
+  hotkeys.inject('mouse', { button: 4, down: true }); await wait(400);
+  console.log('CLASH refused:', await js(A, `return !JSON.parse(localStorage.getItem('bando.hotkeys') || '{}').leave && [...document.querySelectorAll('.toast')].some((t) => t.textContent.includes('já é o atalho'))`));
+  await js(A, `document.querySelector('.overlay').dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))`);
+  await js(A, `window.__bando.engine.setInputMode('ptt'); return 1`);
+  const micOn = `return window.__bando.engine.mic.getAudioTracks()[0].enabled`;
+  const ptt = [await js(A, micOn)];
+  hotkeys.inject('mouse', { button: 4, down: true }); await wait(100); ptt.push(await js(A, micOn));
+  hotkeys.inject('mouse', { button: 4, down: false }); await wait(80); ptt.push(await js(A, micOn));
+  await wait(300); ptt.push(await js(A, micOn));
+  await js(A, `window.__bando.engine.setMuted(true); return 1`);
+  hotkeys.inject('mouse', { button: 4, down: true }); await wait(100); ptt.push(await js(A, micOn));
+  hotkeys.inject('mouse', { button: 4, down: false });
+  await js(A, `window.__bando.engine.setMuted(false); window.__bando.engine.setInputMode('voice'); return 1`);
+  console.log('PTT mic [idle, held, released+80ms, released+380ms, held-but-muted]:', JSON.stringify(ptt), '(want false,true,true,false,false)');
   console.log('B hears A (L/R):', JSON.stringify(await js(B, lr)));
   const vol = `const e = window.__bando.engine; const p = [...e.peers.values()][0]; e.setUserVolume(p.userId, 0); const at0 = [...p.audioEls.values()].map(x => x.volume); e.setUserVolume(p.userId, 1.6); const el = [...p.audioEls.values()][0]; const boost = { muted: el.muted, gain: el.boost?.gain.gain.value, ctx: e.playCtx?.state }; e.setUserVolume(p.userId, 1); return { userId: !!p.userId, volumesAt0: at0, boost, back: { muted: el.muted, vol: el.volume, boosted: !!el.boost } };`;
   console.log('VOLUME B->A:', JSON.stringify(await js(B, vol)), 'A->B:', JSON.stringify(await js(A, vol)));

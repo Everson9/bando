@@ -1,0 +1,130 @@
+// Custom shortcuts that work with a game in front (main process).
+// uiohook-napi listens to the system keyboard/mouse without swallowing anything (the game still
+// gets the key, like Discord). It only runs while the renderer says we're in a call, or while a
+// shortcut is being recorded. If it can't load (or macOS hasn't granted Accessibility), the old
+// fixed Ctrl/Cmd+Shift+M / D global shortcuts are used instead.
+const MOD_KEYS = new Set([29, 3613, 42, 54, 56, 3640, 3675, 3676]); // Ctrl, Shift, Alt, Meta (L/R)
+const ESC = 1;
+const FALLBACK = { 'CommandOrControl+Shift+M': 'mute', 'CommandOrControl+Shift+D': 'deafen' };
+
+const NICE = { CapsLock: 'Caps Lock', Space: 'Espaço', Backspace: 'Backspace', Enter: 'Enter', Tab: 'Tab', Ctrl: 'Ctrl', CtrlRight: 'Ctrl direito', Shift: 'Shift', ShiftRight: 'Shift direito', Alt: 'Alt', AltRight: 'Alt Gr', Meta: 'Win', MetaRight: 'Win direito', Backquote: '`', Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']', Backslash: '\\', Semicolon: 'ç', Quote: "'", Comma: ',', Period: '.', Slash: '/', ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', PageUp: 'Page Up', PageDown: 'Page Down', PrintScreen: 'Print Screen', ScrollLock: 'Scroll Lock', NumLock: 'Num Lock' };
+
+function createHotkeys({ ipcMain, globalShortcut, systemPreferences, platform, send, loadHook }) {
+  let lib = null, hookError = null, running = false;
+  let bindings = {}; // action -> { k?, m?, ctrl, shift, alt, meta, label }
+  let active = false; // in a call and the user wants in-game shortcuts
+  let recording = null; // { resolve, mod, timer }
+  const held = new Set();
+  let names = null;
+
+  const label = (b) => {
+    if (b.m) return 'Mouse ' + b.m;
+    names ||= Object.fromEntries(Object.entries(lib?.UiohookKey || {}).map(([n, c]) => [c, n]));
+    const key = NICE[names[b.k]] || names[b.k] || 'Tecla ' + b.k;
+    if (MOD_KEYS.has(b.k)) return key;
+    const meta = platform === 'darwin' ? 'Cmd' : 'Win';
+    return [b.ctrl && 'Ctrl', b.alt && 'Alt', b.shift && 'Shift', b.meta && meta, key].filter(Boolean).join('+');
+  };
+
+  const needsPermission = () => platform === 'darwin' && !systemPreferences?.isTrustedAccessibilityClient(false);
+
+  function ensureLib() {
+    if (lib || hookError) return lib;
+    try {
+      lib = loadHook();
+      const h = lib.uIOhook;
+      h.on('keydown', (e) => onKey(e, true));
+      h.on('keyup', (e) => onKey(e, false));
+      h.on('mousedown', (e) => onMouse(e, true));
+      h.on('mouseup', (e) => onMouse(e, false));
+    } catch (e) {
+      hookError = String(e?.message || e).slice(0, 200);
+      lib = null;
+    }
+    return lib;
+  }
+
+  function want() { return (active && Object.values(bindings).some(Boolean)) || !!recording; }
+
+  function sync() {
+    const usable = !needsPermission() && ensureLib();
+    if (usable && want() && !running) {
+      try { lib.uIOhook.start(); running = true; } catch (e) { hookError = String(e?.message || e).slice(0, 200); }
+    } else if (running && (!want() || !usable)) {
+      try { lib.uIOhook.stop(); } catch {}
+      running = false;
+      held.clear();
+    }
+    // Fallback: fixed shortcuts while in a call when the listener isn't available.
+    for (const acc of Object.keys(FALLBACK)) if (globalShortcut.isRegistered(acc)) globalShortcut.unregister(acc);
+    if (active && !running) {
+      for (const [acc, action] of Object.entries(FALLBACK)) {
+        try { globalShortcut.register(acc, () => { send({ action, down: true }); send({ action, down: false }); }); } catch {}
+      }
+    }
+  }
+
+  const modsMatch = (b, e) => MOD_KEYS.has(b.k) || (!!b.ctrl === !!e.ctrlKey && !!b.shift === !!e.shiftKey && !!b.alt === !!e.altKey && !!b.meta === !!e.metaKey);
+
+  function finish(b) {
+    const r = recording;
+    if (!r) return;
+    clearTimeout(r.timer);
+    recording = null;
+    r.resolve(b ? { ...b, label: label(b) } : null);
+    sync();
+  }
+
+  function onKey(e, down) {
+    if (recording) {
+      if (down && e.keycode === ESC) return finish(null);
+      if (down && MOD_KEYS.has(e.keycode)) { recording.mod = e.keycode; return; }
+      if (down) return finish({ k: e.keycode, ctrl: !!e.ctrlKey, shift: !!e.shiftKey, alt: !!e.altKey, meta: !!e.metaKey });
+      if (!down && recording.mod === e.keycode) return finish({ k: e.keycode }); // a modifier alone (e.g. Alt)
+      return;
+    }
+    const id = 'k' + e.keycode;
+    if (down) { if (held.has(id)) return; held.add(id); } else held.delete(id); // ignore auto-repeat
+    if (!active) return;
+    for (const [action, b] of Object.entries(bindings)) {
+      if (!b || b.k !== e.keycode) continue;
+      if (down && !modsMatch(b, e)) continue;
+      send({ action, down });
+    }
+  }
+
+  function onMouse(e, down) {
+    const btn = +e.button;
+    if (btn < 4) return; // left/right/middle are never shortcuts
+    if (recording) { if (down) finish({ m: btn }); return; }
+    if (!active) return;
+    for (const [action, b] of Object.entries(bindings)) if (b?.m === btn) send({ action, down });
+  }
+
+  ipcMain.on('hotkeys:set', (_, cfg = {}) => {
+    bindings = {};
+    for (const [action, b] of Object.entries(cfg.bindings || {})) {
+      if (b && (Number.isInteger(b.k) || Number.isInteger(b.m))) bindings[action] = { k: b.k, m: b.m, ctrl: !!b.ctrl, shift: !!b.shift, alt: !!b.alt, meta: !!b.meta };
+    }
+    active = !!cfg.active;
+    sync();
+  });
+  ipcMain.handle('hotkeys:record', () => new Promise((resolve) => {
+    if (recording) finish(null);
+    if (needsPermission() || !ensureLib()) return resolve({ error: needsPermission() ? 'permission' : 'unavailable' });
+    recording = { resolve, mod: null, timer: setTimeout(() => finish(null), 10000) };
+    sync();
+    if (!running) finish(null);
+  }));
+  ipcMain.handle('hotkeys:cancel', () => finish(null));
+  ipcMain.handle('hotkeys:status', () => ({ available: !needsPermission() && !!ensureLib(), permission: needsPermission(), error: hookError }));
+  ipcMain.handle('hotkeys:permission', () => platform === 'darwin' && systemPreferences.isTrustedAccessibilityClient(true));
+
+  return {
+    stop() { try { if (running) lib.uIOhook.stop(); } catch {} running = false; globalShortcut.unregisterAll(); },
+    // test hook: feed fake events through the same matching code
+    inject(type, e) { if (type === 'mouse') onMouse(e, e.down); else onKey(e, e.down); },
+  };
+}
+
+module.exports = { createHotkeys };
