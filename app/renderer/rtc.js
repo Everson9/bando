@@ -264,9 +264,15 @@ export class VoiceEngine extends EventTarget {
     socket.on('voice:peer-joined', ({ socketId, userId }) => {
       if (!this.roomId) return;
       if (userId) this.bindUser(socketId, userId);
-      if (!this.#adopt(socketId, userId)) this.#peer(socketId);
+      if (this.#adopt(socketId, userId)) return;
+      // The newcomer offers to everyone already in the room: answer that instead of offering at the
+      // same time (a collision could leave a link that never connects). If no offer comes (it
+      // has no mic, or it kept an old link we dropped), we offer.
+      this.gone?.delete(socketId);
+      const room = this.roomId;
+      setTimeout(() => { if (this.roomId === room && !this.peers.has(socketId) && !this.gone?.has(socketId)) this.#peer(socketId); }, 1500);
     });
-    socket.on('voice:peer-left', ({ socketId, reason }) => this.#peerLeft(socketId, reason));
+    socket.on('voice:peer-left', ({ socketId, reason }) => { (this.gone ||= new Set()).add(socketId); this.#peerLeft(socketId, reason); });
     socket.on('rtc:signal', ({ from, data }) => this.#onSignal(from, data));
   }
 
@@ -869,7 +875,7 @@ export class VoiceEngine extends EventTarget {
     const p = {
       pc, socketId, userId: this.sidUser?.get(socketId) || null,
       polite: this.socket.id > socketId,
-      makingOffer: false, ignoreOffer: false,
+      makingOffer: false, ignoreOffer: false, earlyCands: [],
       streams: new Map(), audioEls: new Map(), senderStreams: new Map(), recvByStream: new Map(),
     };
     this.peers.set(socketId, p);
@@ -883,6 +889,15 @@ export class VoiceEngine extends EventTarget {
         if (pc.signalingState !== 'stable') return;
         await pc.setLocalDescription({ type: offer.type, sdp: this.#munge(p, offer.sdp) });
         send({ description: pc.localDescription });
+        // An offer the friend never answers (lost, or dropped in a collision) would leave this link
+        // waiting forever, and whatever it added (our mic!) never reaches them: take it back and
+        // offer again.
+        clearTimeout(p.offerTimer);
+        p.offerTimer = setTimeout(async () => {
+          if (pc.signalingState !== 'have-local-offer' || pc.connectionState === 'closed') return;
+          try { await pc.setLocalDescription({ type: 'rollback' }); } catch {}
+          if (!p.makingOffer && pc.signalingState === 'stable') pc.onnegotiationneeded?.();
+        }, 6000);
       } catch (e) {
         console.warn('negotiation', e?.name, e?.message);
       } finally {
@@ -911,8 +926,26 @@ export class VoiceEngine extends EventTarget {
     };
     pc.onconnectionstatechange = () => {
       if (pc.connectionState === 'failed') pc.restartIce();
+      watchIce();
       this.#emit('change');
     };
+    // A link that never gets going (stuck "new"/"connecting") or drops for a while. Seen in tests:
+    // after an offer collision Chromium can leave one side gathering forever with no address at
+    // all, and an ICE restart doesn't revive it. So one side (the impolite one, so both don't) throws
+    // the link away and starts a fresh one; the friend's side rebuilds too when the new offer
+    // doesn't fit its old link (see #onSignal). The polite side just retries ICE.
+    let iceTries = 0;
+    const watchIce = () => {
+      clearTimeout(p.iceTimer);
+      if (pc.connectionState === 'connected' || pc.connectionState === 'closed') { if (pc.connectionState === 'connected') iceTries = 0; return; }
+      p.iceTimer = setTimeout(() => {
+        if (this.peers.get(p.socketId) !== p || pc.connectionState === 'connected') return;
+        if (!p.polite && (p.rebuilds || 0) < 3) return this.#rebuild(p.socketId);
+        if (pc.signalingState === 'stable' && pc.remoteDescription && iceTries < 4) { iceTries++; pc.restartIce(); }
+        watchIce();
+      }, 12000);
+    };
+    watchIce();
 
     if (this.mic) this.#addStream(p, this.mic, 'mic');
     if (this.cam) this.#addStream(p, this.cam, 'cam');
@@ -1010,10 +1043,20 @@ export class VoiceEngine extends EventTarget {
     const pc = p.pc;
     try {
       if (description) {
-        const collision = description.type === 'offer' && (p.makingOffer || pc.signalingState !== 'stable');
+        // "Perfect negotiation": an offer that lands while their answer to OUR offer is still being
+        // applied is not a collision (we're about to be stable). Treating it as one made the
+        // impolite side drop it for good, and that friend's audio never arrived.
+        const readyForOffer = !p.makingOffer && (pc.signalingState === 'stable' || p.answerPending);
+        const collision = description.type === 'offer' && !readyForOffer;
         p.ignoreOffer = !p.polite && collision;
         if (p.ignoreOffer) return;
-        await pc.setRemoteDescription({ type: description.type, sdp: this.#munge(p, description.sdp) });
+        p.answerPending = description.type === 'answer';
+        try {
+          await pc.setRemoteDescription({ type: description.type, sdp: this.#munge(p, description.sdp) });
+        } finally { p.answerPending = false; }
+        if (description.type === 'answer') clearTimeout(p.offerTimer);
+        // Network addresses that arrived before this description can be used now.
+        for (const c of p.earlyCands.splice(0)) await pc.addIceCandidate(c).catch(() => {});
         if (description.type === 'offer') {
           const answer = await pc.createAnswer();
           await pc.setLocalDescription({ type: answer.type, sdp: this.#munge(p, answer.sdp) });
@@ -1021,6 +1064,9 @@ export class VoiceEngine extends EventTarget {
         }
         this.#tune(p);
       } else if (candidate) {
+        // Too early (their description isn't applied yet, e.g. mid-collision): keep it for later
+        // instead of losing it. With every address of one side lost the link never even starts.
+        if (!pc.remoteDescription || p.answerPending) { if (p.earlyCands.length < 100) p.earlyCands.push(candidate); return; }
         try { await pc.addIceCandidate(candidate); } catch (e) { if (!p.ignoreOffer) throw e; }
       }
     } catch (e) {
@@ -1042,10 +1088,19 @@ export class VoiceEngine extends EventTarget {
     }
   }
 
+  #rebuild(socketId) {
+    const old = this.peers.get(socketId);
+    if (!old) return;
+    const n = (old.rebuilds || 0) + 1;
+    console.warn('rebuild link', socketId, old.pc.connectionState, old.pc.iceGatheringState);
+    this.#dropPeer(socketId);
+    this.#peer(socketId).rebuilds = n;
+  }
+
   #dropPeer(socketId) {
     const p = this.peers.get(socketId);
     if (!p) return;
-    clearTimeout(p.orphan);
+    clearTimeout(p.orphan); clearTimeout(p.offerTimer); clearTimeout(p.iceTimer);
     for (const el of p.audioEls.values()) { this.#level(el, null, 0); el.srcObject = null; }
     p.pc.close();
     this.peers.delete(socketId);
