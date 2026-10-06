@@ -6,6 +6,12 @@ contextBridge.exposeInMainWorld('bando', {
   selectScreen: (sel) => ipcRenderer.invoke('screen:select', sel),
   metrics: () => ipcRenderer.invoke('app:metrics'),
   readAsset: (name) => ipcRenderer.invoke('asset:read', name),
+  update: {
+    state: () => ipcRenderer.invoke('update:state'),
+    check: () => ipcRenderer.invoke('update:check'),
+    install: () => ipcRenderer.invoke('update:install'),
+    on: (fn) => ipcRenderer.on('update:state', (_, s) => fn(s)),
+  },
   attention: (title, body) => ipcRenderer.send('app:attention', { title, body }),
   badge: (count) => ipcRenderer.send('app:badge', count),
   platform: process.platform,

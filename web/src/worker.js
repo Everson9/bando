@@ -51,6 +51,27 @@ export default {
       });
     }
 
+    // electron-updater feed: latest.yml + the installer + its blockmap (for diff downloads).
+    if (url.pathname.startsWith('/update/') && req.method === 'GET') {
+      const name = url.pathname.slice(8).replace(/[^\w.\-]/g, '');
+      const key = { 'latest.yml': 'update/latest.yml', 'Bando-Setup.exe': 'release/Bando-Setup.exe', 'Bando-Setup.exe.blockmap': 'update/Bando-Setup.exe.blockmap' }[name];
+      if (!key) return new Response('not found', { status: 404 });
+      const range = req.headers.get('range');
+      const m = range && /bytes=(\d+)-(\d*)/.exec(range);
+      const opts = m ? { range: m[2] ? { offset: +m[1], length: +m[2] - +m[1] + 1 } : { offset: +m[1] } } : {};
+      const obj = await env.FILES.get(key, opts);
+      if (!obj) return new Response('not found', { status: 404 });
+      const headers = { 'content-type': name.endsWith('.yml') ? 'text/yaml' : 'application/octet-stream', 'cache-control': 'no-cache', 'accept-ranges': 'bytes' };
+      if (m && obj.range) {
+        const start = obj.range.offset, len = obj.range.length ?? obj.size - start;
+        headers['content-range'] = `bytes ${start}-${start + len - 1}/${obj.size}`;
+        headers['content-length'] = String(len);
+        return new Response(obj.body, { status: 206, headers });
+      }
+      headers['content-length'] = String(obj.size);
+      return new Response(obj.body, { headers });
+    }
+
     if (url.pathname.startsWith('/download')) {
       const meta = await env.FILES.get('release/latest.json').then((o) => (o ? o.json() : null)).catch(() => null);
       if (url.pathname === '/download/info') return json(meta ? { ok: true, ...meta } : { ok: false });

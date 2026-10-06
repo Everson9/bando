@@ -30,6 +30,11 @@ for (const [platform, name] of Object.entries(files)) {
   console.log(`${platform}: v${version} (${(meta[platform].size / 1048576).toFixed(1)} MB)`);
 }
 if (!any) { console.error('Nada em dist/ — rode npm run instalador'); process.exit(1); }
+// Windows auto-update feed (electron-updater): latest.yml points at Bando-Setup.exe.
+for (const [name, type] of [['Bando-Setup.exe.blockmap', 'application/octet-stream'], ['latest.yml', 'text/yaml']]) {
+  const file = path.join(root, 'dist', name);
+  if (fs.existsSync(file)) put('update/' + name, file, type);
+}
 const metaFile = path.join(root, 'dist', 'latest.json');
 fs.writeFileSync(metaFile, JSON.stringify(meta));
 put('release/latest.json', metaFile, 'application/json');

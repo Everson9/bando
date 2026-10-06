@@ -48,6 +48,8 @@ svg.i { width: 20px; height: 20px; flex: none; stroke: currentColor; fill: none;
 .brand { font-weight: 800; font-size: 15px; letter-spacing: 0.18em; color: var(--accent); }
 .titlebar-status { font-size: 13px; color: var(--muted); }
 .titlebar-status.bad { color: var(--danger); }
+.update-btn { -webkit-app-region: no-drag; height: 24px; padding: 0 10px; border-radius: 12px; background: var(--accent); color: var(--accent-ink); font-weight: 800; font-size: 13px; text-decoration: none; display: inline-flex; align-items: center; }
+.update-btn:hover { background: #D6F77E; }
 
 /* ---------- buttons / fields ---------- */
 .btn {

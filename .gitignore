@@ -6,3 +6,4 @@ web/.wrangler/
 *.log
 AGENTS.local.md
 CLAUDE.local.md
+dist-old/

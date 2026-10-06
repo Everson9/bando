@@ -250,8 +250,10 @@ function guildOfChannel(channelId) {
 // ---------- boot / auth ----------
 function setConn(text, bad) {
   const el = $('#conn-status');
-  el.textContent = text || '';
   el.classList.toggle('bad', !!bad);
+  if (bad) el.textContent = text || '';
+  else if (typeof renderUpdateBadge === 'function') renderUpdateBadge();
+  else el.textContent = '';
 }
 
 net.on('connect', async () => {
@@ -1561,7 +1563,7 @@ function openSettings(tab = 'conta') {
       <nav>
         <button data-tab="conta">Minha conta</button>
         <button data-tab="voz">Voz e vídeo</button>
-        <button data-tab="desempenho">Desempenho</button>
+        <button data-tab="desempenho">Desempenho e versão</button>
         <button class="danger" data-logout>Sair da conta</button>
       </nav>
       <section id="settings-body"></section>
@@ -1697,6 +1699,7 @@ function tabVoice(body) {
 function tabPerf(body) {
   body.innerHTML = `
     <h2>Desempenho</h2>
+    <div data-update-panel></div>
     <div class="perf-grid">
       <div class="perf-card"><b data-ram>…</b><small>MB de RAM (app inteiro)</small></div>
       <div class="perf-card"><b data-cpu>…</b><small>% de CPU agora</small></div>
@@ -1716,6 +1719,7 @@ function tabPerf(body) {
     tileEls.forEach((el, k) => k.startsWith('scr:' + net.id) && (el.remove(), tileEls.delete(k)));
     mark('stage');
   };
+  renderUpdatePanel($('[data-update-panel]', body));
   const tick = async () => {
     const r = await window.bando.metrics();
     const set = (k, v) => { const el = $(`[data-${k}]`, body); if (el) el.textContent = v; };
@@ -1732,21 +1736,66 @@ if (window.bando.platform === 'darwin') {
   for (const el of document.querySelectorAll('[title*="Ctrl+"]')) el.title = el.title.replace(/Ctrl\+/g, '⌘');
 }
 
-// ---------- update check (installer lives on the server's /download) ----------
+// ---------- updates ----------
+// Windows: main process auto-downloads; we show "Atualizar agora" when ready.
+// Mac (unsigned, can't self-update): compare with /download/info and link to the download.
 const newer = (a, b) => {
   const pa = String(a).split('.').map(Number), pb = String(b).split('.').map(Number);
   for (let i = 0; i < 3; i++) if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0);
   return false;
 };
-async function checkUpdate() {
+let update = { status: 'manual' };
+function renderUpdateBadge() {
+  const el = $('#conn-status');
+  if (el.classList.contains('bad')) return; // connection problems take the spot
+  if (update.status === 'ready') {
+    el.innerHTML = `<button class="update-btn" data-update>Atualizar agora · v${esc(update.version)}</button>`;
+    $('[data-update]', el).onclick = () => window.bando.update.install();
+  } else if (update.status === 'downloading') {
+    el.textContent = `Baixando atualização${update.percent ? ' · ' + update.percent + '%' : '…'}`;
+  } else if (update.status === 'mac-new') {
+    el.innerHTML = `<a href="${esc(S.server)}/download/mac" target="_blank" class="update-btn">Versão ${esc(update.version)} disponível · baixar</a>`;
+  } else {
+    el.textContent = '';
+  }
+  const panel = $('[data-update-panel]');
+  if (panel) renderUpdatePanel(panel);
+}
+window.bando.update.on((st) => { update = st; renderUpdateBadge(); });
+window.bando.update.state().then((st) => { update = st; renderUpdateBadge(); });
+async function checkManualUpdate() {
+  if (update.status !== 'manual' && update.status !== 'mac-new' && update.status !== 'latest-manual') return;
   try {
     const info = await (await fetch(S.server + '/download/info')).json();
-    if (!info.ok || !newer(info.version, window.bando.version)) return;
-    const el = $('#conn-status');
-    el.innerHTML = `<a href="${esc(S.server)}" target="_blank" style="color:var(--accent);-webkit-app-region:no-drag">Versão ${esc(info.version)} disponível · baixar</a>`;
+    const v = info[window.bando.platform === 'darwin' ? 'mac' : 'win']?.version || info.version;
+    update = info.ok && newer(v, window.bando.version) ? { status: 'mac-new', version: v } : { status: 'latest-manual' };
+    renderUpdateBadge();
   } catch {}
 }
-setTimeout(checkUpdate, 4000);
-setInterval(checkUpdate, 6 * 60 * 60 * 1000);
+setTimeout(checkManualUpdate, 5000);
+setInterval(checkManualUpdate, 6 * 60 * 60 * 1000);
+
+function renderUpdatePanel(box) {
+  const st = update.status;
+  const line = {
+    idle: 'Procurando sozinho a cada 4 horas.', checking: 'Procurando…', latest: 'Você está na versão mais nova.', 'latest-manual': 'Você está na versão mais nova.',
+    downloading: `Baixando a v${update.version || ''}${update.percent ? ` · ${update.percent}%` : '…'} (só o que mudou)`,
+    ready: `v${update.version} baixada. Clique pra reiniciar já atualizado.`, error: 'Não deu pra procurar agora. Tenta de novo daqui a pouco.',
+    'mac-new': `Versão ${update.version} disponível pra baixar.`, manual: 'Confere se tem versão nova.',
+  }[st] || '';
+  box.innerHTML = `
+    <div class="row between"><div><b>Versão ${esc(window.bando.version)}</b><br><small class="muted">${esc(line)}</small></div>
+      ${st === 'ready' ? '<button class="btn primary" data-u="install">Atualizar agora</button>'
+        : st === 'mac-new' ? `<a class="btn primary" href="${esc(S.server)}/download/mac" target="_blank">Baixar</a>`
+        : `<button class="btn" data-u="check" ${st === 'checking' || st === 'downloading' ? 'disabled' : ''}>Procurar atualização</button>`}
+    </div>`;
+  const b = $('[data-u]', box);
+  if (b) b.onclick = async () => {
+    if (b.dataset.u === 'install') return window.bando.update.install();
+    if (update.status === 'manual' || update.status === 'latest-manual' || update.status === 'mac-new') { update = { status: 'checking' }; renderUpdatePanel(box); return checkManualUpdate(); }
+    update = await window.bando.update.check();
+    renderUpdateBadge();
+  };
+}
 // show profile tag in title for test instances
 if (window.bando.profile) document.title = `Bando · perfil ${window.bando.profile}`;

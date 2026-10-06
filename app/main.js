@@ -79,6 +79,7 @@ app.whenReady().then(async () => {
   });
 
   createWindow();
+  setupUpdater();
 });
 
 ipcMain.handle('screen:sources', async () => {
@@ -131,6 +132,40 @@ ipcMain.on('app:attention', (_, { title, body } = {}) => {
 ipcMain.on('app:badge', (_, count) => {
   if (win) win.setTitle(count ? `(${count}) Bando` : 'Bando');
 });
+
+// ---------- auto-update ----------
+// Windows: downloads in the background (only the changed blocks when possible, via .blockmap)
+// and installs on "Atualizar agora" or on next quit. macOS can't self-update unsigned apps,
+// so there the renderer shows a download link instead.
+const canAutoUpdate = app.isPackaged && process.platform === 'win32';
+let updater = null;
+let updateState = { status: canAutoUpdate ? 'idle' : 'manual' };
+function sendUpdate(patch) {
+  updateState = { ...updateState, ...patch };
+  win?.webContents.send('update:state', updateState);
+}
+function setupUpdater() {
+  if (!canAutoUpdate) return;
+  ({ autoUpdater: updater } = require('electron-updater'));
+  updater.autoDownload = true;
+  updater.autoInstallOnAppQuit = true;
+  updater.on('checking-for-update', () => sendUpdate({ status: 'checking' }));
+  updater.on('update-available', (i) => sendUpdate({ status: 'downloading', version: i.version, percent: 0 }));
+  updater.on('update-not-available', () => sendUpdate({ status: 'latest' }));
+  updater.on('download-progress', (p) => sendUpdate({ status: 'downloading', percent: Math.round(p.percent), mb: Math.round(p.transferred / 1048576) }));
+  updater.on('update-downloaded', (i) => sendUpdate({ status: 'ready', version: i.version }));
+  updater.on('error', (e) => sendUpdate({ status: 'error', error: String(e?.message || e).slice(0, 160) }));
+  const check = () => updater.checkForUpdates().catch(() => {});
+  setTimeout(check, 8000);
+  setInterval(check, 4 * 60 * 60 * 1000);
+}
+ipcMain.handle('update:state', () => updateState);
+ipcMain.handle('update:check', async () => {
+  if (!updater) return updateState;
+  try { await updater.checkForUpdates(); } catch (e) { sendUpdate({ status: 'error', error: String(e?.message || e).slice(0, 160) }); }
+  return updateState;
+});
+ipcMain.handle('update:install', () => { if (updateState.status === 'ready') updater.quitAndInstall(true, true); });
 
 app.on('browser-window-focus', () => win?.flashFrame(false));
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
