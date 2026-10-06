@@ -187,6 +187,9 @@ const sound = {
 };
 
 // ---------- toasts, modals, menus ----------
+function copyText(text) {
+  return (window.bando.copy ? window.bando.copy(text) : navigator.clipboard.writeText(text)).catch(() => navigator.clipboard?.writeText(text));
+}
 function toast(text, bad) {
   const el = document.createElement('div');
   el.className = 'toast' + (bad ? ' bad' : '');
@@ -1795,9 +1798,9 @@ function openInvite(g) {
       <button class="btn ghost" data-copy-msg style="align-self:flex-start">${icon('copy')}Copiar convite com link de download</button>
       ${owner ? '<button class="btn ghost small" data-reset style="align-self:flex-start">Gerar código novo (o antigo para de funcionar)</button>' : ''}
     </div>`);
-  $('[data-copy]', m.el).onclick = () => { navigator.clipboard.writeText(g.invite); toast('Código copiado'); };
+  $('[data-copy]', m.el).onclick = () => { copyText(g.invite); toast('Código copiado'); };
   $('[data-copy-msg]', m.el).onclick = () => {
-    navigator.clipboard.writeText(`Bora pro Bando "${g.name}"!\n1. Baixa: ${S.server}\n2. Cria a conta\n3. "+" → Entrar num bando → código ${g.invite}`);
+    copyText(`Bora pro Bando "${g.name}"!\n1. Baixa: ${S.server}\n2. Cria a conta\n3. "+" → Entrar num bando → código ${g.invite}`);
     toast('Convite copiado');
   };
   const reset = $('[data-reset]', m.el);

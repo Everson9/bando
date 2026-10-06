@@ -1,6 +1,6 @@
 // Electron main process. Kept deliberately small: one window, no extra helper windows,
 // talks to the hosted Bando server (Cloudflare), see web/.
-const { app, BrowserWindow, ipcMain, desktopCapturer, session, shell, Notification } = require('electron');
+const { app, BrowserWindow, ipcMain, desktopCapturer, session, shell, Notification, clipboard } = require('electron');
 const path = require('path');
 
 const profile = (process.argv.find((a) => a.startsWith('--perfil=')) || '').split('=')[1];
@@ -101,6 +101,8 @@ ipcMain.handle('screen:sources', async () => {
 });
 
 ipcMain.handle('screen:select', (_, sel) => { pendingSource = sel; });
+// navigator.clipboard is blocked in the sandboxed renderer; copy through the main process.
+ipcMain.handle('clip:write', (_, text) => { clipboard.writeText(String(text).slice(0, 10000)); return true; });
 
 // WASM for the noise suppressor (fetch() can't read file:// URLs in the renderer).
 const ASSETS = new Set(['rnnoise.wasm', 'rnnoise_simd.wasm']);

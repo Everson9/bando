@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('bando', {
   selectScreen: (sel) => ipcRenderer.invoke('screen:select', sel),
   metrics: () => ipcRenderer.invoke('app:metrics'),
   readAsset: (name) => ipcRenderer.invoke('asset:read', name),
+  copy: (text) => ipcRenderer.invoke('clip:write', text),
   update: {
     state: () => ipcRenderer.invoke('update:state'),
     check: () => ipcRenderer.invoke('update:check'),
