@@ -6,6 +6,9 @@ import { DurableObject } from 'cloudflare:workers';
 // Reactions: any single emoji (≤ 16 chars, must contain a pictographic char) or a custom emote "e:<id>".
 const isReaction = (r) => typeof r === 'string' && ((r.length <= 16 && /\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(r)) || /^e:[0-9a-f]{16}$/.test(r));
 const MEDIA_LIMITS = { sound: 60, emote: 120, sticker: 80 };
+// Bump when a release changes how two clients talk to each other: older apps get a blocking
+// "update to keep using" screen. Clients report their version on login.
+const MIN_APP_VERSION = '0.2.3';
 const MAX_UPLOAD = 25 * 1024 * 1024;
 const PAGE = 60;
 const MIME = {
@@ -398,14 +401,15 @@ export class Hub extends DurableObject {
       dms: Object.values(this.dms).filter((d) => d.members.includes(me.id)),
       users: this.knownUsers(me.id),
       online: this.onlineIds(),
+      minVersion: MIN_APP_VERSION,
       voice: this.voiceSnapshot(),
       socketId: this.att(ws).sid,
     };
   }
 
-  login(ws, user, token) {
+  login(ws, user, token, version) {
     const wasOnline = this.isOnline(user.id);
-    this.setAtt(ws, { userId: user.id });
+    this.setAtt(ws, { userId: user.id, ver: typeof version === 'string' ? version.slice(0, 16) : null });
     if (!wasOnline) this.toAll('presence', { userId: user.id, online: true });
     return { ...this.bootstrap(user, ws), token };
   }
@@ -428,7 +432,7 @@ export class Hub extends DurableObject {
         const colors = ['#C8F25A', '#5AD7F2', '#F2A65A', '#F25AA8', '#9C8CFF', '#5AF2B4'];
         const u = { id: newId(), username, name: name || username, color: /^#[0-9a-f]{6}$/i.test(d.color) ? d.color : colors[Math.floor(Math.random() * colors.length)], salt, hash, created: Date.now() };
         this.users[u.id] = u; this.store('user', u);
-        return this.login(ws, u, this.newSession(u.id));
+        return this.login(ws, u, this.newSession(u.id), d.v);
       }, true),
 
       'auth:login': H(async function ({ ws, d }) {
@@ -448,13 +452,13 @@ export class Hub extends DurableObject {
         const { hash } = await hashPassword(String(d.password || ''), u.salt);
         if (!safeEqual(hash, u.hash)) return fail();
         this.fails.delete(username);
-        return this.login(ws, u, this.newSession(u.id));
+        return this.login(ws, u, this.newSession(u.id), d.v);
       }, true),
 
       'auth:token': H(function ({ ws, d }) {
         const u = this.userByToken(d.token);
         if (!u) return { ok: false, error: 'sessao expirada' };
-        return this.login(ws, u, d.token);
+        return this.login(ws, u, d.token, d.v);
       }, true),
 
       'auth:logout': H(function ({ ws, d }) {
@@ -721,7 +725,7 @@ export class Hub extends DurableObject {
         }
         const existing = this.voiceList(d.roomId);
         const st = d.state || {};
-        this.setAtt(ws, { voice: { roomId: d.roomId, muted: !!st.muted, deafened: !!st.deafened, serverMuted: !!a.guild?.voiceMutes?.[me.id], video: null, screen: null, joined: Date.now() } });
+        this.setAtt(ws, { voice: { ver: this.att(ws).ver || null, roomId: d.roomId, muted: !!st.muted, deafened: !!st.deafened, serverMuted: !!a.guild?.voiceMutes?.[me.id], video: null, screen: null, joined: Date.now() } });
         this.broadcastVoice(d.roomId);
         for (const e of existing) this.toSid(e.socketId, 'voice:peer-joined', { socketId: att.sid, userId: me.id });
         if (a.dm && existing.length === 0) {

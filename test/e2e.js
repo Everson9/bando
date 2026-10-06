@@ -39,7 +39,7 @@ function mk(name, x) {
   });
   const w = new BrowserWindow({
     x, y: 20, width: 1280, height: 780, show: true, backgroundColor: '#0E0F12',
-    webPreferences: { session: ses, preload: path.join(__dirname, '..', 'app', 'preload.js'), contextIsolation: true, sandbox: true, backgroundThrottling: false },
+    webPreferences: { session: ses, preload: path.join(__dirname, '..', 'app', 'preload.js'), contextIsolation: true, sandbox: true, backgroundThrottling: false, additionalArguments: ['--versao=' + require('../package.json').version] },
   });
   w.loadFile(path.join(__dirname, '..', 'app', 'renderer', 'index.html'));
   w.webContents.on('console-message', (_e, level, msg) => { if (level >= 2) console.log(`[${name}]`, msg); });
@@ -148,7 +148,7 @@ app.whenReady().then(async () => {
     const so = await net('media:add', { guildId: g.id, kind: 'sound', name: 'bip', emoji: '📢', dur: 1, url: (await up(new Blob([buf], { type: 'audio/wav' }), 'bip.wav', 'audio/wav')).url });
     return { emote: e.ok, sticker: st.ok, sound: so.ok, stickerId: st.item?.id, soundId: so.item?.id, err: [e.error, st.error, so.error].filter(Boolean) };`);
   console.log('MEDIA add:', JSON.stringify(media));
-  await js(A, `[...document.querySelectorAll('[data-a="board"]')][0]?.click()`);
+  await js(A, `document.querySelector('[data-board]')?.click()`);
   await wait(600);
   await shot(A, '05e-soundboard.png');
   await js(A, `document.querySelector('.board-btn')?.click()`);
@@ -204,6 +204,10 @@ app.whenReady().then(async () => {
   await js(B, `document.querySelector('[data-act="watch"]').click()`);
   await wait(8000);
   await shot(B, '08-viewer-live.png');
+  // focus switching: click each tile in turn, then check nothing spills outside the stage
+  for (let k = 0; k < 3; k++) { await js(B, `const t = [...document.querySelectorAll('#stage .tile')]; t[${k} % t.length]?.click();`); await wait(500); }
+  console.log('FOCUS overflow:', await js(B, `const st = document.querySelector('#stage').getBoundingClientRect(); return [...document.querySelectorAll('#stage .tile')].some((t) => { const r = t.getBoundingClientRect(); return r.left < st.left - 1 || r.right > st.right + 1; });`));
+  await shot(B, '08z-focus-switch.png');
   if (process.env.GPU === '1') {
     console.log('GPU A:', JSON.stringify(await js(A, `const e = window.__bando.engine; const t = e.screen?.getVideoTracks()[0]; const out = []; for (const p of e.peers.values()) { const st = await p.pc.getStats(); st.forEach(s => { if (s.type === 'outbound-rtp' && s.kind === 'video') out.push({ enc: s.encoderImplementation, fe: s.framesEncoded, fs: s.framesSent, w: s.frameWidth, lim: s.qualityLimitationReason }); if (s.type === 'media-source' && s.kind === 'video') out.push({ src: true, frames: s.frames, w: s.width, fps: s.framesPerSecond }); }); for (const tr of p.pc.getTransceivers()) out.push({ mid: tr.mid, dir: tr.direction, cur: tr.currentDirection, kind: tr.sender.track?.kind, sendTrack: tr.sender.track === t }); } return { track: t && { ctor: t.constructor.name, state: t.readyState, muted: t.muted, settings: t.getSettings() }, out };`)));
     console.log('GPU B:', JSON.stringify(await js(B, `const e = window.__bando.engine; const out = []; for (const p of e.peers.values()) { const st = await p.pc.getStats(); st.forEach(s => { if (s.type === 'inbound-rtp' && s.kind === 'video') out.push({ fr: s.framesReceived, fd: s.framesDecoded, w: s.frameWidth, kb: Math.round(s.bytesReceived / 1024), dec: s.decoderImplementation }); }); } return out;`)));
@@ -218,6 +222,15 @@ app.whenReady().then(async () => {
   console.log('viewer stats:', JSON.stringify(stats));
   const myStats = await js(A, `return [...document.querySelectorAll('.stats')].map(e => e.textContent)`);
   console.log('sharer stats:', JSON.stringify(myStats));
+  // live panel: clicking the screen button while live opens settings instead of stopping
+  await js(A, `document.querySelector('[data-a="screen"]').click()`);
+  await wait(1500);
+  await shot(A, '09b-live-panel.png');
+  console.log('LIVE panel:', JSON.stringify(await js(A, `return { stillLive: !!window.__bando.engine.screen, hasStop: !!document.querySelector('[data-stop]') }`)));
+  await js(A, `document.querySelector('[data-p="720p60"]').click(); document.querySelector('[data-go]').click();`);
+  await wait(2500);
+  console.log('LIVE retune:', JSON.stringify(await js(A, `const s = window.__bando.engine.screen?.getVideoTracks()[0]?.getSettings(); return { live: !!window.__bando.engine.screen, h: s?.height, preset: window.__bando.engine.screenPreset.key }`)));
+  console.log('VIEWER still watching:', JSON.stringify(await js(B, `const v = document.querySelector('#stage .tile video'); return v ? v.videoWidth + 'x' + v.videoHeight : null`)));
   const encs = `const out=[]; for (const p of window.__bando.engine.peers.values()) { const st = await p.pc.getStats(); st.forEach(s => { if (s.type==='outbound-rtp' && s.kind==='video') out.push(s.encoderImplementation + ' ' + s.frameWidth + 'x' + s.frameHeight + '@' + s.framesPerSecond + ' ' + (s.powerEfficientEncoder ? 'HW' : 'SW') + ' target=' + Math.round((s.targetBitrate||0)/1e5)/10 + 'Mbps limit=' + s.qualityLimitationReason); }); } return out;`;
   console.log('A encoders:', JSON.stringify(await js(A, encs)), 'B encoders:', JSON.stringify(await js(B, encs)));
   console.log('raw outbound:', JSON.stringify(await js(A, `return await window.__bando.engine.outboundStats()`)));

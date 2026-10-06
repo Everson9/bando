@@ -316,7 +316,7 @@ function setConn(text, bad) {
 net.on('connect', async () => {
   setConn('');
   if (S.token) {
-    const res = await net.request('auth:token', { token: S.token });
+    const res = await net.request('auth:token', { token: S.token, v: window.bando.version });
     if (res.ok) return applyBootstrap(res);
     S.token = null; LS.del('token');
   }
@@ -359,7 +359,7 @@ $('#auth-form').onsubmit = async (e) => {
   const btn = $('#auth-submit');
   btn.disabled = true;
   const res = await net.request(authMode === 'register' ? 'auth:register' : 'auth:login', {
-    username: f.get('username'), password: f.get('password'), name: f.get('name'),
+    username: f.get('username'), password: f.get('password'), name: f.get('name'), v: window.bando.version,
   });
   btn.disabled = false;
   if (!res.ok) { $('#auth-error').textContent = res.error || 'Não deu certo'; return; }
@@ -374,6 +374,8 @@ function applyBootstrap(res) {
   S.guilds = new Map(res.guilds.map((g) => [g.id, g]));
   S.dms = new Map(res.dms.map((d) => [d.id, d]));
   S.voice = res.voice || {};
+  S.minVersion = res.minVersion || '0.0.0';
+  if (newer(S.minVersion, window.bando.version)) setTimeout(() => updatePrompt(true), 300);
   S.msgs.clear(); // refetch after reconnect so nothing is missed
   if (S.view.g !== 'home' && !S.guilds.has(S.view.g)) S.view = { g: 'home', c: null };
   if (S.view.g === 'home' && S.view.c && !S.dms.has(S.view.c)) S.view.c = null;
@@ -643,7 +645,7 @@ function voiceUsersHTML(roomId) {
     return `<div class="vu ${fresh && S.booted ? 'enter' : ''}" data-user="${u.id}">${avatar(u, { sid })}<span class="name">${esc(u.name)}</span><span class="flags">
       ${p.screen ? '<span class="live-tag">AO VIVO</span>' : ''}
       ${p.video ? icon('video').replace('class="i"', 'class="i" style="color:var(--muted)"') : ''}
-      ${p.serverMuted ? icon('hammer') : ''}${p.deafened ? icon('headOff') : p.muted ? icon('micOff') : ''}
+      ${p.socketId !== net.id && p.ver && newer(window.bando.version, p.ver) ? `<span class="old-dot" title="Versão antiga (${esc(p.ver)}): peça pra atualizar">!</span>` : ''}${p.serverMuted ? icon('hammer') : ''}${p.deafened ? icon('headOff') : p.muted ? icon('micOff') : ''}
     </span></div>`;
   }).join('')}</div>`;
 }
@@ -725,14 +727,17 @@ function renderVoicePanel() {
     ${music.state?.current ? `<div class="vp-music" title="${esc(music.state.current.title)}">${icon('music')}<span>${esc(music.state.current.title)}</span></div>` : ''}
     <div class="vp-actions">
       <button class="btn ${engine.cam ? 'active' : ''}" data-cam>${icon(engine.cam ? 'video' : 'videoOff')}Câmera</button>
-      <button class="btn ${engine.screen ? 'active' : ''}" data-screen>${icon('screen')}${engine.screen ? 'Parar' : 'Tela'}</button>
+      <button class="btn ${engine.screen ? 'active' : ''}" data-screen>${icon('screen')}${engine.screen ? 'Live' : 'Tela'}</button>
       <button class="btn ${music.state?.current ? 'playing' : ''}" data-music title="Rádio do bando">${icon('music')}Rádio</button>
+      ${guildOfChannel(engine.roomId) ? `<button class="btn" data-board title="Sons do bando (efeitos sonoros pra call)">${icon('board')}Sons</button>` : ''}
     </div>`;
   $('[data-goto]', el).onclick = () => go(r.g, r.c);
   $('[data-leave]', el).onclick = leaveVoice;
   $('[data-cam]', el).onclick = toggleCamera;
   $('[data-screen]', el).onclick = toggleScreen;
   $('[data-music]', el).onclick = openRadio;
+  const board = $('[data-board]', el);
+  if (board) board.onclick = () => openSoundboard(board);
 }
 
 function renderUserPanel() {
@@ -864,11 +869,9 @@ async function openCameraPicker(turnOn) {
   await refresh();
   show();
 }
-function toggleScreen() {
-  if (!engine.screen) return openScreenPicker();
-  engine.stopScreen();
-  sound.liveStop();
-}
+// While live the button opens the live panel (switch screen, quality, stop) instead of stopping.
+function toggleScreen() { openScreenPicker(); }
+function stopLive() { engine.stopScreen(); sound.liveStop(); }
 
 // ---------- main area ----------
 let mainMode = null; // key describing what's mounted, to avoid tearing down chat on unrelated renders
@@ -1657,6 +1660,7 @@ function stageTiles() {
     const isMe = p.socketId === net.id;
     const u = isMe ? S.me : user(p.userId);
     const flags = { muted: isMe ? engine.muted : p.muted, deafened: isMe ? engine.deafened : p.deafened };
+    const ver = p.ver;
     if (p.screen || (isMe && engine.screen)) {
       const stream = isMe ? engine.screen : engine.remoteStream(p.socketId, p.screen);
       if (isMe && !S.selfPreview) tiles.push({ key: 'scr:' + p.socketId, kind: 'screen-hidden', sid: p.socketId, isMe, u, flags });
@@ -1664,8 +1668,8 @@ function stageTiles() {
       else tiles.push({ key: 'scr:' + p.socketId, kind: 'screen', sid: p.socketId, isMe, u, stream, streamId: p.screen, flags });
     }
     const camStream = isMe ? engine.cam : p.video ? engine.remoteStream(p.socketId, p.video) : null;
-    if (camStream) tiles.push({ key: 'cam:' + p.socketId, kind: 'cam', sid: p.socketId, isMe, u, stream: camStream, flags });
-    else tiles.push({ key: 'av:' + p.socketId, kind: 'avatar', sid: p.socketId, isMe, u, flags });
+    if (camStream) tiles.push({ key: 'cam:' + p.socketId, kind: 'cam', sid: p.socketId, isMe, u, stream: camStream, flags, ver });
+    else tiles.push({ key: 'av:' + p.socketId, kind: 'avatar', sid: p.socketId, isMe, u, flags, ver });
   }
   return tiles;
 }
@@ -1788,6 +1792,10 @@ function renderStage() {
     const isScr = t.kind.startsWith('screen');
     $('.tag', el).innerHTML = `${esc(t.isMe ? 'Você' : t.u.name)}${isScr ? ' · tela' : ''}${!isScr ? (t.flags.deafened ? icon('headOff') : t.flags.muted ? icon('micOff') : '') : ''}`;
     $('.tag', el).hidden = t.kind === 'screen-off';
+    const old = !t.isMe && t.ver && newer(window.bando.version, t.ver);
+    let ot = $('.old-tag', el);
+    if (old && !ot) { ot = document.createElement('span'); ot.className = 'old-tag'; el.append(ot); }
+    if (ot) { ot.hidden = !old; ot.textContent = old ? `versão antiga (${t.ver})` : ''; ot.title = 'Peça pra atualizar: funções novas podem bugar entre versões diferentes'; }
     el.dataset.stats = t.kind === 'screen' ? (t.isMe ? 'me' : `${t.sid}|${t.streamId}`) : '';
   });
   // Place tiles only when the order actually changed: moving a <video> pauses it.
@@ -1805,7 +1813,7 @@ function renderStage() {
     <button class="ctl ${engine.muted ? 'off' : ''}" data-a="mute" title="Microfone">${icon(engine.muted ? 'micOff' : 'mic')}</button>
     <button class="ctl ${engine.deafened ? 'off' : ''}" data-a="deaf" title="Áudio">${icon(engine.deafened ? 'headOff' : 'head')}</button>
     <button class="ctl ${engine.cam ? 'on' : ''}" data-a="cam" title="Câmera">${icon(engine.cam ? 'video' : 'videoOff')}</button>
-    <button class="ctl ${engine.screen ? 'live' : ''}" data-a="screen" title="${engine.screen ? 'Parar transmissão' : 'Transmitir tela'}">${icon('screen')}</button>
+    <button class="ctl ${engine.screen ? 'live' : ''}" data-a="screen" title="${engine.screen ? 'Sua transmissão (trocar tela, qualidade, parar)' : 'Transmitir tela'}">${icon('screen')}</button>
     <button class="ctl ${S.musicOpen ? 'on' : ''} ${music.state?.current ? 'playing' : ''}" data-a="music" title="Rádio do bando">${icon('music')}</button>
     ${guildOfChannel(engine.roomId) ? `<button class="ctl" data-a="board" title="Sons do bando">${icon('board')}</button>` : ''}
     <button class="ctl leave" data-a="leave" title="Sair da call">${icon('hang')}</button>`;
@@ -1820,25 +1828,35 @@ function layoutStage() {
   const stage = $('#stage');
   if (!stage) return;
   const grid = $('.stage-grid', stage);
-  const tiles = $$(':scope > .tile', grid);
+  const all = $$('.tile', grid);
+  all.forEach((t) => { t.style.width = ''; t.style.height = ''; });
   const W = grid.clientWidth - 28, H = grid.clientHeight - 28;
-  if (W <= 0 || H <= 0 || !tiles.length) return;
+  const tiles = $$(':scope > .tile', grid);
+  if (W <= 40 || H <= 40 || !tiles.length) return;
+  const fit = (w, h) => { const tw = Math.min(w, h * 16 / 9); return [Math.floor(tw), Math.floor(tw * 9 / 16)]; };
   if (S.focusKey) {
-    const rowH = $('.focus-row', grid)?.children.length ? 122 : 0;
-    const mh = H - rowH, mw = Math.min(W, mh * 16 / 9);
-    grid.style.gridTemplateColumns = `${Math.floor(mw)}px`;
-    tiles[0].style.width = Math.floor(mw) + 'px';
+    // Focused tile on top, everyone else in a horizontally scrollable strip below.
+    const row = $('.focus-row', grid);
+    const hasRow = row && !row.hidden && row.children.length;
+    const rowH = hasRow ? 112 + 10 : 0;
+    const [mw, mh] = fit(W, H - rowH);
+    tiles[0].style.width = mw + 'px';
+    tiles[0].style.height = mh + 'px';
+    grid.style.gridTemplateColumns = '100%';
+    grid.style.gridTemplateRows = hasRow ? `${mh}px 112px` : `${mh}px`;
     return;
   }
+  // Grid: pick the column count that gives the biggest 16:9 tiles inside W×H.
   const n = tiles.length;
-  let best = { w: 0, cols: 1 };
+  let best = { w: 0, h: 0, cols: 1 };
   for (let cols = 1; cols <= n; cols++) {
     const rows = Math.ceil(n / cols);
-    const w = Math.min((W - (cols - 1) * 10) / cols, ((H - (rows - 1) * 10) / rows) * 16 / 9);
-    if (w > best.w) best = { w, cols };
+    const [w, h] = fit((W - (cols - 1) * 10) / cols, (H - (rows - 1) * 10) / rows);
+    if (w > best.w) best = { w, h, cols };
   }
-  grid.style.gridTemplateColumns = `repeat(${best.cols}, ${Math.floor(best.w)}px)`;
-  tiles.forEach((t) => (t.style.width = ''));
+  grid.style.gridTemplateColumns = `repeat(${best.cols}, ${best.w}px)`;
+  grid.style.gridTemplateRows = '';
+  tiles.forEach((t) => { t.style.width = best.w + 'px'; t.style.height = best.h + 'px'; });
 }
 
 // Live quality readout on screen-share tiles (1s cadence, only while visible).
@@ -2275,16 +2293,18 @@ function openGuildSettings(g) {
 // ---------- screen picker ----------
 async function openScreenPicker() {
   if (!engine.roomId) return;
+  const live = !!engine.screen;
   let sources = [];
   try { sources = await window.bando.screenSources(); } catch { return toast('Não consegui listar as telas', true); }
-  let kind = 'screen';
-  let chosen = sources.find((s) => s.kind === 'screen')?.id;
-  let preset = LS.get('preset', '1080p60');
-  let audio = LS.get('shareAudio', false);
+  let chosen = live && sources.some((s) => s.id === engine.screenSourceId) ? engine.screenSourceId : sources.find((s) => s.kind === 'screen')?.id;
+  let kind = sources.find((s) => s.id === chosen)?.kind || 'screen';
+  let preset = live ? engine.screenPreset.key || LS.get('preset', '1080p60') : LS.get('preset', '1080p60');
+  let audio = live ? engine.screen.getAudioTracks().length > 0 : LS.get('shareAudio', false);
   let mbps = LS.get('liveMbps', {}); // per-preset override
   let priority = LS.get('livePriority', 'fps');
+  const start = { chosen, preset, audio, mbps: JSON.stringify(mbps), priority };
   const m = modal(`
-    <div class="modal-head"><h2>Transmitir</h2><p>Escolhe o que mostrar pra galera.</p></div>
+    <div class="modal-head">${live ? '<h2><span class="live-tag">AO VIVO</span> Sua transmissão</h2><p>Troque de tela ou mude a qualidade sem derrubar a live.</p>' : '<h2>Transmitir</h2><p>Escolhe o que mostrar pra galera.</p>'}</div>
     <div class="modal-body">
       <div class="seg"><button data-k="screen">Telas</button><button data-k="window">Janelas</button></div>
       <div class="picker-grid"></div>
@@ -2299,7 +2319,7 @@ async function openScreenPicker() {
       </label>
       ${window.bando.platform === 'win32' ? `<div class="row between"><div><b>Som do PC</b><br><small class="muted">Transmite o áudio do Windows junto. Quem tá na call pode se ouvir com atraso.</small></div><button class="toggle" data-audio aria-label="Som do PC"></button></div>` : ''}
     </div>
-    <div class="modal-foot"><button class="btn ghost" data-x>Cancelar</button><button class="btn primary" data-go>${icon('screen')}Transmitir</button></div>`, { wide: true });
+    <div class="modal-foot">${live ? `<button class="btn danger" data-stop style="margin-right:auto">${icon('x')}Parar transmissão</button>` : ''}<button class="btn ghost" data-x>${live ? 'Fechar' : 'Cancelar'}</button><button class="btn primary" data-go>${icon('screen')}${live ? 'Aplicar' : 'Transmitir'}</button></div>`, { wide: true });
   const grid = $('.picker-grid', m.el);
   const draw = () => {
     $$('[data-k]', m.el).forEach((b) => b.classList.toggle('on', b.dataset.k === kind));
@@ -2322,12 +2342,24 @@ async function openScreenPicker() {
   const a = $('[data-audio]', m.el);
   if (a) a.onclick = () => { audio = !audio; draw(); };
   $('[data-x]', m.el).onclick = () => m.close();
+  const stop = $('[data-stop]', m.el);
+  if (stop) stop.onclick = () => { m.close(); stopLive(); };
   $('[data-go]', m.el).onclick = async () => {
     if (!chosen) return toast('Escolhe uma tela ou janela');
     LS.set('preset', preset); LS.set('shareAudio', audio); LS.set('liveMbps', mbps); LS.set('livePriority', priority);
     m.close();
-    try { await engine.startScreen(preset, chosen, audio, mbps[preset], priority); sound.liveStart(); }
-    catch (e) { console.error(e); toast('Não deu pra transmitir: ' + (e.message || e.name), true); }
+    try {
+      if (!engine.screen) { await engine.startScreen(preset, chosen, audio, mbps[preset], priority); sound.liveStart(); return; }
+      // Already live: only touch what changed.
+      if (chosen !== start.chosen || audio !== start.audio) {
+        const r = await engine.switchScreen(chosen, audio);
+        toast(r?.audioDropped ? 'Tela trocada. O som do PC entra quando você reiniciar a live.' : 'Tela trocada');
+      }
+      if (preset !== start.preset || priority !== start.priority || JSON.stringify(mbps) !== start.mbps) {
+        await engine.retuneScreen(preset, mbps[preset], priority);
+        toast(`Qualidade: ${SCREEN_PRESETS[preset].label}`);
+      }
+    } catch (e) { console.error(e); toast('Não deu: ' + (e.message || e.name), true); }
   };
   draw();
 }
@@ -2532,7 +2564,34 @@ const newer = (a, b) => {
   return false;
 };
 let update = { status: 'manual' };
+// Popup: shown once per version when it's downloaded (or always, blocking, when this app is older
+// than the server's minimum). Mixed versions in one call can break newer features.
+let promptedFor = null;
+function updatePrompt(force) {
+  const ready = update.status === 'ready';
+  const v = update.version || S.minVersion;
+  if (!force && (!ready || promptedFor === v)) return;
+  promptedFor = v;
+  $('.update-modal')?.closest('.overlay')?.remove();
+  const mac = window.bando.platform === 'darwin';
+  const m = modal(`
+    <div class="update-modal">
+      <div class="modal-head"><h2>${force ? 'Atualize pra continuar' : 'Atualização pronta'}</h2>
+        <p>${force ? `Sua versão (${esc(window.bando.version)}) não conversa mais com a dos seus amigos. Atualize pra entrar nas calls sem bug.` : `A versão ${esc(v)} já foi baixada. Atualiza agora pra todo mundo ficar igual na call: função nova entre duas pessoas pode bugar se uma estiver na versão antiga.`}</p></div>
+      <div class="modal-body">${!ready && !mac ? `<div class="row"><i class="spin"></i><span class="muted" data-uprog>Baixando atualização…</span></div>` : ''}</div>
+      <div class="modal-foot">${force ? '' : '<button class="btn ghost" data-later>Depois</button>'}
+        ${mac ? `<a class="btn primary" href="${esc(S.server)}/download/mac" target="_blank">Baixar versão nova</a>` : `<button class="btn primary" data-now ${ready ? '' : 'disabled'}>Atualizar agora (reinicia)</button>`}</div>
+    </div>`, { onClose: () => { if (force) setTimeout(() => updatePrompt(true), 50); } });
+  $('[data-later]', m.el)?.addEventListener('click', () => m.close());
+  $('[data-now]', m.el)?.addEventListener('click', () => window.bando.update.install());
+  if (!ready && !mac) window.bando.update.check?.();
+}
+
 function renderUpdateBadge() {
+  if (update.status === 'ready') updatePrompt(newer(S.minVersion || '0.0.0', window.bando.version));
+  const prog = $('[data-uprog]');
+  if (prog && update.status === 'downloading') prog.textContent = `Baixando atualização${update.percent ? ' · ' + update.percent + '%' : '…'}`;
+  if (prog && update.status === 'ready') { const b = $('[data-now]'); if (b) b.disabled = false; prog.textContent = 'Pronta.'; }
   const el = $('#conn-status');
   if (el.classList.contains('bad')) return; // connection problems take the spot
   if (update.status === 'ready') {

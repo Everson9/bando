@@ -495,11 +495,61 @@ export class VoiceEngine extends EventTarget {
     for (const e of this.sfuStreams.values()) e.el?.setSinkId?.(deviceId || '').catch(() => {});
   }
 
-  async startScreen(presetKey, sourceId, withAudio, mbps, priority) {
+  static makePreset(presetKey, mbps, priority) {
     let preset = SCREEN_PRESETS[presetKey] || SCREEN_PRESETS['1080p60'];
     if (priority === 'res') preset = { ...preset, keep: 'resolution' };
     if (priority === 'fps') preset = { ...preset, keep: 'framerate' };
     if (mbps > 0) preset = { ...preset, bitrate: Math.round(mbps * 1e6), floor: Math.round(mbps * 0.6e6) };
+    return { ...preset, key: presetKey, mbps, priority };
+  }
+
+  // Change quality while live: new capture constraints + encoder caps, no renegotiation.
+  async retuneScreen(presetKey, mbps, priority) {
+    if (!this.screen) return;
+    const preset = VoiceEngine.makePreset(presetKey, mbps, priority);
+    this.screenPreset = preset;
+    const vt = this.screen.getVideoTracks()[0];
+    try { await vt.applyConstraints({ width: { max: preset.width }, height: { max: preset.height }, frameRate: { ideal: preset.fps, max: preset.fps } }); } catch {}
+    for (const p of this.peers.values()) this.#tune(p);
+    if (this.sfu?.pc) for (const s of this.sfu.pc.getSenders()) if (s.track === vt) tuneScreenSender(s, preset);
+    this.#emit('change');
+  }
+
+  // Swap what we're showing (other screen/window) without ending the live: the new capture's
+  // track replaces the old one in every sender and inside the same MediaStream, so viewers keep
+  // watching (same stream id, no renegotiation).
+  async switchScreen(sourceId, withAudio) {
+    if (!this.screen) return;
+    const preset = this.screenPreset;
+    await window.bando.selectScreen({ id: sourceId, audio: !!withAudio });
+    const fresh = await navigator.mediaDevices.getDisplayMedia({
+      video: { width: { ideal: preset.width, max: preset.width }, height: { ideal: preset.height, max: preset.height }, frameRate: { ideal: preset.fps, max: preset.fps } },
+      audio: !!withAudio,
+    });
+    const live = this.screen;
+    const nv = fresh.getVideoTracks()[0];
+    nv.contentHint = preset.content;
+    nv.addEventListener('ended', () => { if (this.screen === live && live.getVideoTracks()[0] === nv) this.stopScreen(); });
+    const oldV = live.getVideoTracks()[0];
+    const oldA = live.getAudioTracks()[0];
+    const na = fresh.getAudioTracks()[0] || null;
+    const senders = [...[...this.peers.values()].flatMap((p) => p.pc.getSenders()), ...(this.sfu?.pc?.getSenders() || [])];
+    for (const s of senders) {
+      if (s.track === oldV) await s.replaceTrack(nv).catch(() => {});
+      else if (oldA && s.track === oldA) await s.replaceTrack(na).catch(() => {});
+    }
+    live.removeTrack(oldV); live.addTrack(nv); oldV.stop();
+    if (oldA) { live.removeTrack(oldA); oldA.stop(); if (na) live.addTrack(na); }
+    live.source?.getTracks().forEach((t) => t !== nv && t !== na && t.stop());
+    live.source = fresh;
+    this.screenSourceId = sourceId;
+    this.#emit('change');
+    return { audioDropped: !!na && !oldA }; // adding PC audio mid-live needs a restart
+  }
+
+  async startScreen(presetKey, sourceId, withAudio, mbps, priority) {
+    const preset = VoiceEngine.makePreset(presetKey, mbps, priority);
+    this.screenSourceId = sourceId;
     this.screenPreset = preset;
     await window.bando.selectScreen({ id: sourceId, audio: !!withAudio });
     const stream = await navigator.mediaDevices.getDisplayMedia({
