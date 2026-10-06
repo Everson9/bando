@@ -17,6 +17,11 @@ app.commandLine.appendSwitch('disable-features', 'HardwareMediaKeyHandling,Media
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required'); // radio player
 app.commandLine.appendSwitch('force-fieldtrials', 'WebRTC-Video-MinVideoBitrate/Enabled,br:1000kbps/');
 
+// One window only (unless running a test profile): opening the shortcut again just focuses it,
+// instead of leaving a hidden second instance that blocks the installer.
+if (!profile && !app.requestSingleInstanceLock()) app.quit();
+app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); } });
+
 let win = null;
 let pendingSource = null; // { id, audio } chosen in our own picker before getDisplayMedia()
 

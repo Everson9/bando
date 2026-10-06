@@ -3,7 +3,9 @@
 // idle hub costs nothing), voice-room presence and WebRTC signaling. Files live in R2.
 import { DurableObject } from 'cloudflare:workers';
 
-const REACTIONS = ['👍', '❤️', '😂', '🔥', '😮', '😢'];
+// Reactions: any single emoji (≤ 16 chars, must contain a pictographic char) or a custom emote "e:<id>".
+const isReaction = (r) => typeof r === 'string' && ((r.length <= 16 && /\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(r)) || /^e:[0-9a-f]{16}$/.test(r));
+const MEDIA_LIMITS = { sound: 60, emote: 120, sticker: 80 };
 const MAX_UPLOAD = 25 * 1024 * 1024;
 const PAGE = 60;
 const MIME = {
@@ -651,8 +653,11 @@ export class Hub extends DurableObject {
           .filter((x) => x && typeof x.url === 'string' && x.url.startsWith('/f/'))
           .slice(0, 10)
           .map((x) => ({ url: x.url, name: String(x.name || '').slice(0, 80), type: String(x.type || ''), size: +x.size || 0 }));
-        if (!content.trim() && !attachments.length) return { ok: false, error: 'vazio' };
+        const a = this.access(me.id, d.channelId);
+        const sticker = d.sticker && a.guild ? (a.guild.media?.sticker || []).find((x) => x.id === d.sticker) : null;
+        if (!content.trim() && !attachments.length && !sticker) return { ok: false, error: 'vazio' };
         const m = { id: newId(), channelId: d.channelId, authorId: me.id, content, attachments, ts: Date.now(), reactions: {} };
+        if (sticker) m.sticker = { id: sticker.id, url: sticker.url, name: sticker.name };
         if (d.replyTo && this.getMessage(d.replyTo)?.channelId === d.channelId) m.replyTo = d.replyTo;
         this.putMessage(m);
         this.toUsers(this.audience(d.channelId), 'msg:new', m);
@@ -685,7 +690,8 @@ export class Hub extends DurableObject {
 
       'msg:react': H(function ({ me, d }) {
         const m = this.getMessage(String(d.messageId || ''));
-        if (!m || !REACTIONS.includes(d.emoji) || !this.access(me.id, m.channelId)) return { ok: false, error: 'Não pode' };
+        if (!m || !isReaction(d.emoji) || !this.access(me.id, m.channelId)) return { ok: false, error: 'Não pode' };
+        if (!(m.reactions || {})[d.emoji] && Object.keys(m.reactions || {}).length >= 20) return { ok: false, error: 'Limite de reações' };
         const set = new Set((m.reactions ||= {})[d.emoji] || []);
         set.has(me.id) ? set.delete(me.id) : set.add(me.id);
         if (set.size) m.reactions[d.emoji] = [...set]; else delete m.reactions[d.emoji];
@@ -752,6 +758,48 @@ export class Hub extends DurableObject {
         const target = this.sockets().find((s) => s.att.sid === d.to);
         if (!target || target.att.voice?.roomId !== att.voice.roomId) return;
         this.send(target.ws, 'rtc:signal', { from: att.sid, data: d.data });
+      }),
+
+      // ----- bando media: sounds (soundboard), emotes (:name: in text), stickers -----
+      'media:add': H(function ({ me, d }) {
+        const g = this.guilds[d.guildId];
+        const kind = ['sound', 'emote', 'sticker'].includes(d.kind) ? d.kind : null;
+        if (!g?.members.includes(me.id) || !kind) return { ok: false, error: 'Sem acesso' };
+        if (typeof d.url !== 'string' || !d.url.startsWith('/f/')) return { ok: false, error: 'Arquivo inválido' };
+        let name = String(d.name || '').trim().slice(0, 32);
+        if (kind === 'emote') name = name.toLowerCase().replace(/[^a-z0-9_]/g, '');
+        if (name.length < 2) return { ok: false, error: kind === 'emote' ? 'Nome: 2+ letras, números ou _' : 'Dá um nome' };
+        const list = ((g.media ||= {})[kind] ||= []);
+        if (list.length >= MEDIA_LIMITS[kind]) return { ok: false, error: `Limite de ${MEDIA_LIMITS[kind]} atingido` };
+        if (kind === 'emote' && list.some((x) => x.name === name)) return { ok: false, error: `Já existe :${name}:` };
+        const item = { id: newId(), name, url: d.url, by: me.id, at: Date.now() };
+        if (kind === 'sound') { item.emoji = String(d.emoji || '🔊').slice(0, 8); item.dur = Math.min(30, Math.max(0, +d.dur || 0)); }
+        list.push(item);
+        this.store('guild', g);
+        this.toUsers(g.members, 'guild:update', g);
+        return { ok: true, item };
+      }),
+
+      'media:remove': H(function ({ me, d }) {
+        const g = this.guilds[d.guildId];
+        const list = g?.media?.[d.kind];
+        const item = list?.find((x) => x.id === d.id);
+        if (!item) return { ok: false, error: 'Não existe' };
+        if (item.by !== me.id && this.rank(g, me.id) < 1) return { ok: false, error: 'Só quem subiu ou um moderador' };
+        g.media[d.kind] = list.filter((x) => x.id !== d.id);
+        this.store('guild', g);
+        this.toUsers(g.members, 'guild:update', g);
+      }),
+
+      'sound:play': H(function ({ ws, att, me, d }) {
+        if (att.voice?.roomId !== d.roomId) return { ok: false, error: 'Entre na call pra tocar sons' };
+        const g = this.access(me.id, d.roomId)?.guild;
+        const snd = g?.media?.sound?.find((x) => x.id === d.soundId);
+        if (!snd) return { ok: false, error: 'Som não encontrado' };
+        const now = Date.now();
+        if (att.lastSound && now - att.lastSound < 1500) return { ok: false, error: 'Calma, um som de cada vez' };
+        this.setAtt(ws, { lastSound: now });
+        for (const p of this.voiceList(d.roomId)) this.toSid(p.socketId, 'sound:play', { roomId: d.roomId, soundId: snd.id, url: snd.url, name: snd.name, emoji: snd.emoji, by: me.id });
       }),
 
       'music:get': H(function ({ me, d }) {

@@ -44,6 +44,7 @@ Espaço base 4: 4 · 8 · 12 · 16 · 24 · 32.
 - Botão de controle da call: aperto `scale(.94)` 120ms; botões normais `scale(.97)`.
 - Botão de live/câmera ligados: halo verde 2.4s `ease-in-out`.
 - Rádio: música nova na fila desliza 12px + brilho verde 1.2s; "tocando agora" troca com `scale(.97→1)` 280ms; confirmação ✓ desenha o traço em 300ms e some em 2.6s.
+- Soundboard: botão do som aperta `scale(.94)` e pisca verde; balão "🔊 nome" sobe sobre o quadrado de quem tocou (2.2s).
 - Hover de lista, troca de canal, mensagem nova: **não anima** (ação de 100+ vezes/dia).
 - `prefers-reduced-motion`: corta todas.
 

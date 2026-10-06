@@ -133,6 +133,29 @@ app.whenReady().then(async () => {
   const mus = `const m = window.__bando.music; return { title: m.state?.current?.title, ready: m.ready, t: Math.round(m.t * 10) / 10, d: Math.round(m.d) };`;
   console.log('MUSIC A:', JSON.stringify(await js(A, mus)), 'B:', JSON.stringify(await js(B, mus)));
   await js(A, `document.querySelector('[data-mstop]')?.click(); document.querySelector('[data-a="music"]').click();`);
+  // bando media: A uploads an emote, a sticker and a 1s sound through the real API
+  const media = await js(A, `
+    const S = window.__bando.S; const g = [...S.guilds.values()][0];
+    const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d'); x.fillStyle = '#C8F25A'; x.beginPath(); x.arc(32, 32, 28, 0, 7); x.fill(); x.fillStyle = '#101208'; x.font = 'bold 30px sans-serif'; x.fillText('B', 22, 43);
+    const png = await new Promise((r) => c.toBlob(r, 'image/png'));
+    const up = async (blob, name, type) => (await fetch(S.server + '/upload', { method: 'POST', headers: { 'x-token': S.token, 'x-filename': name, 'content-type': type }, body: blob })).json();
+    const sr = 22050, n = sr; const buf = new ArrayBuffer(44 + n * 2); const v = new DataView(buf); const w = (o, s) => [...s].forEach((ch, i) => v.setUint8(o + i, ch.charCodeAt(0)));
+    w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, n * 2, true);
+    for (let i = 0; i < n; i++) v.setInt16(44 + i * 2, Math.sin(i / sr * 2 * Math.PI * 440) * 8000, true);
+    const net = (t, d) => new Promise((r) => window.__bandoNet.emit(t, d, r));
+    const e = await net('media:add', { guildId: g.id, kind: 'emote', name: 'bandinho', url: (await up(png, 'b.png', 'image/png')).url });
+    const st = await net('media:add', { guildId: g.id, kind: 'sticker', name: 'Bandinho', url: (await up(png, 's.png', 'image/png')).url });
+    const so = await net('media:add', { guildId: g.id, kind: 'sound', name: 'bip', emoji: '📢', dur: 1, url: (await up(new Blob([buf], { type: 'audio/wav' }), 'bip.wav', 'audio/wav')).url });
+    return { emote: e.ok, sticker: st.ok, sound: so.ok, stickerId: st.item?.id, soundId: so.item?.id, err: [e.error, st.error, so.error].filter(Boolean) };`);
+  console.log('MEDIA add:', JSON.stringify(media));
+  await js(A, `[...document.querySelectorAll('[data-a="board"]')][0]?.click()`);
+  await wait(600);
+  await shot(A, '05e-soundboard.png');
+  await js(A, `document.querySelector('.board-btn')?.click()`);
+  await wait(1200);
+  await shot(B, '05f-sound-bubble.png');
+  console.log('SOUND bubble on B:', await js(B, `return !!document.querySelector('.sound-bubble') || [...document.querySelectorAll('.toast')].some(t => t.textContent.includes('bip'))`));
+  await js(A, `document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))`);
   // chat commands: B goes to #geral (still in the call), types "/" then "/tocar ..."
   await js(B, `document.querySelector('[data-c]').click()`);
   await wait(1200);
@@ -144,6 +167,20 @@ app.whenReady().then(async () => {
   await shot(B, '05d-command-reply.png');
   console.log('CMD music on A:', JSON.stringify(await js(A, `return window.__bando.music.state?.current?.title || null`)));
   await js(B, `${type('#composer', '/parar')} document.querySelector('#composer').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));`);
+  await wait(600);
+  await js(B, `${type('#composer', 'olha o :bandinho: kkk')} document.querySelector('#composer').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));`);
+  await wait(500);
+  await js(B, `${type('#composer', ':bandinho:')} document.querySelector('#composer').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));`);
+  await wait(500);
+  await js(B, `document.querySelector('[data-emoji]').click()`);
+  await wait(400);
+  await js(B, `document.querySelector('.picker [data-tab="sticker"]').click()`);
+  await wait(400);
+  await shot(B, '05g-picker-stickers.png');
+  await js(B, `document.querySelector('.picker [data-st]').click()`);
+  await wait(1000);
+  await shot(B, '05h-chat-media.png');
+  console.log('CHAT media on A:', JSON.stringify(await js(A, `const box = document.querySelector('#messages'); return box ? { emotes: box.querySelectorAll('img.emote').length, jumbo: box.querySelectorAll('.body.jumbo').length, stickers: box.querySelectorAll('img.sticker').length } : 'A not in chat'`)));
   await wait(800);
   await js(B, `[...document.querySelectorAll('[data-v]')][0].click()`);
   await wait(1500);

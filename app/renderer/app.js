@@ -2,7 +2,15 @@ import { Net } from './net.js';
 import { VoiceEngine, SCREEN_PRESETS } from './rtc.js';
 
 const DEFAULT_SERVER = 'https://bando.ej061222.workers.dev';
-const REACTIONS = ['👍', '❤️', '😂', '🔥', '😮', '😢'];
+const QUICK_REACTIONS = ['👍', '❤️', '😂', '🔥', '😮', '😢'];
+const EMOJI = {
+  'Carinhas': '😀 😃 😄 😁 😆 😅 🤣 😂 🙂 🙃 😉 😊 😇 🥰 😍 🤩 😘 😋 😛 😜 🤪 😝 🤑 🤗 🤭 🤫 🤔 🤐 🤨 😐 😑 😶 😏 😒 🙄 😬 🤥 😌 😔 😪 🤤 😴 😷 🤒 🤕 🤢 🤮 🥵 🥶 🥴 😵 🤯 🤠 🥳 😎 🤓 🧐 😕 😟 🙁 😮 😯 😲 😳 🥺 😦 😧 😨 😰 😥 😢 😭 😱 😖 😣 😞 😓 😩 😫 🥱 😤 😡 😠 🤬 😈 👿 💀 ☠️ 💩 🤡 👹 👻 👽 🤖',
+  'Gestos': '👍 👎 👊 ✊ 🤛 🤜 👏 🙌 👐 🤲 🤝 🙏 ✌️ 🤞 🤟 🤘 👌 🤌 🤏 👈 👉 👆 👇 ☝️ ✋ 🤚 🖐️ 🖖 👋 🤙 💪 🦾 🖕 ✍️ 🫡 🫶 👀 🧠',
+  'Corações': '❤️ 🧡 💛 💚 💙 💜 🖤 🤍 🤎 💔 ❣️ 💕 💞 💓 💗 💖 💘 💝',
+  'Coisas': '🔥 ✨ ⭐ 🌟 💯 💢 💥 💫 💦 💨 💣 💬 🎉 🎊 🎁 🏆 🥇 ⚽ 🏀 🎮 🕹️ 🎧 🎤 🎵 🎶 📸 💻 📱 💰 💸 🍺 🍻 🥃 🍕 🍔 🍟 🌭 🍿 ☕ 🍷 🍫 🍩 🎂 🚀 🛸 🌎 🌙 ☀️ 🌈 ⚡ ❄️ 🌊',
+  'Bichos': '🐶 🐱 🐭 🐹 🐰 🦊 🐻 🐼 🐨 🐯 🦁 🐮 🐷 🐸 🐵 🙈 🙉 🙊 🐔 🐧 🐦 🦆 🦅 🦉 🐺 🐗 🐴 🦄 🐝 🦋 🐌 🐢 🐍 🦖 🐙 🦈 🐬 🐳 🐟 🐊 🦍 🐒 🐐',
+  'Símbolos': '🇧🇷 🏳️‍🌈 ✅ ❌ ⚠️ ❓ ❗ 💤 🆗 🆒 🆕 🆙 🔴 🟢 🔵 ⚫ ⚪',
+};
 const COLORS = ['#C8F25A', '#5AD7F2', '#F2A65A', '#F25AA8', '#9C8CFF', '#5AF2B4', '#F2E35A', '#FF8A80'];
 const MAX_UPLOAD = 25 * 1024 * 1024;
 const MAX_DOM_MESSAGES = 250;
@@ -55,6 +63,8 @@ const P = {
   max: '<path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M16 21h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>',
   music: '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',
   skip: '<path d="m5 4 10 8-10 8z"/><path d="M19 5v14"/>',
+  sticker: '<path d="M15.5 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h9.5L21 14.5V5a2 2 0 0 0-2-2z"/><path d="M14 21v-5a2 2 0 0 1 2-2h5M8.5 10h.01M15.5 10h.01M8.5 14.5s1.5 1.5 3.5 1.5 3.5-1.5 3.5-1.5"/>',
+  board: '<path d="M11 5 6 9H2v6h4l5 4z"/><path d="M19 12h3M17.5 6.5l2-2M17.5 17.5l2 2"/>',
   play: '<path d="m6 4 14 8-14 8z"/>',
   pause: '<path d="M6 4h4v16H6zM14 4h4v16h-4z"/>',
   shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
@@ -387,6 +397,8 @@ net.on('user:update', (u) => {
 });
 net.on('guild:update', (g) => {
   S.guilds.set(g.id, g);
+  pickerEl?.refresh?.();
+  if (S.view.g === g.id && S.view.c) { const st = S.msgs.get(S.view.c); if (st?.loaded) renderMessages({ keepScroll: true }); }
   if (S.view.g === g.id && S.view.c && !g.channels.some((c) => c.id === S.view.c)) S.view.c = null, go(g.id);
   mark('rail', 'sidebar', 'main', 'members');
 });
@@ -432,7 +444,7 @@ net.on('msg:new', (m) => {
     const author = user(m.authorId);
     const g = guildOfChannel(m.channelId);
     const where = dm ? author.name : `${author.name} em #${g?.channels.find((c) => c.id === m.channelId)?.name || ''}`;
-    window.bando.attention(where, m.content || '📎 anexo');
+    window.bando.attention(where, m.content || (m.sticker ? '🖼️ figurinha' : '📎 anexo'));
     if (!viewing || !focused) sound.msg();
   }
   mark('rail', 'sidebar');
@@ -976,6 +988,7 @@ function mountChat(main, channelId, ctx) {
       <div class="composer">
         <button class="icon-btn" data-attach title="Anexar arquivo">${icon('clip')}</button>
         <textarea id="composer" rows="1" placeholder="Mensagem ${ctx.dm ? 'para ' + esc(ctx.other.name) : 'em #' + esc(ctx.channel.name)} · / pra comandos"></textarea>
+        <button class="icon-btn" data-emoji title="Emojis, emotes e figurinhas">${icon('smile')}</button>
         <button class="icon-btn" data-send title="Enviar">${icon('send')}</button>
       </div>
     </div>
@@ -1005,6 +1018,12 @@ function mountChat(main, channelId, ctx) {
     if (files.length) { e.preventDefault(); addFiles(files); }
   });
   $('[data-send]', main).onclick = () => sendMessage(channelId);
+  $('[data-emoji]', main).onclick = (e) => openPicker(e.currentTarget, {
+    guild: ctx.guild,
+    onEmoji: (emo) => insertAtCursor(ta, emo),
+    onEmote: (em) => insertAtCursor(ta, `:${em.name}: `),
+    onSticker: async (st) => { const r = await net.request('msg:send', { channelId, sticker: st.id, content: '' }); if (!r.ok) toast(r.error || 'Não enviou', true); },
+  });
   $('[data-attach]', main).onclick = () => $('#file-input').click();
   $('#file-input').onchange = (e) => { addFiles([...e.target.files]); e.target.value = ''; };
 
@@ -1049,10 +1068,12 @@ async function loadOlder(channelId) {
 
 const isFirst = (m, prev) => !prev || prev.authorId !== m.authorId || m.ts - prev.ts > 5 * 60 * 1000 || !!m.replyTo;
 
-function fmt(text) {
+function fmt(text, guild) {
   const keep = [];
   const stash = (h) => `\u0000${keep.push(h) - 1}\u0000`;
   let s = esc(text);
+  const emotes = guild?.media?.emote || [];
+  if (emotes.length) s = s.replace(/:([a-z0-9_]{2,32}):/g, (all, name) => { const em = emotes.find((x) => x.name === name); return em ? stash(`<img class="emote" src="${esc(S.server + em.url)}" alt=":${name}:" title=":${name}:">`) : all; });
   s = s.replace(/```(?:[a-z]+\n)?([\s\S]*?)```/g, (_, c) => stash(`<pre>${c.replace(/^\n/, '')}</pre>`));
   s = s.replace(/`([^`\n]+)`/g, (_, c) => stash(`<code>${c}</code>`));
   s = s.replace(/(https?:\/\/[^\s<]+[^\s<.,;:!?)\]'"])/g, (u) => stash(`<a href="${u}" target="_blank">${u}</a>`));
@@ -1090,9 +1111,10 @@ function messageHTML(m, prev) {
     ${first ? avatar(u) : `<span class="gutter">${fmtTime(m.ts)}</span>`}
     <div>
       ${first ? `<div class="meta"><b style="color:${esc(u.color)}" data-user="${u.id}">${esc(u.name)}</b><time>${fmtDate(m.ts)}</time></div>` : ''}
-      <div class="body">${fmt(m.content)}${m.edited ? '<span class="edited">(editada)</span>' : ''}</div>
+      ${m.content ? `<div class="body ${isJumbo(m.content, g) ? 'jumbo' : ''}">${fmt(m.content, g)}${m.edited ? '<span class="edited">(editada)</span>' : ''}</div>` : ''}
+      ${m.sticker ? `<img class="sticker" src="${esc(S.server + m.sticker.url)}" alt="${esc(m.sticker.name)}" title="${esc(m.sticker.name)}">` : ''}
       ${attachmentsHTML(m.attachments)}
-      ${reactions.length ? `<div class="reactions">${reactions.map(([e, ids]) => `<button class="reaction ${ids.includes(S.me.id) ? 'mine' : ''}" data-react="${e}" title="${esc(ids.map((i) => user(i).name).join(', '))}">${e} ${ids.length}</button>`).join('')}</div>` : ''}
+      ${reactions.length ? `<div class="reactions">${reactions.map(([e, ids]) => `<button class="reaction ${ids.includes(S.me.id) ? 'mine' : ''}" data-react="${esc(e)}" title="${esc(ids.map((i) => user(i).name).join(', '))}">${reactionFace(e, g)} ${ids.length}</button>`).join('')}</div>` : ''}
     </div>
     <div class="msg-tools">
       <button data-tool="react" title="Reagir">${icon('smile')}</button>
@@ -1170,10 +1192,8 @@ function bindMessages(box, only) {
       if (tool === 'reply') { S.reply = m; renderComposerExtras(); $('#composer')?.focus(); }
       if (tool === 'edit') startEdit(m);
       if (tool === 'react') {
-        const r = b.getBoundingClientRect();
-        menu(r.left - 160, r.bottom + 4, REACTIONS.map((emo) => ({ label: emo, run: () => net.emit('msg:react', { messageId: m.id, emoji: emo }, () => {}) })));
-        menuEl.style.display = 'flex';
-        $$('button', menuEl).forEach((x) => (x.style.cssText = 'width:40px;justify-content:center;font-size:20px;padding:0'));
+        const react = (emoji) => net.emit('msg:react', { messageId: m.id, emoji }, () => {});
+        openPicker(b, { guild: guildOfChannel(m.channelId), quick: true, onEmoji: react, onEmote: (em) => react('e:' + em.id) });
       }
       if (tool === 'delete') deleteMessage(m, e.shiftKey);
     }));
@@ -1281,6 +1301,202 @@ async function sendMessage(channelId) {
   if (!r.ok) { toast(r.error || 'Não enviou', true); ta.value = content; }
 }
 
+// ---------- bando media: emoji picker, emotes, stickers, soundboard ----------
+function insertAtCursor(ta, text) {
+  const a = ta.selectionStart ?? ta.value.length, b = ta.selectionEnd ?? a;
+  ta.value = ta.value.slice(0, a) + text + ta.value.slice(b);
+  ta.focus();
+  ta.setSelectionRange(a + text.length, a + text.length);
+  ta.dispatchEvent(new Event('input'));
+}
+function isJumbo(text, g) {
+  const emotes = (g?.media?.emote || []).map((x) => x.name);
+  const rest = text.replace(/:([a-z0-9_]{2,32}):/g, (all, n) => (emotes.includes(n) ? '' : all)).replace(/\p{Extended_Pictographic}|\p{Regional_Indicator}|\u200d|\ufe0f|\p{Emoji_Modifier}/gu, '').trim();
+  const count = (text.match(/:([a-z0-9_]{2,32}):|\p{Extended_Pictographic}/gu) || []).length;
+  return !rest && count > 0 && count <= 6;
+}
+function reactionFace(e, g) {
+  if (!e.startsWith('e:')) return esc(e);
+  const em = (g?.media?.emote || []).find((x) => x.id === e.slice(2));
+  return em ? `<img class="emote small" src="${esc(S.server + em.url)}" alt=":${esc(em.name)}:">` : '❔';
+}
+
+let pickerEl = null;
+function closePicker() { pickerEl?.remove(); pickerEl = null; }
+document.addEventListener('mousedown', (e) => { if (pickerEl && !pickerEl.contains(e.target) && !e.target.closest('[data-emoji],[data-tool="react"],[data-a="board"],.vp-actions')) closePicker(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && pickerEl) { closePicker(); e.stopPropagation(); } }, true);
+
+// Popover with tabs: Emojis (+ recent), Emotes do bando, Figurinhas. Anchored above `anchor`.
+function openPicker(anchor, { guild, quick, onEmoji, onEmote, onSticker }) {
+  if (pickerEl) return closePicker();
+  let tab = 'emoji', query = '';
+  pickerEl = document.createElement('div');
+  pickerEl.className = 'picker';
+  document.body.append(pickerEl);
+  const recent = () => LS.get('recentEmoji', QUICK_REACTIONS);
+  const remember = (emo) => LS.set('recentEmoji', [emo, ...recent().filter((x) => x !== emo)].slice(0, 16));
+  const draw = () => {
+    const emotes = (guild?.media?.emote || []).filter((x) => x.name.includes(query));
+    const stickers = (guild?.media?.sticker || []).filter((x) => x.name.toLowerCase().includes(query));
+    const tabs = [['emoji', 'Emojis'], ...(guild ? [['emote', `Emotes (${guild.media?.emote?.length || 0})`]] : []), ...(guild && onSticker ? [['sticker', `Figurinhas (${guild.media?.sticker?.length || 0})`]] : [])];
+    let body = '';
+    if (tab === 'emoji') {
+      body = `<div class="pk-sec">Recentes</div><div class="pk-grid">${recent().map((e) => `<button data-e="${e}">${e}</button>`).join('')}</div>`
+        + Object.entries(EMOJI).map(([cat, list]) => `<div class="pk-sec">${cat}</div><div class="pk-grid">${list.split(' ').map((e) => `<button data-e="${e}">${e}</button>`).join('')}</div>`).join('');
+    } else if (tab === 'emote') {
+      body = `<div class="pk-grid emotes">${emotes.map((x) => `<button data-em="${x.id}" title=":${esc(x.name)}:"><img src="${esc(S.server + x.url)}" alt=""></button>`).join('')}</div>`
+        + (emotes.length ? '' : '<p class="muted small">Nenhum emote ainda. Sobe uma imagem e use no chat digitando <b>:nome:</b>.</p>')
+        + `<button class="btn ghost pk-add" data-add="emote">${icon('plus')}Adicionar emote</button>`;
+    } else {
+      body = `<div class="pk-grid stickers">${stickers.map((x) => `<button data-st="${x.id}" title="${esc(x.name)}"><img src="${esc(S.server + x.url)}" alt=""></button>`).join('')}</div>`
+        + (stickers.length ? '' : '<p class="muted small">Nenhuma figurinha ainda. Pode ser PNG, JPG, WEBP ou GIF animado.</p>')
+        + `<button class="btn ghost pk-add" data-add="sticker">${icon('plus')}Adicionar figurinha</button>`;
+    }
+    pickerEl.innerHTML = `
+      <div class="pk-tabs">${tabs.map(([k, l]) => `<button class="${tab === k ? 'on' : ''}" data-tab="${k}">${l}</button>`).join('')}</div>
+      ${tab !== 'emoji' ? `<input class="input pk-search" placeholder="Buscar" value="${esc(query)}">` : ''}
+      <div class="pk-body">${body}</div>
+      <small class="muted pk-hint">${tab === 'emoji' ? '' : 'Clique direito num item pra apagar'}</small>`;
+    $$('[data-tab]', pickerEl).forEach((b) => (b.onclick = () => { tab = b.dataset.tab; query = ''; draw(); }));
+    const search = $('.pk-search', pickerEl);
+    if (search) { search.oninput = () => { query = search.value.toLowerCase(); const pos = search.selectionStart; draw(); const s2 = $('.pk-search', pickerEl); s2.focus(); s2.setSelectionRange(pos, pos); }; }
+    $$('[data-e]', pickerEl).forEach((b) => (b.onclick = () => { remember(b.dataset.e); onEmoji?.(b.dataset.e); if (quick) closePicker(); }));
+    $$('[data-em]', pickerEl).forEach((b) => {
+      const em = guild.media.emote.find((x) => x.id === b.dataset.em);
+      b.onclick = () => { onEmote?.(em); if (quick) closePicker(); };
+      b.oncontextmenu = (e) => { e.preventDefault(); mediaMenu(guild, 'emote', em, e); };
+    });
+    $$('[data-st]', pickerEl).forEach((b) => {
+      const st = guild.media.sticker.find((x) => x.id === b.dataset.st);
+      b.onclick = () => { onSticker?.(st); closePicker(); };
+      b.oncontextmenu = (e) => { e.preventDefault(); mediaMenu(guild, 'sticker', st, e); };
+    });
+    $$('[data-add]', pickerEl).forEach((b) => (b.onclick = () => { closePicker(); addMediaFlow(guild, b.dataset.add); }));
+    place();
+  };
+  const place = () => {
+    const r = anchor.getBoundingClientRect(), p = pickerEl.getBoundingClientRect();
+    pickerEl.style.left = Math.max(8, Math.min(r.right - p.width, innerWidth - p.width - 8)) + 'px';
+    pickerEl.style.top = Math.max(8, r.top - p.height - 8) + 'px';
+  };
+  draw();
+  // Live refresh when someone adds media while the picker is open
+  pickerEl.refresh = () => { guild = guild && S.guilds.get(guild.id); if (guild || tab === 'emoji') draw(); };
+}
+
+function mediaMenu(g, kind, item, e) {
+  const can = item.by === S.me.id || rank(g, S.me.id) >= 1;
+  menu(e.clientX, e.clientY, [
+    { label: `${kind === 'emote' ? ':' + item.name + ':' : item.name} · por ${user(item.by).name}`, run: () => {} },
+    ...(can ? ['-', { label: 'Apagar', icon: 'trash', danger: true, run: () => net.request('media:remove', { guildId: g.id, kind, id: item.id }).then((r) => toast(r.ok === false ? r.error : 'Apagado', r.ok === false)) }] : []),
+  ]);
+}
+
+// Upload flow for emotes, stickers and sounds: pick file → validate → name it → upload.
+async function addMediaFlow(g, kind) {
+  const accept = kind === 'sound' ? 'audio/*,.mp3,.ogg,.wav,.m4a' : 'image/png,image/jpeg,image/webp,image/gif';
+  const max = { emote: 512 * 1024, sticker: 2 * 1024 * 1024, sound: 2 * 1024 * 1024 }[kind];
+  const file = await new Promise((res) => { const i = document.createElement('input'); i.type = 'file'; i.accept = accept; i.onchange = () => res(i.files[0] || null); i.click(); });
+  if (!file) return;
+  if (file.size > max) return toast(`Arquivo grande demais (máx. ${max / 1048576 >= 1 ? max / 1048576 + ' MB' : max / 1024 + ' KB'})`, true);
+  let dur = 0;
+  if (kind === 'sound') {
+    try { dur = (await audioOut().decodeAudioData(await file.arrayBuffer())).duration; } catch { return toast('Não consegui ler esse áudio', true); }
+    if (dur > 30) return toast('Som muito longo (máx. 30 s, toca os primeiros 10 s)', true);
+  }
+  const preview = URL.createObjectURL(file);
+  const label = { emote: 'Emote', sticker: 'Figurinha', sound: 'Som' }[kind];
+  const base = file.name.replace(/\.[^.]+$/, '').slice(0, 32);
+  const m = modal(`
+    <form>
+      <div class="modal-head"><h2>Novo ${label.toLowerCase()}</h2><p>${kind === 'emote' ? 'Use no chat digitando <b>:nome:</b>.' : kind === 'sound' ? 'Toca pra todo mundo da call quando alguém clicar.' : 'Vai pro chat como figurinha.'}</p></div>
+      <div class="modal-body">
+        <div class="media-preview">${kind === 'sound' ? `<audio src="${preview}" controls></audio><small class="muted">${dur.toFixed(1)} s${dur > 10 ? ' · toca só os 10 primeiros' : ''}</small>` : `<img src="${preview}" alt="" class="${kind}">`}</div>
+        <label class="field"><span>Nome</span><input name="name" maxlength="32" required value="${esc(kind === 'emote' ? base.toLowerCase().replace(/[^a-z0-9_]/g, '_') : base)}"></label>
+        ${kind === 'sound' ? `<label class="field"><span>Emoji</span><input name="emoji" maxlength="8" value="🔊"></label>` : ''}
+        <p class="form-error"></p>
+      </div>
+      <div class="modal-foot"><button type="button" class="btn ghost" data-x>Cancelar</button><button class="btn primary">Adicionar</button></div>
+    </form>`, { onClose: () => URL.revokeObjectURL(preview) });
+  $('[data-x]', m.el).onclick = () => m.close();
+  $('form', m.el).onsubmit = async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const btn = $('.modal-foot .btn.primary', m.el); btn.disabled = true; btn.textContent = 'Enviando…';
+    try {
+      const up = await uploadFile(file);
+      const r = await net.request('media:add', { guildId: g.id, kind, url: up.url, name: f.get('name'), emoji: f.get('emoji'), dur });
+      if (!r.ok) throw new Error(r.error);
+      m.close();
+      toast(`${label} "${r.item.name}" adicionado`);
+    } catch (err) {
+      $('.form-error', m.el).textContent = err.message || 'Não deu';
+      btn.disabled = false; btn.textContent = 'Adicionar';
+    }
+  };
+}
+
+// Soundboard popover (in the call): click a sound, everyone in the call hears it.
+function openSoundboard(anchor) {
+  const g = guildOfChannel(engine.roomId);
+  if (!g || !anchor) return;
+  if (pickerEl) return closePicker();
+  pickerEl = document.createElement('div');
+  pickerEl.className = 'picker board';
+  document.body.append(pickerEl);
+  const draw = () => {
+    const list = S.guilds.get(g.id)?.media?.sound || [];
+    pickerEl.innerHTML = `
+      <div class="row between"><b class="music-title">${icon('board')}Sons do bando</b><small class="muted">só toca pra quem está na call</small></div>
+      <div class="board-grid">${list.map((x) => `<button class="board-btn" data-snd="${x.id}" title="${esc(x.name)}"><span>${esc(x.emoji || '🔊')}</span><b>${esc(x.name)}</b></button>`).join('') || '<p class="muted small">Nenhum som ainda.</p>'}</div>
+      <label class="field"><span>Volume dos sons (só pra você)</span><input type="range" min="0" max="100" value="${LS.get('sbVolume', 70)}" data-sbv style="accent-color:var(--accent)"></label>
+      <button class="btn ghost pk-add" data-add>${icon('plus')}Adicionar som</button>
+      <small class="muted pk-hint">Clique direito num som pra apagar · /som nome no chat</small>`;
+    $$('[data-snd]', pickerEl).forEach((b) => {
+      const snd = list.find((x) => x.id === b.dataset.snd);
+      b.onclick = async () => { b.classList.add('hit'); setTimeout(() => b.classList.remove('hit'), 300); const r = await net.request('sound:play', { roomId: engine.roomId, soundId: snd.id }); if (!r.ok) toast(r.error, true); };
+      b.oncontextmenu = (e) => { e.preventDefault(); mediaMenu(g, 'sound', snd, e); };
+    });
+    $('[data-sbv]', pickerEl).oninput = (e) => LS.set('sbVolume', +e.target.value);
+    $('[data-add]', pickerEl).onclick = () => { closePicker(); addMediaFlow(g, 'sound'); };
+    const r = anchor.getBoundingClientRect(), p = pickerEl.getBoundingClientRect();
+    pickerEl.style.left = Math.max(8, Math.min(r.left + r.width / 2 - p.width / 2, innerWidth - p.width - 8)) + 'px';
+    pickerEl.style.top = Math.max(8, r.top - p.height - 10) + 'px';
+  };
+  draw();
+  pickerEl.refresh = draw;
+}
+
+const soundCache = new Map();
+net.on('sound:play', async ({ roomId, url, name, emoji, by }) => {
+  if (roomId !== engine.roomId || engine.deafened) return;
+  const vol = LS.get('sbVolume', 70) / 100;
+  if (vol > 0) {
+    try {
+      const ctx = audioOut();
+      if (!soundCache.has(url)) soundCache.set(url, fetch(S.server + url).then((r) => r.arrayBuffer()).then((b) => ctx.decodeAudioData(b)));
+      const buf = await soundCache.get(url);
+      const src = ctx.createBufferSource(), gain = ctx.createGain();
+      gain.gain.value = vol;
+      src.buffer = buf;
+      src.connect(gain).connect(ctx.destination);
+      src.start(0, 0, Math.min(10, buf.duration));
+    } catch {}
+  }
+  soundBubble(by, `${emoji || '🔊'} ${name}`);
+});
+// Little bubble over the tile of whoever played the sound.
+function soundBubble(userId, text) {
+  const p = (S.voice[engine.roomId] || []).find((x) => x.userId === userId);
+  const tile = p && (tileEls.get('av:' + p.socketId) || tileEls.get('cam:' + p.socketId));
+  if (!tile) return toast(`${user(userId).name}: ${text}`);
+  const b = document.createElement('div');
+  b.className = 'sound-bubble';
+  b.textContent = text;
+  tile.append(b);
+  setTimeout(() => b.remove(), 2200);
+}
+
 // ---------- chat commands (/ or !) with autocomplete ----------
 const COMMANDS = [
   { name: 'tocar', args: '<música ou link>', desc: 'Põe uma música na Rádio da call (busca no YouTube pelo nome)' },
@@ -1290,6 +1506,7 @@ const COMMANDS = [
   { name: 'fila', desc: 'Mostra o que está tocando e o que vem depois' },
   { name: 'parar', desc: 'Para a música e limpa a fila' },
   { name: 'radio', desc: 'Abre o painel da Rádio na call' },
+  { name: 'som', args: '<nome do som>', desc: 'Toca um som do bando pra todo mundo da call' },
   { name: 'ajuda', desc: 'Lista todos os comandos' },
 ];
 const ALIASES = { play: 'tocar', p: 'tocar', skip: 'pular', s: 'pular', pause: 'pausar', resume: 'continuar', queue: 'fila', q: 'fila', stop: 'parar', help: 'ajuda', música: 'tocar', musica: 'tocar' };
@@ -1393,6 +1610,16 @@ async function runCommand(cmd, channelId) {
     }
     case 'radio':
       return openRadio();
+    case 'som': {
+      const g = guildOfChannel(room);
+      const list = g?.media?.sound || [];
+      if (!list.length) return botSay('Esse bando ainda não tem sons. Na call, clique no botão 🔊 → <b>Adicionar som</b>.');
+      const q = cmd.arg.toLowerCase();
+      const snd = list.find((x) => x.name.toLowerCase() === q) || list.find((x) => x.name.toLowerCase().includes(q));
+      if (!q || !snd) return botSay(`Sons do bando: ${list.map((x) => `<b>${esc(x.emoji)} ${esc(x.name)}</b>`).join(', ')}`);
+      const r = await req('sound:play', { soundId: snd.id });
+      return r.ok ? null : botSay(esc(r.error || 'Não deu'));
+    }
   }
 }
 
@@ -1580,8 +1807,9 @@ function renderStage() {
     <button class="ctl ${engine.cam ? 'on' : ''}" data-a="cam" title="Câmera">${icon(engine.cam ? 'video' : 'videoOff')}</button>
     <button class="ctl ${engine.screen ? 'live' : ''}" data-a="screen" title="${engine.screen ? 'Parar transmissão' : 'Transmitir tela'}">${icon('screen')}</button>
     <button class="ctl ${S.musicOpen ? 'on' : ''} ${music.state?.current ? 'playing' : ''}" data-a="music" title="Rádio do bando">${icon('music')}</button>
+    ${guildOfChannel(engine.roomId) ? `<button class="ctl" data-a="board" title="Sons do bando">${icon('board')}</button>` : ''}
     <button class="ctl leave" data-a="leave" title="Sair da call">${icon('hang')}</button>`;
-  const acts = { mute: toggleMute, deaf: toggleDeafen, cam: toggleCamera, screen: toggleScreen, leave: leaveVoice, music: () => { S.musicOpen = !S.musicOpen; renderStage(); } };
+  const acts = { mute: toggleMute, deaf: toggleDeafen, cam: toggleCamera, screen: toggleScreen, leave: leaveVoice, music: () => { S.musicOpen = !S.musicOpen; renderStage(); }, board: () => openSoundboard($('[data-a="board"]')) };
   $$('[data-a]', ctl).forEach((b) => (b.onclick = acts[b.dataset.a]));
   renderMusicPanel(stage);
   layoutStage();
@@ -2283,6 +2511,7 @@ function tabPerf(body) {
 }
 
 window.__bando = { engine, S, get music() { return music; } };
+window.__bandoNet = net;
 document.body.classList.add('os-' + window.bando.platform);
 if (window.bando.platform === 'darwin') {
   for (const el of document.querySelectorAll('[title*="Ctrl+"]')) el.title = el.title.replace(/Ctrl\+/g, '⌘');
