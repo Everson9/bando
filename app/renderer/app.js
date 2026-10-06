@@ -92,6 +92,7 @@ const S = {
 const net = new Net(S.server);
 const engine = new VoiceEngine(net);
 Object.assign(engine.settings, LS.get('voice', {}));
+engine.iceProvider = async () => (await fetch(S.server + '/api/turn', { headers: { 'x-token': S.token || '' } })).json();
 engine.muted = LS.get('muted', false);
 engine.deafened = LS.get('deafened', false);
 const saveVoiceSettings = () => LS.set('voice', engine.settings);
@@ -469,6 +470,11 @@ net.on('call:declined', ({ userId }) => toast(`${user(userId).name} recusou a ch
 engine.addEventListener('change', () => mark('sidebar', 'rail', 'voicepanel', 'user', 'stage'));
 engine.addEventListener('speaking', () => updateSpeaking());
 engine.addEventListener('error', (e) => toast(e.detail, true));
+engine.addEventListener('device', (e) => {
+  saveVoiceSettings();
+  const name = (e.detail.label || '').replace(/^(Padrão|Default)\s*-\s*/i, '');
+  toast(e.detail.fallback ? `Microfone escolhido sumiu, usando: ${name || 'padrão'}` : `Usando: ${name || 'microfone padrão'}`);
+});
 
 // Latency readout only while in a call: idle pings would keep the server's Durable Object awake
 // (no hibernation) and eat the free-tier request quota for nothing.
@@ -1634,7 +1640,9 @@ function tabVoice(body) {
     try { devices = await navigator.mediaDevices.enumerateDevices(); } catch {}
     const ins = devices.filter((d) => d.kind === 'audioinput');
     const outs = devices.filter((d) => d.kind === 'audiooutput');
-    const opt = (list, cur) => `<option value="">Padrão do Windows</option>${list.filter((d) => d.deviceId !== 'default' && d.deviceId !== 'communications').map((d) => `<option value="${esc(d.deviceId)}" ${d.deviceId === cur ? 'selected' : ''}>${esc(d.label || 'Dispositivo')}</option>`).join('')}`;
+    const sys = window.bando.platform === 'darwin' ? 'Padrão do sistema' : 'Padrão do Windows';
+    const defName = (list) => (list.find((d) => d.deviceId === 'default')?.label || '').replace(/^(Padrão|Default)\s*-\s*/i, '');
+    const opt = (list, cur) => `<option value="">${sys}${defName(list) ? ' · ' + esc(defName(list)) : ''} (segue o sistema)</option>${list.filter((d) => d.deviceId !== 'default' && d.deviceId !== 'communications').map((d) => `<option value="${esc(d.deviceId)}" ${d.deviceId === cur ? 'selected' : ''}>${esc(d.label || 'Dispositivo')}</option>`).join('')}`;
     body.innerHTML = `
       <h2>Voz e vídeo</h2>
       <label class="field"><span>Microfone</span><select data-in>${opt(ins, s.inputId)}</select></label>

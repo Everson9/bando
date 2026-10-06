@@ -24,6 +24,8 @@ ipcMain.handle('app:metrics', () => {
   return { ramMB: Math.round(m.reduce((a, x) => a + x.memory.workingSetSize, 0) / 1024), cpu: Math.round(m.reduce((a, x) => a + x.cpu.percentCPUUsage, 0) * 10) / 10, processes: m.length };
 });
 ipcMain.on('app:attention', () => {});
+ipcMain.handle('update:state', () => ({ status: 'manual' }));
+ipcMain.handle('update:check', () => ({ status: 'manual' }));
 ipcMain.handle('asset:read', async (_, name) => { const b = fs.readFileSync(path.join(__dirname, '..', 'app', 'renderer', 'vendor', 'noise', name)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); });
 ipcMain.on('app:badge', () => {});
 
@@ -94,9 +96,14 @@ app.whenReady().then(async () => {
   await js(B, `[...document.querySelectorAll('[data-v]')][0].click();`);
   await wait(5000);
   await shot(A, '05-call-avatars.png');
+  const audioDiag = `const out=[]; for (const p of window.__bando.engine.peers.values()) { const st = await p.pc.getStats(); let inA=0, outA=0; st.forEach(s => { if (s.type==='inbound-rtp' && s.kind==='audio') inA += s.bytesReceived; if (s.type==='outbound-rtp' && s.kind==='audio') outA += s.bytesSent; }); out.push({ conn: p.pc.connectionState, sig: p.pc.signalingState, inAudioKB: Math.round(inA/1024), outAudioKB: Math.round(outA/1024), els: p.audioEls.size, paused: [...p.audioEls.values()].map(e=>e.paused), muted: [...p.audioEls.values()].map(e=>e.muted) }); } return out;`;
+  console.log('AUDIO A:', JSON.stringify(await js(A, audioDiag)));
+  console.log('AUDIO B:', JSON.stringify(await js(B, audioDiag)));
   console.log('mic chain:', JSON.stringify(await js(A, `const e = window.__bando.engine; return { processed: !!e.mic?.release && e.mic.getAudioTracks()[0]?.label === '', wasmKB: Math.round((e.rnnoiseWasm?.byteLength || 0) / 1024), ctx: e.procCtx?.state, rate: e.procCtx?.sampleRate, noise: e.settings.noise, gate: e.settings.gate }`)));
 
   await js(B, `${click('[data-cam]')}`);
+  await wait(3000);
+  console.log('AUDIO after cam B:', JSON.stringify(await js(B, audioDiag)));
   await wait(4000);
   await shot(A, '06-call-camera.png');
 

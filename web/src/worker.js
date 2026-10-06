@@ -37,7 +37,7 @@ export default {
     const url = new URL(req.url);
     if (req.method === 'OPTIONS') return new Response(null, { headers: cors });
 
-    if (url.pathname === '/ws' || url.pathname === '/upload') {
+    if (url.pathname === '/ws' || url.pathname === '/upload' || url.pathname === '/api/turn') {
       return env.HUB.get(env.HUB.idFromName('main')).fetch(req);
     }
 
@@ -193,12 +193,31 @@ export class Hub extends DurableObject {
   async fetch(req) {
     const url = new URL(req.url);
     if (url.pathname === '/upload') return this.upload(req);
+    if (url.pathname === '/api/turn') return this.turn(req);
     if (req.headers.get('upgrade') !== 'websocket') return new Response('expected websocket', { status: 426 });
     const pair = new WebSocketPair();
     this.ctx.acceptWebSocket(pair[1]);
     pair[1].serializeAttachment({ sid: hex(10), userId: null, voice: null });
     this.send(pair[1], 'hello', { socketId: pair[1].deserializeAttachment().sid });
     return new Response(null, { status: 101, webSocket: pair[0] });
+  }
+
+  // Relay servers for calls between homes whose routers block direct connections (CGNAT etc).
+  async turn(req) {
+    const user = this.userByToken(req.headers.get('x-token'));
+    if (!user) return json({ ok: false, error: 'login' }, 401);
+    const stun = [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }];
+    if (!this.env.TURN_KEY_ID || !this.env.TURN_KEY_TOKEN) return json({ ok: true, iceServers: stun, relay: false });
+    const r = await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${this.env.TURN_KEY_ID}/credentials/generate-ice-servers`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${this.env.TURN_KEY_TOKEN}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ ttl: 86400 }),
+    });
+    if (!r.ok) return json({ ok: true, iceServers: stun, relay: false, error: 'turn ' + r.status });
+    const j = await r.json();
+    // Drop port-53 URLs: many browsers/ISPs block them and they just slow ICE down.
+    const ice = (j.iceServers ? [].concat(j.iceServers) : []).map((s) => ({ ...s, urls: [].concat(s.urls).filter((u) => !/:53(\?|$)/.test(u)) }));
+    return json({ ok: true, iceServers: [...ice, ...stun], relay: true });
   }
 
   async upload(req) {

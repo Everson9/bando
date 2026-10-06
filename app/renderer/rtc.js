@@ -5,7 +5,7 @@
 
 import { RnnoiseWorkletNode, NoiseGateWorkletNode } from './vendor/noise/index.js';
 
-const ICE = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }];
+const DEFAULT_ICE = [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }];
 
 export const SCREEN_PRESETS = {
   '720p60': { label: '720p · 60fps', hint: 'Internet fraca', width: 1280, height: 720, fps: 60, bitrate: 4_500_000, content: 'motion' },
@@ -80,12 +80,47 @@ export class VoiceEngine extends EventTarget {
     this.speaking = new Set();
     this.meterTimer = null;
 
+    this.#watchDevices();
     socket.on('voice:peer-joined', ({ socketId }) => this.roomId && this.#peer(socketId));
     socket.on('voice:peer-left', ({ socketId }) => this.#dropPeer(socketId));
     socket.on('rtc:signal', ({ from, data }) => this.#onSignal(from, data));
   }
 
   #emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }
+
+  // Like Discord: follow the system default device. Plug a headset in mid-call and the mic and
+  // output move to it; unplug the chosen one and we fall back to the default.
+  #watchDevices() {
+    let t = null;
+    navigator.mediaDevices?.addEventListener('devicechange', () => {
+      clearTimeout(t);
+      t = setTimeout(() => this.#onDevicesChanged().catch(() => {}), 700);
+    });
+  }
+
+  async #onDevicesChanged() {
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    const has = (kind, id) => devices.some((d) => d.kind === kind && d.deviceId === id);
+    const s = this.settings;
+    // Output
+    if (s.outputId && !has('audiooutput', s.outputId)) s.outputId = '';
+    this.setOutput(s.outputId);
+    // Input (only matters while in a call; the next join picks the right one anyway)
+    if (!this.roomId || !this.mic) return;
+    if (s.inputId && !has('audioinput', s.inputId)) {
+      s.inputId = '';
+      await this.reloadMic();
+      return this.#emit('device', { kind: 'mic', fallback: true, label: this.micLabel });
+    }
+    if (!s.inputId) {
+      const def = devices.find((d) => d.kind === 'audioinput' && d.deviceId === 'default');
+      const defName = (def?.label || '').replace(/^(Padrão|Default|Comunicação|Communications)\s*-\s*/i, '');
+      if (defName && this.micLabel && !this.micLabel.includes(defName) && !defName.includes(this.micLabel)) {
+        await this.reloadMic();
+        this.#emit('device', { kind: 'mic', label: this.micLabel });
+      }
+    }
+  }
 
   get localKey() { return 'me'; }
 
@@ -95,9 +130,9 @@ export class VoiceEngine extends EventTarget {
     const s = this.settings;
     if (s.noise === true) s.noise = 'ai';
     if (s.noise === false) s.noise = 'off';
-    const raw = await navigator.mediaDevices.getUserMedia({
+    const constraints = (deviceId) => ({
       audio: {
-        deviceId: s.inputId ? { exact: s.inputId } : undefined,
+        deviceId: deviceId ? { exact: deviceId } : undefined,
         echoCancellation: true,
         noiseSuppression: s.noise === 'browser',
         autoGainControl: true,
@@ -105,6 +140,16 @@ export class VoiceEngine extends EventTarget {
         sampleRate: 48000,
       },
     });
+    let raw;
+    try {
+      raw = await navigator.mediaDevices.getUserMedia(constraints(s.inputId));
+    } catch (e) {
+      if (!s.inputId) throw e;
+      // Chosen mic was unplugged: use the system default instead of failing.
+      raw = await navigator.mediaDevices.getUserMedia(constraints(''));
+      this.#emit('device', { kind: 'mic', fallback: true, label: raw.getAudioTracks()[0]?.label });
+    }
+    this.micLabel = raw.getAudioTracks()[0]?.label || '';
     const release = () => raw.getTracks().forEach((t) => t.stop());
     if (s.noise !== 'ai' && !s.gate) return Object.assign(raw, { release });
     try {
@@ -150,8 +195,18 @@ export class VoiceEngine extends EventTarget {
   // Exposed for the settings mic test, so it hears exactly what friends hear.
   testMic() { return this.#getMic(); }
 
+  // TURN relay credentials from our server (app sets engine.iceProvider). Cached for 12h.
+  async #loadIce() {
+    if (this.iceServers && Date.now() - this.iceAt < 12 * 3600 * 1000) return;
+    try {
+      const r = await this.iceProvider?.();
+      if (r?.iceServers?.length) { this.iceServers = r.iceServers; this.iceAt = Date.now(); this.relay = !!r.relay; }
+    } catch {}
+  }
+
   async join(roomId) {
     if (this.roomId) await this.leave();
+    await this.#loadIce();
     try {
       this.mic = await this.#getMic();
     } catch (e) {
@@ -327,7 +382,7 @@ export class VoiceEngine extends EventTarget {
   // ---------- peers ----------
   #peer(socketId) {
     if (this.peers.has(socketId)) return this.peers.get(socketId);
-    const pc = new RTCPeerConnection({ iceServers: ICE, bundlePolicy: 'max-bundle' });
+    const pc = new RTCPeerConnection({ iceServers: this.iceServers || DEFAULT_ICE, bundlePolicy: 'max-bundle' });
     const p = {
       pc, socketId, userId: null,
       polite: this.socket.id > socketId,
@@ -346,7 +401,7 @@ export class VoiceEngine extends EventTarget {
         await pc.setLocalDescription({ type: offer.type, sdp: mungeSdp(offer.sdp) });
         send({ description: pc.localDescription });
       } catch (e) {
-        console.warn('negotiation', e);
+        console.warn('negotiation', e?.name, e?.message);
       } finally {
         p.makingOffer = false;
       }
@@ -472,7 +527,7 @@ export class VoiceEngine extends EventTarget {
         try { await pc.addIceCandidate(candidate); } catch (e) { if (!p.ignoreOffer) throw e; }
       }
     } catch (e) {
-      console.warn('signal', e);
+      console.warn('signal', e?.name, e?.message);
     }
   }
 
