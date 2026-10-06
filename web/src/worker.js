@@ -92,12 +92,19 @@ async function youtubeSearch(q, limit = 6) {
 
 // A public YouTube playlist page (first ~100 videos). Returns { name, tracks: [{ id, title, author, seconds }] }.
 async function youtubePlaylist(listId) {
-  const r = await ytFetch('https://www.youtube.com/playlist?list=' + encodeURIComponent(listId));
-  if (!r.ok) return null;
-  const m = /var ytInitialData = (\{.*?\});<\/script>/s.exec(await r.text());
-  if (!m) return null;
-  let data;
-  try { data = JSON.parse(m[1]); } catch { return null; }
+  // The playlist page answers Cloudflare's IPs with Google's "sorry" wall; the web client's own
+  // JSON API (same data) doesn't. The page stays as the fallback.
+  let data = await fetch('https://www.youtube.com/youtubei/v1/browse?prettyPrint=false', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'user-agent': BROWSER['user-agent'], 'accept-language': BROWSER['accept-language'] },
+    body: JSON.stringify({ context: { client: { clientName: 'WEB', clientVersion: '2.20250101.00.00', hl: 'pt', gl: 'BR' } }, browseId: 'VL' + listId }),
+  }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  if (!data?.contents) {
+    const r = await ytFetch('https://www.youtube.com/playlist?list=' + encodeURIComponent(listId)).catch(() => null);
+    const m = r?.ok && /var ytInitialData = (\{.*?\});<\/script>/s.exec(await r.text());
+    if (!m) return null;
+    try { data = JSON.parse(m[1]); } catch { return null; }
+  }
   const tracks = [];
   const clock = (s) => (/^\d+(:\d+)+$/.test(s || '') ? s.split(':').reduce((a, x) => a * 60 + +x, 0) : 0);
   const walk = (o) => {
