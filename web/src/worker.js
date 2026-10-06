@@ -648,6 +648,20 @@ export class Hub extends DurableObject {
         return { ok: true, channel: ch };
       }),
 
+      'channel:rename': H(function ({ me, d }) {
+        const g = this.guilds[d.guildId];
+        if (this.rank(g, me.id) < 2) return { ok: false, error: 'Só dono ou admin' };
+        const ch = g.channels.find((c) => c.id === d.channelId);
+        if (!ch) return { ok: false, error: 'Canal não existe' };
+        let name = String(d.name || '').trim().slice(0, 40);
+        if (ch.type === 'text') name = name.toLowerCase().replace(/\s+/g, '-').replace(/[^\p{L}\p{N}\-_]/gu, '');
+        if (!name) return { ok: false, error: 'Nome inválido' };
+        ch.name = name;
+        this.store('guild', g);
+        this.toUsers(g.members, 'guild:update', g);
+        return { ok: true, name };
+      }),
+
       'channel:delete': H(function ({ me, d }) {
         const g = this.guilds[d.guildId];
         if (this.rank(g, me.id) < 2) return { ok: false, error: 'Só dono ou admin' };

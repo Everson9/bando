@@ -181,9 +181,9 @@ ipcMain.handle('app:metrics', () => {
   return { ramMB: Math.round(ram / 1024), cpu: Math.round(cpu * 10) / 10, processes: metrics.length };
 });
 
-ipcMain.on('app:attention', (_, { title, body } = {}) => {
+ipcMain.on('app:attention', (_, { title, body, flash = true } = {}) => {
   if (!win || win.isFocused()) return;
-  win.flashFrame(true);
+  if (flash) win.flashFrame(true);
   if (Notification.isSupported() && title) {
     const n = new Notification({ title, body: String(body || '').slice(0, 140), silent: false });
     n.on('click', () => { win.show(); win.focus(); });

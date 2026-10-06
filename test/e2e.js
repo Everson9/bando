@@ -27,7 +27,8 @@ ipcMain.handle('app:metrics', () => {
   const m = app.getAppMetrics();
   return { ramMB: Math.round(m.reduce((a, x) => a + x.memory.workingSetSize, 0) / 1024), cpu: Math.round(m.reduce((a, x) => a + x.cpu.percentCPUUsage, 0) * 10) / 10, processes: m.length };
 });
-ipcMain.on('app:attention', () => {});
+const attentions = [];
+ipcMain.on('app:attention', (e, d) => attentions.push({ who: e.sender === global.__A?.webContents ? 'A' : 'B', ...d }));
 ipcMain.handle('update:state', () => ({ status: 'manual' }));
 ipcMain.handle('update:check', () => ({ status: 'manual' }));
 ipcMain.handle('asset:read', async (_, name) => { const b = fs.readFileSync(path.join(__dirname, '..', 'app', 'renderer', 'vendor', 'noise', name)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); });
@@ -108,6 +109,16 @@ app.whenReady().then(async () => {
   await js(B, `${type('#composer', 'digitando...')} `);
   await wait(800);
   await shot(A, '04-chat.png');
+  // Rename a channel (admin A) and silence it on B: B gets the new name, and no popup from it.
+  console.log('RENAME:', JSON.stringify(await js(A, `const g = [...window.__bando.S.guilds.values()][0]; const ch = g.channels.find((c) => c.name === 'memes'); return await window.__bandoNet.request('channel:rename', { guildId: g.id, channelId: ch.id, name: 'Zoeira Total' });`)));
+  await wait(600);
+  console.log('B sees:', await js(B, `return [...document.querySelectorAll('[data-c] .name')].map((x) => x.textContent).join(',')`));
+  await js(B, `const g = [...window.__bando.S.guilds.values()][0]; const ch = g.channels.find((c) => c.name === 'zoeira-total'); localStorage.setItem('bando.mutedChannels', JSON.stringify([ch.id])); return 1;`);
+  attentions.length = 0;
+  await js(A, `const g = [...window.__bando.S.guilds.values()][0]; const z = g.channels.find((c) => c.name === 'zoeira-total'); const geral = g.channels.find((c) => c.name === 'geral'); await window.__bandoNet.request('msg:send', { channelId: z.id, content: 'silenciado?' }); await window.__bandoNet.request('msg:send', { channelId: geral.id, content: 'oi geral' }); return 1;`);
+  await wait(800);
+  console.log('ATTENTION to B (silenced channel should be absent):', JSON.stringify(attentions.filter((x) => x.who === 'B').map((x) => x.body)));
+  await shot(B, '04c-silenced.png');
 
   if (process.env.SFU) { // force B to watch through the SFU
     await js(B, `localStorage.setItem('bando.p2pViewers', '0'); location.reload();`).catch(() => {});

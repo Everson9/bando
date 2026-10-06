@@ -23,7 +23,7 @@ contextBridge.exposeInMainWorld('bando', {
     install: () => ipcRenderer.invoke('update:install'),
     on: (fn) => ipcRenderer.on('update:state', (_, s) => fn(s)),
   },
-  attention: (title, body) => ipcRenderer.send('app:attention', { title, body }),
+  attention: (title, body, flash = true) => ipcRenderer.send('app:attention', { title, body, flash }),
   badge: (count) => ipcRenderer.send('app:badge', count),
   platform: process.platform,
   version: (process.argv.find((a) => a.startsWith('--versao=')) || '').split('=')[1] || '0.0.0',

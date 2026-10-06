@@ -75,6 +75,7 @@ const P = {
   down: '<path d="m6 9 6 6 6-6"/>',
   eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   eyeOff: '<path d="M9.9 4.2A10 10 0 0 1 12 4c6.5 0 10 8 10 8a17 17 0 0 1-2.2 3.2M6.6 6.6A17 17 0 0 0 2 12s3.5 8 10 8a10 10 0 0 0 5.4-1.6M14.1 14.1a3 3 0 1 1-4.2-4.2M2 2l20 20"/>',
+  bellOff: '<path d="M8.7 3A6 6 0 0 1 18 8c0 2.6.5 4.5 1.2 5.9M17 17H3s3-2 3-9c0-.6.1-1.2.3-1.8"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0M2 2l20 20"/>',
   bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
   grid: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
 };
@@ -197,6 +198,32 @@ const sound = {
   friendLive: () => tone(['E6', 'B5'], { len: 0.3, gap: 0.12, vol: 0.08 }),
   ring: () => tone(['A5', 'E6', 'A5', 'E6'], { len: 0.14, gap: 0.16, vol: 0.1 }),
 };
+
+// ---------- notification settings (Configurações → Notificações), per PC ----------
+const NOTIF_DEFAULT = { desktop: true, msgSound: true, callSounds: true, calls: true, flash: true };
+const notif = () => ({ ...NOTIF_DEFAULT, ...LS.get('notif', {}) });
+for (const k of Object.keys(sound)) {
+  const play = sound[k];
+  const gate = k === 'msg' ? 'msgSound' : k === 'ring' ? 'calls' : 'callSounds';
+  sound[k] = () => { if (notif()[gate]) play(); };
+}
+// Silenced bandos/channels: no popup and no sound from them, only the unread marker.
+const mutedIds = (k) => new Set(LS.get(k, []));
+function isSilenced(channelId) {
+  const g = guildOfChannel(channelId);
+  return mutedIds('mutedChannels').has(channelId) || (!!g && mutedIds('mutedGuilds').has(g.id));
+}
+function toggleSilence(k, id) {
+  const s = mutedIds(k);
+  s.has(id) ? s.delete(id) : s.add(id);
+  LS.set(k, [...s]);
+  mark('sidebar', 'rail');
+  return s.has(id);
+}
+function alertUser(title, body) {
+  const n = notif();
+  if (n.desktop || n.flash) window.bando.attention(n.desktop ? title : null, body, n.flash);
+}
 
 // ---------- toasts, modals, menus ----------
 function copyText(text) {
@@ -446,8 +473,10 @@ net.on('msg:new', (m) => {
     const author = user(m.authorId);
     const g = guildOfChannel(m.channelId);
     const where = dm ? author.name : `${author.name} em #${g?.channels.find((c) => c.id === m.channelId)?.name || ''}`;
-    window.bando.attention(where, m.content || (m.sticker ? '🖼️ figurinha' : '📎 anexo'));
-    if (!viewing || !focused) sound.msg();
+    if (!isSilenced(m.channelId)) {
+      alertUser(where, m.content || (m.sticker ? '🖼️ figurinha' : '📎 anexo'));
+      if (!viewing || !focused) sound.msg();
+    }
   }
   mark('rail', 'sidebar');
 });
@@ -542,7 +571,7 @@ net.on('voice:summon', ({ roomId, room, guildId, guild, from }) => {
   if (engine.roomId === roomId) return;
   S.users.set(from.id, from);
   sound.ring();
-  window.bando.attention(`${from.name} tá chamando`, `Cola na ${room} (${guild})`);
+  if (notif().calls) alertUser(`${from.name} tá chamando`, `Cola na ${room} (${guild})`);
   const m = modal(`
     <div class="modal-body ring-card">
       ${avatar(from)}
@@ -565,7 +594,7 @@ net.on('call:ring', ({ roomId, from }) => {
   S.users.set(from.id, from);
   const timer = setInterval(sound.ring, 1600);
   sound.ring();
-  window.bando.attention(from.name, 'está te ligando');
+  if (notif().calls) alertUser(from.name, 'está te ligando');
   const m = modal(`
     <div class="modal-body ring-card">
       ${avatar(from)}
@@ -696,8 +725,10 @@ function renderRail() {
 function guildMenu(g, x, y) {
   const owner = g.ownerId === S.me.id;
   const admin = rank(g, S.me.id) >= 2;
+  const silenced = mutedIds('mutedGuilds').has(g.id);
   menu(x, y, [
     { label: 'Convidar pessoas', icon: 'invite', run: () => openInvite(g) },
+    { label: silenced ? 'Reativar notificações do bando' : 'Silenciar bando', icon: 'bell', run: () => toast(toggleSilence('mutedGuilds', g.id) ? `${g.name} silenciado: sem aviso nem som` : `Notificações de ${g.name} de volta`) },
     ...(admin ? [{ label: 'Configurações do bando', icon: 'gear', run: () => openGuildSettings(g) }, { label: 'Criar canal', icon: 'plus', run: () => openCreateChannel(g) }] : []),
     '-',
     owner
@@ -769,10 +800,10 @@ function renderSidebar() {
     <div class="cat"><span class="label">Salas</span>${owner ? `<button class="icon-btn" data-addc="voice" title="Criar sala de voz">${icon('plus')}</button>` : ''}</div>
     <div class="rooms">${voice.map(roomCard).join('')}</div>
     <div class="cat"><span class="label">Canais</span>${owner ? `<button class="icon-btn" data-addc="text" title="Criar canal de texto">${icon('plus')}</button>` : ''}</div>
-    ${text.map((c) => `<button class="chan ${S.view.c === c.id ? 'on' : ''} ${S.unread.get(c.id) ? 'unread' : ''}" data-c="${c.id}">${icon('hash')}<span class="name">${esc(c.name)}</span></button>`).join('')}`;
+    ${text.map((c) => `<button class="chan ${S.view.c === c.id ? 'on' : ''} ${S.unread.get(c.id) ? 'unread' : ''} ${isSilenced(c.id) ? 'silenced' : ''}" data-c="${c.id}">${icon('hash')}<span class="name">${esc(c.name)}</span>${isSilenced(c.id) ? `<span class="silenced-ic" title="Silenciado">${icon('bellOff')}</span>` : ''}</button>`).join('')}`;
   $$('[data-c]', body).forEach((b) => {
     b.onclick = () => go(g.id, b.dataset.c);
-    if (owner) b.oncontextmenu = (e) => { e.preventDefault(); channelMenu(g, b.dataset.c, e); };
+    b.oncontextmenu = (e) => { e.preventDefault(); channelMenu(g, b.dataset.c, e); };
   });
   $$('[data-v]', body).forEach((b) => {
     b.onclick = () => { go(g.id, b.dataset.v); if (engine.roomId !== b.dataset.v) joinVoice(b.dataset.v); };
@@ -784,14 +815,39 @@ function renderSidebar() {
 
 function channelMenu(g, channelId, e) {
   const ch = g.channels.find((c) => c.id === channelId);
+  const admin = rank(g, S.me.id) >= 2;
+  const silenced = mutedIds('mutedChannels').has(channelId);
   menu(e.clientX, e.clientY, [
-    { label: `Excluir ${ch.type === 'voice' ? 'canal de voz' : '#' + ch.name}`, icon: 'trash', danger: true, run: async () => {
+    ...(ch.type === 'text' ? [{ label: silenced ? 'Reativar notificações' : 'Silenciar canal', icon: 'bell', run: () => toast(toggleSilence('mutedChannels', channelId) ? `#${ch.name} silenciado` : `#${ch.name} volta a avisar`) }] : []),
+    ...(admin ? [{ label: 'Renomear', icon: 'edit', run: () => openRenameChannel(g, ch) }, '-'] : []),
+    ...(admin ? [{ label: `Excluir ${ch.type === 'voice' ? 'canal de voz' : '#' + ch.name}`, icon: 'trash', danger: true, run: async () => {
       if (await confirmDialog('Excluir canal?', `"${ch.name}" ${ch.type === 'text' ? 'e todas as mensagens dele somem.' : 'some da lista.'}`, 'Excluir')) {
         if (engine.roomId === channelId) leaveVoice();
         net.emit('channel:delete', { guildId: g.id, channelId }, () => {});
       }
-    } },
+    } }] : []),
   ]);
+}
+
+function openRenameChannel(g, ch) {
+  const m = modal(`
+    <form>
+      <div class="modal-head"><h2>Renomear ${ch.type === 'voice' ? 'sala' : 'canal'}</h2></div>
+      <div class="modal-body">
+        <label class="field"><span>Nome</span><input name="name" maxlength="40" required value="${esc(ch.name)}"></label>
+        <p class="form-error"></p>
+      </div>
+      <div class="modal-foot"><button type="button" class="btn ghost" data-x>Cancelar</button><button class="btn primary">Salvar</button></div>
+    </form>`);
+  const input = $('[name=name]', m.el);
+  setTimeout(() => input.select(), 40);
+  $('[data-x]', m.el).onclick = () => m.close();
+  $('form', m.el).onsubmit = async (e) => {
+    e.preventDefault();
+    const res = await net.request('channel:rename', { guildId: g.id, channelId: ch.id, name: input.value });
+    if (!res.ok) return ($('.form-error', m.el).textContent = res.error === 'evento desconhecido' ? 'O servidor ainda não tem essa função' : res.error);
+    m.close();
+  };
 }
 
 // ---------- voice + user panels ----------
@@ -2502,6 +2558,7 @@ function openSettings(tab = 'conta') {
         <button data-tab="conta">Minha conta</button>
         <button data-tab="voz">Voz e vídeo</button>
         <button data-tab="atalhos">Atalhos</button>
+        <button data-tab="notif">Notificações</button>
         <button data-tab="desempenho">Desempenho e versão</button>
         <button class="danger" data-logout>Sair da conta</button>
       </nav>
@@ -2511,7 +2568,7 @@ function openSettings(tab = 'conta') {
   const show = (t) => {
     stopTab?.(); stopTab = null;
     $$('[data-tab]', m.el).forEach((b) => b.classList.toggle('on', b.dataset.tab === t));
-    stopTab = ({ conta: tabAccount, voz: tabVoice, atalhos: tabKeys, desempenho: tabPerf })[t](body);
+    stopTab = ({ conta: tabAccount, voz: tabVoice, atalhos: tabKeys, notif: tabNotif, desempenho: tabPerf })[t](body);
   };
   $$('[data-tab]', m.el).forEach((b) => (b.onclick = () => show(b.dataset.tab)));
   $('[data-logout]', m.el).onclick = async () => {
@@ -2661,6 +2718,33 @@ function tabVoice(body) {
   };
   render();
   return stopTest;
+}
+
+function tabNotif(body) {
+  const ROWS = [
+    ['desktop', 'Aviso do Windows', 'O balão no canto da tela quando chega mensagem com o Bando fora de foco.'],
+    ['msgSound', 'Som de mensagem nova', 'O "plim" de mensagem.'],
+    ['flash', 'Piscar na barra de tarefas', 'O ícone do Bando pisca quando chega algo.'],
+    ['calls', 'Chamadas', 'Toque e aviso quando alguém te liga ou chama a galera pra call. Desligado, a janela pra atender ainda aparece.'],
+    ['callSounds', 'Sons da call', 'Entrar, sair, mutar, câmera, live.'],
+  ];
+  const render = () => {
+    const n = notif();
+    const g = S.view.g !== 'home' ? S.guilds.get(S.view.g) : null;
+    const mutedG = [...mutedIds('mutedGuilds')].map((id) => S.guilds.get(id)).filter(Boolean);
+    body.innerHTML = `
+      <h2>Notificações</h2>
+      ${ROWS.map(([k, name, hint]) => `<div class="row between"><div><b>${name}</b><br><small class="muted">${hint}</small></div><button class="toggle ${n[k] ? 'on' : ''}" data-n="${k}" aria-label="${name}"></button></div>`).join('')}
+      <div><span class="label">Bandos silenciados</span>
+        <p class="muted" style="margin:6px 0 0">${mutedG.length ? mutedG.map((x) => esc(x.name)).join(', ') : 'Nenhum.'} Silencie um bando ou um canal com o clique direito nele: some o aviso e o som, fica só a marquinha de não lido.</p>
+        ${g ? `<button class="btn" style="margin-top:10px" data-gmute>${mutedIds('mutedGuilds').has(g.id) ? 'Reativar' : 'Silenciar'} ${esc(g.name)}</button>` : ''}
+      </div>`;
+    $$('[data-n]', body).forEach((b) => (b.onclick = () => { LS.set('notif', { ...LS.get('notif', {}), [b.dataset.n]: !notif()[b.dataset.n] }); render(); }));
+    const gm = $('[data-gmute]', body);
+    if (gm) gm.onclick = () => { toggleSilence('mutedGuilds', g.id); render(); };
+  };
+  render();
+  return null;
 }
 
 function tabKeys(body) {

@@ -143,6 +143,9 @@ svg.i { width: 20px; height: 20px; flex: none; stroke: currentColor; fill: none;
 .chan .name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .chan svg.i { width: 18px; height: 18px; }
 .chan.live-room { color: var(--text); }
+.chan .silenced-ic { margin-left: auto; display: grid; color: var(--muted); }
+.chan .silenced-ic svg.i { width: 15px; height: 15px; }
+.chan.silenced.unread::after { display: none; }
 .rooms { display: flex; flex-direction: column; gap: 8px; padding: 0 2px; }
 .room { background: var(--raised); border: 1px solid var(--line); border-radius: var(--r-md); overflow: hidden; }
 .room.here { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
