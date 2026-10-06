@@ -141,16 +141,20 @@ function makeCanvasPipe(source, getPreset) {
     const w = Math.max(2, Math.round((sw * k) / 2) * 2), h = Math.max(2, Math.round((sh * k) / 2) * 2);
     if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
   };
+  // Manual frame push (captureStream(0) + requestFrame): one outgoing frame per captured frame.
+  // A fixed-rate captureStream(60) samples the canvas on its own clock, so against a 60 fps game it
+  // beats — duplicated and skipped frames, which viewers see as judder even at "60 fps".
+  const track = c.captureStream(0).getVideoTracks()[0];
+  const push = typeof track.requestFrame === 'function' ? () => track.requestFrame() : () => {};
   const draw = () => {
     if (stopped || lost || v.readyState < 2 || !v.videoWidth) return;
     fit();
-    try { ctx.drawImage(v, 0, 0, c.width, c.height); last = performance.now(); } catch {}
+    try { ctx.drawImage(v, 0, 0, c.width, c.height); last = performance.now(); push(); } catch {}
   };
   const onFrame = () => { if (stopped) return; draw(); v.requestVideoFrameCallback(onFrame); };
   v.requestVideoFrameCallback(onFrame);
   // Window minimized → no compositor frames → requestVideoFrameCallback stops. Keep drawing on a timer.
   const watchdog = setInterval(() => { if (performance.now() - last > 1000 / getPreset().fps * 1.5) draw(); }, 1000 / 60);
-  const track = c.captureStream(60).getVideoTracks()[0];
   return {
     track,
     setSource(s) { v.srcObject = s; v.play().catch(() => {}); },

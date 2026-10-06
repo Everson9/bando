@@ -10,8 +10,12 @@ app.commandLine.appendSwitch('use-fake-device-for-media-stream');
 app.commandLine.appendSwitch('use-fake-ui-for-media-stream');
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 app.commandLine.appendSwitch('mute-audio');
-if (process.env.FEAT) app.commandLine.appendSwitch('enable-features', process.env.FEAT);
-if (process.env.NOFEAT) app.commandLine.appendSwitch('disable-features', process.env.NOFEAT);
+// Same media switches as app/main.js, so the live takes the same encoder path as the real app.
+app.commandLine.appendSwitch('enable-features', ['WebRtcHideLocalIpsWithMdns', 'AllowWgcScreenCapturer', 'AllowWgcWindowCapturer',
+  'MediaFoundationH264Encoding', 'MediaFoundationH264CbpEncoding', 'UseMediaFoundationVideoEncodeAcceleratorForH264',
+  'RtcHardwareVideoEncoding', 'MediaFoundationVideoEncodeAccelerator', 'PlatformH264Encoder', ...(process.env.FEAT ? [process.env.FEAT] : [])].join(','));
+app.commandLine.appendSwitch('disable-features', 'HardwareMediaKeyHandling,MediaSessionService,WebRtcScreenshareSwEncoding,CalculateNativeWinOcclusion');
+app.commandLine.appendSwitch('force-fieldtrials', 'WebRTC-Video-MinVideoBitrate/Enabled,br:1000kbps/');
 
 ipcMain.handle('screen:sources', async () => {
   const s = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 320, height: 180 } });
@@ -28,6 +32,8 @@ ipcMain.handle('update:state', () => ({ status: 'manual' }));
 ipcMain.handle('update:check', () => ({ status: 'manual' }));
 ipcMain.handle('asset:read', async (_, name) => { const b = fs.readFileSync(path.join(__dirname, '..', 'app', 'renderer', 'vendor', 'noise', name)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); });
 ipcMain.on('app:badge', () => {});
+ipcMain.handle('audio:excludable', () => false);
+ipcMain.on('perf:boost', () => {});
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 function mk(name, x) {
@@ -95,8 +101,8 @@ app.whenReady().then(async () => {
     await wait(4000);
     await js(B, `window.__sfuDebug = true;`);
   }
-  if (process.env.GPU === '0') await js(A, `window.__bando.engine.settings.gpuLive = false;`);
-  if (process.env.GPU === '1') await js(A, `window.__bando.engine.settings.gpuLive = true;`);
+  if (process.env.GPU === '0') await js(A, `window.__bando.engine.settings.liveGpu = false;`);
+  if (process.env.GPU === '1') await js(A, `window.__bando.engine.settings.liveGpu = true;`);
   // voice: both join "Resenha" (A without AI denoise so the fake beep isn't scrubbed; gate stays on)
   await js(A, `window.__bando.engine.settings.noise = 'off'; window.__bando.engine.settings.gate = true;`);
   await js(A, `[...document.querySelectorAll('[data-v]')][0].click();`);
