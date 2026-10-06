@@ -1,7 +1,7 @@
 # STATE
 
 ## Corrida da noite 2026-10-06 (dono dormindo, /loop) → v0.2.9
-- Servidor + site publicados (~03h40). Versão 0.2.9: tag `v0.2.9` → CI gera Win+Mac; publicar com `scripts/publicar.js` depois de baixar os artefatos (`gh run download -R Everson9/bando`).
+- **v0.2.9 publicada ~04h08 (Win+Mac)** + servidor e site (~03h40). Feed conferido (latest.yml 0.2.9, exe 74390287 bytes). Fluxo: tag `v*` → CI → `gh run download -R Everson9/bando` → copiar pra dist/ → `node scripts/publicar.js`. O publicar agora recusa exe velho em dist/ (aconteceu 1 min: 0.2.8 rotulado 0.2.9, sem efeito porque o latest.yml era o velho).
 - **Bug de call corrigido (existia desde a v0.2.5):** depois de reconectar ao servidor, o app derrubava em 20 s os amigos que não tinham caído (timer de "órfão" nunca limpo) e os dois lados podiam travar renegociando ("order of m-lines"), live não chegava. Agora limpa o timer, recalcula polite e, se a oferta não encaixa, recria a conexão. e2e checa 23 s depois.
 - Live GPU lê os quadros direto da captura (MediaStreamTrackProcessor → canvas → `requestFrame`), sem `<video>` escondido. Banco `test/live-bench.js` (sem servidor): 58 fps vs 55-57 do caminho antigo vs 49 do OpenH264 cru, em 1080p60 neste PC. `jitterBufferTarget` testado: trava o vídeo (0 fps) → não usar.
 - Live: canvas manda 1 quadro por quadro capturado (`captureStream(0)` + `requestFrame`) em vez de reamostrar a 60 Hz (tirava/repetia quadro = engasgo).
