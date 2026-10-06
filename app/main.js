@@ -90,6 +90,7 @@ app.whenReady().then(async () => {
     }
   });
 
+  if (canAutoUpdate) await updateBeforeStart();
   createWindow();
   setupUpdater();
 });
@@ -180,6 +181,42 @@ function setupUpdater() {
   setTimeout(check, 8000);
   setInterval(check, 20 * 60 * 1000);
 }
+// On launch (after a reboot, next day…): if a new version is out, show a small "Atualizando…"
+// window, download it (only the changed blocks), install silently and reopen already updated.
+// No answer within 6 s, no update, or an error → open the app normally.
+const SPLASH = `<html><body style="margin:0;background:#0E0F12;color:#EEF0F3;font:600 16px 'Segoe UI',sans-serif;display:grid;place-items:center;height:100vh;-webkit-app-region:drag">
+  <div style="text-align:center"><div style="color:#C8F25A;font-weight:800;letter-spacing:.2em;margin-bottom:10px">BANDO</div>
+  <div id="t">Procurando atualização…</div>
+  <div style="margin:12px auto 0;width:220px;height:4px;background:#1C1F26;border-radius:2px;overflow:hidden"><i id="b" style="display:block;height:100%;width:0;background:#C8F25A"></i></div></div></body></html>`;
+function updateBeforeStart() {
+  return new Promise((resolve) => {
+    const { autoUpdater } = require('electron-updater');
+    let splash = null, done = false, slow = null;
+    const finish = () => {
+      if (done) return;
+      done = true; clearTimeout(fast); clearTimeout(slow);
+      autoUpdater.removeAllListeners();
+      splash?.destroy();
+      resolve();
+    };
+    const show = (text, pct) => {
+      if (!splash) {
+        splash = new BrowserWindow({ width: 340, height: 150, frame: false, resizable: false, backgroundColor: '#0E0F12', icon: path.join(__dirname, 'renderer', 'icon.png') });
+        splash.loadURL('data:text/html,' + encodeURIComponent(SPLASH));
+      }
+      splash.webContents.executeJavaScript(`document.getElementById('t').textContent = ${JSON.stringify(text)}; ${pct != null ? `document.getElementById('b').style.width = '${pct}%';` : ''}`).catch(() => {});
+    };
+    autoUpdater.autoDownload = true;
+    autoUpdater.on('update-not-available', finish);
+    autoUpdater.on('error', finish);
+    autoUpdater.on('update-available', (i) => { clearTimeout(fast); show(`Atualizando pra versão ${i.version}…`, 0); slow = setTimeout(finish, 180000); });
+    autoUpdater.on('download-progress', (p) => show(`Atualizando… ${Math.round(p.percent)}%`, Math.round(p.percent)));
+    autoUpdater.on('update-downloaded', () => { show('Pronto! Abrindo…', 100); setTimeout(() => autoUpdater.quitAndInstall(true, true), 400); });
+    const fast = setTimeout(finish, 6000);
+    autoUpdater.checkForUpdates().catch(finish);
+  });
+}
+
 ipcMain.handle('update:state', () => updateState);
 ipcMain.handle('update:check', async () => {
   if (!updater) return updateState;

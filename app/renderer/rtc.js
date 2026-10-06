@@ -109,6 +109,47 @@ function asGpuEncodableTrack(track) {
   }
 }
 
+// Measured 2026-10-06 on the owner's PC with a heavy game running: Chromium refuses the GPU encoder
+// for screen-capture tracks (OpenH264/VP8 on the CPU: ~38 fps at 1080p), but a canvas-sourced track
+// gets MediaFoundationVideoEncodeAccelerator: ~53 fps at 1080p. So the live is redrawn into a
+// canvas each frame (cheap GPU copy) and that canvas is what we send.
+async function gpuH264Available(preset) {
+  try {
+    const r = await navigator.mediaCapabilities.encodingInfo({
+      type: 'webrtc',
+      video: { contentType: 'video/H264; profile-level-id=42e01f; packetization-mode=1', width: preset.width, height: preset.height, framerate: preset.fps, bitrate: preset.bitrate },
+    });
+    return !!(r.supported && r.powerEfficient);
+  } catch { return false; }
+}
+
+function makeCanvasPipe(source, getPreset) {
+  const v = document.createElement('video');
+  v.muted = true; v.playsInline = true; v.srcObject = source;
+  v.play().catch(() => {});
+  const c = document.createElement('canvas');
+  const ctx = c.getContext('2d', { alpha: false, desynchronized: true });
+  let stopped = false, last = 0;
+  const fit = () => {
+    const pr = getPreset();
+    const sw = v.videoWidth || pr.width, sh = v.videoHeight || pr.height;
+    const k = Math.min(1, pr.width / sw, pr.height / sh);
+    const w = Math.max(2, Math.round((sw * k) / 2) * 2), h = Math.max(2, Math.round((sh * k) / 2) * 2);
+    if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+  };
+  const draw = () => { if (stopped || v.readyState < 2) return; fit(); ctx.drawImage(v, 0, 0, c.width, c.height); last = performance.now(); };
+  const onFrame = () => { if (stopped) return; draw(); v.requestVideoFrameCallback(onFrame); };
+  v.requestVideoFrameCallback(onFrame);
+  // Window minimized → no compositor frames → requestVideoFrameCallback stops. Keep drawing on a timer.
+  const watchdog = setInterval(() => { if (performance.now() - last > 1000 / getPreset().fps * 1.5) draw(); }, 1000 / 60);
+  const track = c.captureStream(60).getVideoTracks()[0];
+  return {
+    track,
+    setSource(s) { v.srcObject = s; v.play().catch(() => {}); },
+    stop() { stopped = true; clearInterval(watchdog); track.stop(); v.srcObject = null; },
+  };
+}
+
 function applyScreenParams(params, pr) {
   const enc = params.encodings[0];
   enc.maxBitrate = Math.round(pr.bitrate * 1.15);
@@ -372,7 +413,7 @@ export class VoiceEngine extends EventTarget {
       const v = stream.getVideoTracks()[0];
       const a = stream.getAudioTracks()[0];
       const id = stream.id.replace(/[^\w]/g, '').slice(0, 40);
-      const items = [{ track: v, name: `scr-${id}-v`, stream, prepare: (tr) => preferCodec(tr, 'video/' + (this.settings.liveCodec || 'VP8')), tune: (s) => tuneScreenSender(s, this.screenPreset) }];
+      const items = [{ track: v, name: `scr-${id}-v`, stream, prepare: (tr) => this.#preferLive(tr), tune: (s) => tuneScreenSender(s, this.screenPreset) }];
       if (a) items.push({ track: a, name: `scr-${id}-a`, stream, tune: (s) => tuneAudioSender(s, 160_000) });
       const r = await this.#getSfu().push(items, (sdp) => mungeSdp(sdp, () => true, this.screenPreset));
       if (this.screen !== stream) return this.sfu.close(r.mids); // stopped meanwhile
@@ -507,13 +548,16 @@ export class VoiceEngine extends EventTarget {
     return { ...preset, key: presetKey, mbps, priority };
   }
 
+  #preferLive(tr) { return this.screenCodec === 'H264' ? preferH264(tr) : preferCodec(tr, 'video/VP8'); }
+
   // Change quality while live: new capture constraints + encoder caps, no renegotiation.
   async retuneScreen(presetKey, mbps, priority) {
     if (!this.screen) return;
     const preset = VoiceEngine.makePreset(presetKey, mbps, priority);
     this.screenPreset = preset;
     const vt = this.screen.getVideoTracks()[0];
-    try { await vt.applyConstraints({ width: { max: preset.width }, height: { max: preset.height }, frameRate: { ideal: preset.fps, max: preset.fps } }); } catch {}
+    const cap = this.screen.source?.getVideoTracks()[0] || vt;
+    try { await cap.applyConstraints({ width: { max: preset.width }, height: { max: preset.height }, frameRate: { ideal: preset.fps, max: preset.fps } }); } catch {}
     for (const p of this.peers.values()) this.#tune(p);
     if (this.sfu?.pc) for (const s of this.sfu.pc.getSenders()) if (s.track === vt) tuneScreenSender(s, preset);
     this.#emit('change');
@@ -533,16 +577,21 @@ export class VoiceEngine extends EventTarget {
     const live = this.screen;
     const nv = fresh.getVideoTracks()[0];
     nv.contentHint = preset.content;
-    nv.addEventListener('ended', () => { if (this.screen === live && live.getVideoTracks()[0] === nv) this.stopScreen(); });
-    const oldV = live.getVideoTracks()[0];
+    if (this.pipe) {
+      nv.addEventListener('ended', () => { if (this.screen === live && live.source === fresh) this.stopScreen(); });
+      this.pipe.setSource(new MediaStream([nv]));
+    } else {
+      nv.addEventListener('ended', () => { if (this.screen === live && live.getVideoTracks()[0] === nv) this.stopScreen(); });
+    }
+    const oldV = this.pipe ? null : live.getVideoTracks()[0];
     const oldA = live.getAudioTracks()[0];
     const na = fresh.getAudioTracks()[0] || null;
     const senders = [...[...this.peers.values()].flatMap((p) => p.pc.getSenders()), ...(this.sfu?.pc?.getSenders() || [])];
     for (const s of senders) {
-      if (s.track === oldV) await s.replaceTrack(nv).catch(() => {});
+      if (oldV && s.track === oldV) await s.replaceTrack(nv).catch(() => {});
       else if (oldA && s.track === oldA) await s.replaceTrack(na).catch(() => {});
     }
-    live.removeTrack(oldV); live.addTrack(nv); oldV.stop();
+    if (oldV) { live.removeTrack(oldV); live.addTrack(nv); oldV.stop(); }
     if (oldA) { live.removeTrack(oldA); oldA.stop(); if (na) live.addTrack(na); }
     live.source?.getTracks().forEach((t) => t !== nv && t !== na && t.stop());
     live.source = fresh;
@@ -569,8 +618,12 @@ export class VoiceEngine extends EventTarget {
     try { await vt.applyConstraints({ frameRate: { ideal: preset.fps, max: preset.fps }, width: { max: preset.width }, height: { max: preset.height } }); } catch {}
     vt.addEventListener('ended', () => this.stopScreen());
     if (this.screen) this.stopScreen(true);
-    const gpu = this.settings.gpuLive === true ? asGpuEncodableTrack(vt) : vt;
-    const out = gpu === vt ? stream : new MediaStream([gpu, ...stream.getAudioTracks()]);
+    // GPU path when the PC has a hardware H.264 encoder (settings.liveGpu === false forces VP8/CPU).
+    const gpu = this.settings.liveGpu !== false && (await gpuH264Available(preset));
+    this.screenCodec = gpu ? 'H264' : 'VP8';
+    this.pipe = gpu ? makeCanvasPipe(new MediaStream([vt]), () => this.screenPreset) : null;
+    if (this.pipe) this.pipe.track.contentHint = preset.content;
+    const out = this.pipe ? new MediaStream([this.pipe.track, ...stream.getAudioTracks()]) : stream;
     out.source = stream; // original capture, stopped together
     this.screen = out;
     for (const p of this.peers.values()) this.#addStream(p, out, 'screen');
@@ -583,6 +636,7 @@ export class VoiceEngine extends EventTarget {
     if (!this.screen) return;
     const stream = this.screen;
     this.screen = null;
+    this.pipe?.stop(); this.pipe = null;
     stream.getTracks().forEach((t) => t.stop());
     stream.source?.getTracks().forEach((t) => t.stop());
     window.bando.boost?.(false);
@@ -756,7 +810,7 @@ export class VoiceEngine extends EventTarget {
         tr = p.pc.addTransceiver(track, { direction: 'sendonly', streams: [stream] });
       }
       p.senderStreams.set(tr.sender, kind);
-      if (track.kind === 'video') kind === 'screen' ? preferCodec(tr, 'video/' + (this.settings.liveCodec || 'VP8')) : preferH264(tr);
+      if (track.kind === 'video') kind === 'screen' ? this.#preferLive(tr) : preferH264(tr);
     }
     this.#tune(p);
   }

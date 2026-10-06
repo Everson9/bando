@@ -242,6 +242,11 @@ app.whenReady().then(async () => {
   console.log('VIEWER still watching:', JSON.stringify(await js(B, `const v = document.querySelector('#stage .tile video'); return v ? v.videoWidth + 'x' + v.videoHeight : null`)));
   const encs = `const out=[]; for (const p of window.__bando.engine.peers.values()) { const st = await p.pc.getStats(); st.forEach(s => { if (s.type==='outbound-rtp' && s.kind==='video') out.push(s.encoderImplementation + ' ' + s.frameWidth + 'x' + s.frameHeight + '@' + s.framesPerSecond + ' ' + (s.powerEfficientEncoder ? 'HW' : 'SW') + ' target=' + Math.round((s.targetBitrate||0)/1e5)/10 + 'Mbps limit=' + s.qualityLimitationReason); }); } return out;`;
   console.log('A encoders:', JSON.stringify(await js(A, encs)), 'B encoders:', JSON.stringify(await js(B, encs)));
+  const encNow = `let o = {}; for (const p of window.__bando.engine.peers.values()) (await p.pc.getStats()).forEach((s) => { if (s.type === 'outbound-rtp' && s.kind === 'video' && s.frameWidth >= 1000) o = { impl: s.encoderImplementation, fps: Math.round(s.framesPerSecond || 0), res: s.frameWidth + 'x' + s.frameHeight }; }); return o;`;
+  console.log('LIVE codec:', JSON.stringify(await js(A, `return window.__bando.engine.screenCodec`)), 'normal:', JSON.stringify(await js(A, encNow)));
+  A.minimize(); await wait(5000);
+  console.log('LIVE minimized:', JSON.stringify(await js(A, encNow)));
+  A.restore(); await wait(1000);
   console.log('raw outbound:', JSON.stringify(await js(A, `return await window.__bando.engine.outboundStats()`)));
 
   await js(B, `const t = document.querySelector('.tile [data-act="unwatch"]'); t.click();`);

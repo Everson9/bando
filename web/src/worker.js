@@ -734,6 +734,15 @@ export class Hub extends DurableObject {
           this.setAtt(ws, { voice: null });
           this.leftVoice(att.sid, old);
         }
+        // Same person can only be in one call once: drop stale sockets of this user (dead
+        // connections the server hasn't noticed yet would otherwise show up as a duplicate).
+        for (const s of this.sockets()) {
+          if (s.ws === ws || s.att.userId !== me.id || !s.att.voice) continue;
+          const room = s.att.voice.roomId;
+          this.setAtt(s.ws, { voice: null });
+          this.leftVoice(s.att.sid, room, 'leave');
+          this.send(s.ws, 'voice:kicked', { roomId: room, reason: null });
+        }
         const existing = this.voiceList(d.roomId);
         const st = d.state || {};
         this.setAtt(ws, { voice: { ver: this.att(ws).ver || null, roomId: d.roomId, muted: !!st.muted, deafened: !!st.deafened, serverMuted: !!a.guild?.voiceMutes?.[me.id], video: null, screen: null, joined: Date.now() } });

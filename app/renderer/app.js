@@ -370,7 +370,7 @@ function applyBootstrap(res) {
   S.online = new Set(res.online);
   S.guilds = new Map(res.guilds.map((g) => [g.id, g]));
   S.dms = new Map(res.dms.map((d) => [d.id, d]));
-  S.voice = res.voice || {};
+  S.voice = Object.fromEntries(Object.entries(res.voice || {}).map(([k, v]) => [k, dedupeVoice(v)]));
   S.minVersion = res.minVersion || '0.0.0';
   if (newer(S.minVersion, window.bando.version)) setTimeout(() => updatePrompt(true), 300);
   S.msgs.clear(); // refetch after reconnect so nothing is missed
@@ -470,7 +470,17 @@ net.on('typing', ({ channelId, userId }) => {
   mark('typing');
 });
 
-net.on('voice:update', ({ roomId, participants }) => {
+// A dropped socket the server hasn't noticed yet can leave the same person twice in a room.
+function dedupeVoice(list) {
+  const best = new Map();
+  for (const p of list) {
+    const cur = best.get(p.userId);
+    if (!cur || p.socketId === net.id || (cur.socketId !== net.id && (p.joined || 0) > (cur.joined || 0))) best.set(p.userId, p);
+  }
+  return list.filter((p) => best.get(p.userId) === p);
+}
+net.on('voice:update', ({ roomId, participants: raw }) => {
+  const participants = dedupeVoice(raw);
   const before = S.voice[roomId] || [];
   if (participants.length) S.voice[roomId] = participants; else delete S.voice[roomId];
   if (roomId === engine.roomId) {
