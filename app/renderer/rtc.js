@@ -1,5 +1,5 @@
 // Voice/video engine: full-mesh WebRTC with "perfect negotiation".
-// Screen share is tuned for 1080p60: H.264 first (GPU encoder on most PCs), high start bitrate,
+// Screen share is tuned for 720p60 by default (see SCREEN_PRESETS): H.264 first (GPU encoder on most PCs), high start bitrate,
 // framerate-preserving degradation. Mesh means the sharer encodes once per viewer, which is fine
 // for a group of friends (up to ~6 people).
 
@@ -8,15 +8,17 @@ import { SfuClient } from './sfu.js';
 
 const DEFAULT_ICE = [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }];
 
-// bitrate = ceiling, floor = what congestion control may never go below while live ("modo
-// estável"). The group is on wired 250Mb+ links, so holding 7+ Mbps beats WebRTC's timid default
-// that collapses to ~1 Mbps on a motion spike and then crawls back up.
+// bitrate = ceiling, floor = what congestion control may never go below while live.
+// 2026-10-06: 1080p60 at 12 Mbps with a 7 Mbps floor ran at ~10 fps with 3-4 friends in the call
+// (12 Mbps per direct viewer saturates home uploads, and a high floor makes the encoder drop
+// frames instead of bitrate). Now 720p by default, a low floor so it can back off and keep the
+// frame rate, and from the 2nd viewer on the live goes through the SFU (one upload in total).
 export const SCREEN_PRESETS = {
-  '720p60': { label: '720p · 60fps', hint: 'Internet fraca', width: 1280, height: 720, fps: 60, bitrate: 6_000_000, floor: 3_000_000, content: 'motion' },
-  '1080p60': { label: '1080p · 60fps', hint: 'Jogo, vídeo — padrão', width: 1920, height: 1080, fps: 60, bitrate: 12_000_000, floor: 7_000_000, content: 'motion' },
-  '1080p30': { label: '1080p · 30fps', hint: 'Texto, código, slides', width: 1920, height: 1080, fps: 30, bitrate: 8_000_000, floor: 4_000_000, content: 'detail' },
-  '1440p60': { label: '1440p · 60fps', hint: 'Fonte, rede boa', width: 2560, height: 1440, fps: 60, bitrate: 18_000_000, floor: 10_000_000, content: 'motion' },
+  '720p60': { label: '720p · 60fps', hint: 'Jogo, vídeo — padrão', width: 1280, height: 720, fps: 60, bitrate: 4_500_000, floor: 1_500_000, content: 'motion' },
+  '720p30': { label: '720p · 30fps', hint: 'Internet fraca', width: 1280, height: 720, fps: 30, bitrate: 2_500_000, floor: 800_000, content: 'motion' },
+  '1080p30': { label: '1080p · 30fps', hint: 'Texto, código, slides', width: 1920, height: 1080, fps: 30, bitrate: 6_000_000, floor: 2_500_000, content: 'detail' },
 };
+export const DEFAULT_PRESET = '720p60';
 
 const CAMERA = { width: 1280, height: 720, fps: 30, bitrate: 1_800_000 };
 
@@ -241,7 +243,7 @@ export class VoiceEngine extends EventTarget {
     this.mic = null;
     this.cam = null;
     this.screen = null;
-    this.screenPreset = SCREEN_PRESETS['1080p60'];
+    this.screenPreset = SCREEN_PRESETS[DEFAULT_PRESET];
     this.muted = false;
     this.deafened = false;
     this.settings = { inputId: '', outputId: '', noise: 'ai', gate: true, gateDb: -50, volumes: {}, streamVolumes: {} };
@@ -670,11 +672,11 @@ export class VoiceEngine extends EventTarget {
   }
 
   static makePreset(presetKey, mbps, priority) {
-    let preset = SCREEN_PRESETS[presetKey] || SCREEN_PRESETS['1080p60'];
+    let preset = SCREEN_PRESETS[presetKey] || SCREEN_PRESETS[DEFAULT_PRESET];
     if (priority === 'res') preset = { ...preset, keep: 'resolution' };
     if (priority === 'fps') preset = { ...preset, keep: 'framerate' };
-    if (mbps > 0) preset = { ...preset, bitrate: Math.round(mbps * 1e6), floor: Math.round(mbps * 0.6e6) };
-    return { ...preset, key: presetKey, mbps, priority };
+    if (mbps > 0) preset = { ...preset, bitrate: Math.round(mbps * 1e6), floor: Math.round(mbps * 0.35e6) };
+    return { ...preset, key: SCREEN_PRESETS[presetKey] ? presetKey : DEFAULT_PRESET, mbps, priority };
   }
 
   #preferLive(tr) { return this.screenCodec === 'H264' ? preferH264(tr) : preferCodec(tr, 'video/VP8'); }
@@ -879,6 +881,7 @@ export class VoiceEngine extends EventTarget {
       streams: new Map(), audioEls: new Map(), senderStreams: new Map(), recvByStream: new Map(),
     };
     this.peers.set(socketId, p);
+    this.#retuneCams();
     const send = (data) => this.socket.emit('rtc:signal', { to: p.socketId, data }); // p.socketId: changes on re-key
 
     pc.onicecandidate = ({ candidate }) => candidate && send({ candidate });
@@ -1008,7 +1011,7 @@ export class VoiceEngine extends EventTarget {
     }
     for (const [id, set] of p.recvByStream) if (this.screenIds.has(id)) for (const tr of set) if (tr.mid) mids.add(tr.mid);
     const ids = new Set([this.screen?.id, ...this.screenIds].filter(Boolean));
-    const preset = this.screen ? this.screenPreset : SCREEN_PRESETS['1080p60'];
+    const preset = this.screen ? this.screenPreset : SCREEN_PRESETS[DEFAULT_PRESET];
     return mungeSdp(sdp, (mid, msid) => mids.has(mid) || ids.has(msid), preset);
   }
 
@@ -1023,7 +1026,11 @@ export class VoiceEngine extends EventTarget {
         if (kind === 'screen' && sender.track.kind === 'video') {
           applyScreenParams(params, this.screenPreset);
         } else if (kind === 'cam') {
-          enc.maxBitrate = CAMERA.bitrate;
+          // The camera goes out once per friend (mesh): lighter as the call grows, so it doesn't
+          // eat the upload and the encoder the live and the voice need.
+          const n = this.peers.size;
+          enc.maxBitrate = n <= 1 ? CAMERA.bitrate : n === 2 ? 1_200_000 : 700_000;
+          enc.scaleResolutionDownBy = n >= 3 ? 1.5 : 1; // 720p -> 480p
           enc.maxFramerate = CAMERA.fps;
           params.degradationPreference = 'balanced';
         } else if (sender.track.kind === 'audio') {
@@ -1088,6 +1095,13 @@ export class VoiceEngine extends EventTarget {
     }
   }
 
+  // Call size changed: camera quality follows (see #tune).
+  #retuneCams() {
+    if (!this.cam) return;
+    clearTimeout(this.camTune);
+    this.camTune = setTimeout(() => { for (const p of this.peers.values()) this.#tune(p); }, 500);
+  }
+
   #rebuild(socketId) {
     const old = this.peers.get(socketId);
     if (!old) return;
@@ -1104,6 +1118,7 @@ export class VoiceEngine extends EventTarget {
     for (const el of p.audioEls.values()) { this.#level(el, null, 0); el.srcObject = null; }
     p.pc.close();
     this.peers.delete(socketId);
+    this.#retuneCams();
     this.meters.delete(socketId);
     this.speaking.delete(socketId);
     this.#emit('change');

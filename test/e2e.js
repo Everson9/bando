@@ -350,11 +350,11 @@ app.whenReady().then(async () => {
   await wait(4000);
   await shot(A, '06-call-camera.png');
 
-  // screen share from A at 1080p60
+  // screen share from A at the default preset
   await js(A, `${click('[data-screen]')}`);
   await wait(1500);
   await shot(A, '07-picker.png');
-  await js(A, `document.querySelector('[data-p="${process.env.PRESET || '1080p60'}"]').click(); document.querySelector('[data-go]').click();`);
+  await js(A, `document.querySelector('[data-p="${process.env.PRESET || '720p60'}"]').click(); document.querySelector('[data-go]').click();`);
   await wait(5000);
   await shot(B, '08a-viewer-card.png');
   const outBefore = await js(A, `let n=0; for (const p of window.__bando.engine.peers.values()) { const st = await p.pc.getStats(); st.forEach(s => { if (s.type==='outbound-rtp' && s.kind==='video' && s.frameWidth >= 1280) n += s.framesEncoded || 0; }); } return n;`);
@@ -385,7 +385,7 @@ app.whenReady().then(async () => {
   await wait(1500);
   await shot(A, '09b-live-panel.png');
   console.log('LIVE panel:', JSON.stringify(await js(A, `return { stillLive: !!window.__bando.engine.screen, hasStop: !!document.querySelector('[data-stop]') }`)));
-  await js(A, `document.querySelector('[data-p="720p60"]').click(); document.querySelector('[data-go]').click();`);
+  await js(A, `document.querySelector('[data-p="720p30"]').click(); document.querySelector('[data-go]').click();`);
   await wait(2500);
   console.log('LIVE retune:', JSON.stringify(await js(A, `const s = window.__bando.engine.screen?.getVideoTracks()[0]?.getSettings(); return { live: !!window.__bando.engine.screen, h: s?.height, preset: window.__bando.engine.screenPreset.key }`)));
   console.log('LIVE switch source:', JSON.stringify(await js(A, `const e = window.__bando.engine; await e.switchScreen(e.screenSourceId, false); await new Promise((r) => setTimeout(r, 2500)); let fe = 0; for (const p of e.peers.values()) (await p.pc.getStats()).forEach((s) => { if (s.type === 'outbound-rtp' && s.kind === 'video' && s.frameWidth >= 1000) fe = s.framesEncoded; }); return { live: !!e.screen, framesEncoded: fe };`)));

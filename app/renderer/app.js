@@ -1,5 +1,5 @@
 import { Net } from './net.js';
-import { VoiceEngine, SCREEN_PRESETS } from './rtc.js';
+import { VoiceEngine, SCREEN_PRESETS, DEFAULT_PRESET } from './rtc.js';
 import * as e2e from './e2e.js';
 
 const DEFAULT_SERVER = 'https://bando.ej061222.workers.dev';
@@ -122,7 +122,9 @@ engine.sfuApi = async (op, sessionId, body) => (await fetch(S.server + '/api/sfu
   body: JSON.stringify({ op, sessionId, body }),
 })).json();
 // How many friends watch a live directly (P2P) before new viewers go through the SFU.
-const P2P_VIEWERS = LS.get('p2pViewers', 3);
+// Only the first viewer watches directly; from the 2nd on, the SFU: each direct viewer is one more
+// encode on the sharer's PC and one more full upload, which is what sank the live to ~10 fps.
+const P2P_VIEWERS = LS.get('p2pViewers', 1);
 engine.muted = LS.get('muted', false);
 engine.deafened = LS.get('deafened', false);
 const saveVoiceSettings = () => LS.set('voice', engine.settings);
@@ -2800,7 +2802,8 @@ async function openScreenPicker() {
   try { sources = await window.bando.screenSources(); } catch { return toast('Não consegui listar as telas', true); }
   let chosen = live && sources.some((s) => s.id === engine.screenSourceId) ? engine.screenSourceId : sources.find((s) => s.kind === 'screen')?.id;
   let kind = sources.find((s) => s.id === chosen)?.kind || 'screen';
-  let preset = live ? engine.screenPreset.key || LS.get('preset', '1080p60') : LS.get('preset', '1080p60');
+  let preset = live ? engine.screenPreset.key || LS.get('preset', DEFAULT_PRESET) : LS.get('preset', DEFAULT_PRESET);
+  if (!SCREEN_PRESETS[preset]) preset = DEFAULT_PRESET; // 1080p60 / 1440p60 saved by older versions
   let audio = live ? engine.screen.getAudioTracks().length > 0 : LS.get('shareAudio', false);
   let mbps = LS.get('liveMbps', {}); // per-preset override
   let priority = LS.get('livePriority', 'fps');
@@ -2841,7 +2844,7 @@ async function openScreenPicker() {
     $$('[data-prio]', m.el).forEach((b) => b.classList.toggle('on', b.dataset.prio === priority));
     const cur = mbps[preset] || SCREEN_PRESETS[preset].bitrate / 1e6;
     $('[data-mbps]', m.el).value = cur;
-    $('[data-mbps-val]', m.el).textContent = `${cur} Mbps · nunca abaixo de ${Math.round(cur * 0.6)}`;
+    $('[data-mbps-val]', m.el).textContent = `até ${cur} Mbps · se a internet apertar, baixa até ${Math.round(cur * 0.35 * 10) / 10} pra manter o fps`;
     $('[data-audio]', m.el)?.classList.toggle('on', audio);
   };
   $$('[data-k]', m.el).forEach((b) => (b.onclick = () => { kind = b.dataset.k; if (!sources.some((s) => s.id === chosen && s.kind === kind)) chosen = sources.find((s) => s.kind === kind)?.id; draw(); }));
@@ -3267,9 +3270,9 @@ function tabPerf(body) {
     </div>
     <div class="row between"><div><b>Prévia da minha tela</b><br><small class="muted">Desligar economiza GPU enquanto você transmite.</small></div><button class="toggle ${S.selfPreview ? 'on' : ''}" data-prev aria-label="Prévia da minha tela"></button></div>
     <ul class="tips">
-      <li><b>Modo estável:</b> 1080p60 fica entre 7 e 12 Mbps e não despenca em movimento rápido. A banda se ajusta na hora de transmitir.</li>
-      <li>Se o selo da sua live mostrar <b>"limitado: CPU"</b>, use 720p60. Se mostrar <b>"limitado: internet"</b>, baixe a banda.</li>
-      <li>Em call, cada pessoa que assiste puxa um envio seu: até ~5 pessoas vai liso numa internet de 50 Mbps de upload.</li>
+      <li><b>720p60 é o padrão:</b> até 4,5 Mbps. Se a internet apertar, ele perde um pouco de nitidez e mantém o fps.</li>
+      <li>Se o selo da sua live mostrar <b>"limitado: CPU"</b>, use 720p30. Se mostrar <b>"limitado: internet"</b>, baixe a banda.</li>
+      <li>Do 2º amigo assistindo em diante, a live passa pelo servidor: seu PC manda uma cópia só, não importa quantos assistam.</li>
       <li>Sem React, sem anúncio, sem loja: o app é HTML puro numa janela só.</li>
     </ul>`;
   $('[data-prev]', body).onclick = (e) => {

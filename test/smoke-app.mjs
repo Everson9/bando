@@ -1,0 +1,77 @@
+// Opens the REAL app (dev `electron .` or a packaged build) with a test profile, drives it over the
+// Chrome DevTools Protocol and checks it works end to end against a local "wrangler dev":
+// window loads, sign-up, DM key made, shortcuts module, no page errors.
+// Run (Node 22+): SERVER=http://localhost:8799 node test/smoke-app.mjs [path to app binary]
+// Without a binary it runs `electron .` from the repo.
+import { spawn } from 'node:child_process';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const SERVER = process.env.SERVER || 'http://localhost:8799';
+const PORT = 9333 + Math.floor(Math.random() * 500);
+const bin = process.argv[2];
+const args = ['--perfil=smoke' + Date.now().toString(36), `--remote-debugging-port=${PORT}`];
+const env = { ...process.env };
+delete env.ELECTRON_RUN_AS_NODE;
+const child = bin
+  ? spawn(bin, args, { env, stdio: 'ignore' })
+  : spawn(process.platform === 'win32' ? 'npx.cmd' : 'npx', ['electron', '.', ...args], { cwd: root, env, stdio: 'ignore', shell: process.platform === 'win32' });
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+let fails = 0;
+const ok = (c, label, extra = '') => { console.log((c ? 'PASS ' : 'FAIL ') + label + (extra ? '  ' + extra : '')); if (!c) fails++; };
+const done = (code) => { try { child.kill('SIGKILL'); } catch {} if (process.platform === 'win32' && child.pid) spawn('taskkill', ['/PID', String(child.pid), '/T', '/F']); setTimeout(() => process.exit(code), 500); };
+
+let page;
+for (let i = 0; i < 60 && !page; i++) {
+  await wait(1000);
+  try { page = (await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()).find((t) => t.type === 'page' && /index\.html/.test(t.url)); } catch {}
+}
+ok(!!page, 'o app abriu a janela principal');
+if (!page) done(1);
+
+const ws = new WebSocket(page.webSocketDebuggerUrl);
+await new Promise((r) => (ws.onopen = r));
+let id = 0;
+const pending = new Map();
+const errors = [];
+ws.onmessage = (e) => {
+  const m = JSON.parse(e.data);
+  if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); }
+  if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails?.exception?.description || m.params.exceptionDetails?.text);
+  if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') errors.push(m.params.args.map((a) => a.value ?? a.description).join(' '));
+};
+const send = (method, params = {}) => new Promise((r) => { const n = ++id; pending.set(n, r); ws.send(JSON.stringify({ id: n, method, params })); });
+const run = async (expr) => {
+  const r = await send('Runtime.evaluate', { expression: `(async () => { ${expr} })()`, awaitPromise: true, returnByValue: true });
+  if (r.result?.exceptionDetails) throw new Error(r.result.exceptionDetails.exception?.description || 'eval failed');
+  return r.result?.result?.value;
+};
+await send('Runtime.enable');
+
+try {
+  ok(await run(`return !!document.querySelector('#auth-form')`), 'tela de entrada carregou');
+  const info = await run(`return { platform: window.bando.platform, version: window.bando.version }`);
+  console.log('INFO', JSON.stringify(info));
+  await run(`localStorage.setItem('bando.server', JSON.stringify(${JSON.stringify(SERVER)})); location.reload(); return 1`).catch(() => {});
+  await wait(4000);
+  const user = 'smk_' + Date.now().toString(36).slice(-6);
+  await run(`const t = (s, v) => { const el = document.querySelector(s); el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); };
+    t('[name=name]', 'Smoke'); t('[name=username]', '${user}'); t('[name=password]', 'senha-smoke-1');
+    document.querySelector('[name=terms]').checked = true; document.querySelector('#auth-form').requestSubmit(); return 1`);
+  await wait(5000);
+  const me = await run(`return window.__bando?.S?.me || null`);
+  ok(me?.username === user, 'criou a conta e entrou');
+  ok(!!me?.pub, 'gerou a chave das conversas protegidas');
+  const hk = await run(`try { return await window.bando.hotkeys.status(); } catch (e) { return { error: String(e) }; }`);
+  ok(hk && !hk.error, 'módulo de atalhos (nativo) respondeu', JSON.stringify(hk).slice(0, 160));
+  const devs = await run(`const d = await navigator.mediaDevices.enumerateDevices(); return d.length`);
+  ok(typeof devs === 'number', 'consegue listar microfone/câmera', String(devs));
+  ok(await run(`return !!document.querySelector('#rail') && !document.querySelector('#app').hidden`), 'tela principal aberta');
+} catch (e) {
+  ok(false, 'roteiro do teste', String(e).slice(0, 200));
+}
+const real = errors.filter((e) => e && !/hotkeys:status|favicon|ERR_CONNECTION_REFUSED/.test(e));
+ok(real.length === 0, 'sem erros na página', real.slice(0, 3).join(' | ').slice(0, 300));
+console.log(fails ? `\n${fails} FALHA(S)` : '\nTUDO OK');
+done(fails ? 1 : 0);

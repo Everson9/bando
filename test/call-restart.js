@@ -1,6 +1,6 @@
 // Three friends in a call while the server restarts (a deploy) or one of them loses the server
 // link for longer than the 20 s grace: everyone must keep hearing everyone.
-// Needs a local "wrangler dev" on :8799 started by this script (it restarts it). Windows only.
+// Starts (and restarts) its own local "wrangler dev" on :8799. Windows and macOS.
 // Run: npx electron test/call-restart.js
 const { app, BrowserWindow, session, ipcMain } = require('electron');
 const path = require('path');
@@ -21,15 +21,23 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 let fails = 0;
 const ok = (c, label, extra = '') => { console.log((c ? 'PASS ' : 'FAIL ') + label + (extra ? '  ' + extra : '')); if (!c) fails++; };
 
+// The test owns a local "wrangler dev" on :8799 and restarts it (like a deploy). Windows and macOS.
+const WIN = process.platform === 'win32';
 function serverPids() {
-  try { return [...new Set(execSync('netstat -ano').toString().split('\n').filter((l) => /:8799\s.*LISTENING/.test(l)).map((l) => l.trim().split(/\s+/).pop()))]; } catch { return []; }
+  try {
+    if (WIN) return [...new Set(execSync('netstat -ano').toString().split('\n').filter((l) => /:8799\s.*LISTENING/.test(l)).map((l) => l.trim().split(/\s+/).pop()))];
+    return execSync('lsof -ti tcp:8799 -sTCP:LISTEN').toString().split(/\s+/).filter(Boolean);
+  } catch { return []; }
 }
 async function startServer() {
-  spawn('npx', ['wrangler', 'dev', '--port', '8799', '--compatibility-date', '2026-06-24', '--persist-to', PERSIST], { cwd: path.join(__dirname, '..', 'web'), shell: true, stdio: 'ignore', env: { ...process.env, ELECTRON_RUN_AS_NODE: '' } });
-  for (let i = 0; i < 60; i++) { await wait(1000); try { if ((await fetch(SERVER + '/')).ok) return; } catch {} }
+  spawn('npx', ['wrangler', 'dev', '--port', '8799', '--compatibility-date', '2026-06-24', '--persist-to', PERSIST], { cwd: path.join(__dirname, '..', 'web'), shell: true, stdio: 'ignore', detached: !WIN, env: { ...process.env, ELECTRON_RUN_AS_NODE: '' } }).unref();
+  for (let i = 0; i < 90; i++) { await wait(1000); try { if ((await fetch(SERVER + '/')).ok) return; } catch {} }
   throw new Error('server did not start');
 }
-function stopServer() { for (const p of serverPids()) try { execSync(`taskkill /PID ${p} /T /F`, { stdio: 'ignore' }); } catch {} }
+function stopServer() {
+  for (const p of serverPids()) try { if (WIN) execSync(`taskkill /PID ${p} /T /F`, { stdio: 'ignore' }); else process.kill(+p, 'SIGKILL'); } catch {}
+  if (!WIN) try { execSync('pkill -9 -f workerd', { stdio: 'ignore' }); } catch {}
+}
 
 function mk(name, x) {
   const ses = session.fromPartition('restart-' + name + Date.now());
@@ -64,6 +72,21 @@ async function hearing(wins, label) {
   });
   if (fails && process.env.VERBOSE) for (let i = 0; i < wins.length; i++) console.log('DIAG', names[i], JSON.stringify(await js(wins[i], DIAG)));
 }
+// Each friend's camera: video frames decoded during 4 s, per link.
+const VIDEO = `const e = window.__bando.engine; const out = {};
+  for (const p of e.peers.values()) { let f = 0; (await p.pc.getStats()).forEach((s) => { if (s.type === 'inbound-rtp' && s.kind === 'video') f += s.framesDecoded || 0; }); out[window.__bando.S.users.get(p.userId)?.name] = f; }
+  return out;`;
+async function seeing(wins, label) {
+  const names = ['Ana', 'Beto', 'Caio'];
+  const before = await Promise.all(wins.map((w) => js(w, VIDEO)));
+  await wait(4000);
+  const after = await Promise.all(wins.map((w) => js(w, VIDEO)));
+  wins.forEach((_, i) => {
+    const got = names.filter((_, j) => j !== i).map((n) => ({ n, frames: (after[i][n] || 0) - (before[i][n] || 0) }));
+    ok(got.every((g) => g.frames > 20), `${label}: ${names[i]} vê a câmera dos outros dois`, JSON.stringify(got));
+  });
+  if (fails && process.env.VERBOSE) for (let i = 0; i < wins.length; i++) console.log('DIAG', names[i], JSON.stringify(await js(wins[i], DIAG)));
+}
 const DIAG = `const e = window.__bando.engine; const out = [];
   for (const p of e.peers.values()) { let outB = 0, inB = 0; const lc = [], rc = []; (await p.pc.getStats()).forEach((s) => { if (s.type === 'outbound-rtp' && s.kind === 'audio') outB += s.bytesSent; if (s.type === 'inbound-rtp' && s.kind === 'audio') inB += s.bytesReceived; if (s.type === 'local-candidate') lc.push(s.candidateType + ':' + (s.address || '').slice(0, 14)); if (s.type === 'remote-candidate') rc.push(s.candidateType + ':' + (s.address || '').slice(0, 14)); });
     out.push({ to: window.__bando.S.users.get(p.userId)?.name, polite: p.polite, sig: p.pc.signalingState, ice: p.pc.iceConnectionState, gather: p.pc.iceGatheringState, lc, rc, early: p.earlyCands?.length, outB, inB,
@@ -93,7 +116,19 @@ app.whenReady().then(async () => {
   for (const w of W) { await js(w, `await window.__bando.engine.join(${JSON.stringify(room)}); return 1`); await wait(1500); }
   await wait(25000); // room for the stuck-link watchdog (12 s) to rebuild
   await hearing(W, 'antes');
-  if (process.env.QUICK) { stopServer(); app.exit(fails ? 1 : 0); return; }
+
+  if (process.env.CAM) {
+    // Everyone turns the camera on at the same moment (renegotiations collide): each one must
+    // receive the other two cameras, frames moving.
+    for (let round = 1; round <= 2; round++) {
+      await Promise.all(W.map((w) => js(w, `await window.__bando.engine.startCamera(); return 1`)));
+      await wait(15000);
+      await seeing(W, `câmeras ligadas juntas (vez ${round})`);
+      await Promise.all(W.map((w) => js(w, `window.__bando.engine.stopCamera(); return 1`)));
+      await wait(4000);
+    }
+  }
+  if (process.env.QUICK || process.env.CAM) { stopServer(); console.log(fails ? `\n${fails} FALHA(S)` : '\nTUDO OK'); app.exit(fails ? 1 : 0); return; }
 
   console.log('-- servidor reinicia (como um deploy)');
   stopServer(); await wait(3000); await startServer();
