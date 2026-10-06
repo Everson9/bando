@@ -1,5 +1,12 @@
 # STATE
 
+## Lote 0.2.21 pronto, NÃO publicado (2026-10-06 noite) — publicar servidor + app juntos, sem ninguém em call
+- **Ordem obrigatória:** `wrangler deploy` (servidor novo aceita app velho) → esperar o DO trocar (~5 min; `music:shuffle` deixa de dar "evento desconhecido") → tag v0.2.21 → CI → publicar. App 0.2.21 com servidor velho NÃO loga (manda `auth`, não a senha).
+- **Call (bug antigo, existia na 0.2.19):** com 3+ pessoas, um par às vezes nunca conectava ("não escuto fulano"). Causas: oferta durante resposta pendente descartada; candidatos ICE cedo jogados fora; os dois ofereciam juntos e o Chromium ficava sem endereço. Correções em rtc.js + vigias (re-oferta 6 s, reconstrução 12 s). `test/call-restart.js` (3 apps, reinício do servidor, um sem servidor 35 s): antes ~1/2 falhava, depois 10/10 rápidos e 3/3 completos.
+- **DM ponta a ponta** (plano `.specs/planos/e2e-dm.md`): senha não vai mais pro servidor (`auth` = PBKDF2), chave ECDH por conta embrulhada pela senha, texto e anexos selados. Conta antiga migra no 1º login. `test/e2e-dm.js` 15/15; migração testada com conta no formato antigo (17/17).
+- **Rádio** (servidor já publicado): Spotify (música/álbum/playlist/artista → toca do YouTube), playlist do YouTube (o app lê pela internet do usuário quando o YouTube barra a Cloudflare — só com o app 0.2.21), embaralhar, limpar fila, fila 100.
+- Incidente: 4 deploys em 40 min derrubaram a call da turma → regra na memória: deploy só em lote e sem ninguém em call.
+
 ## 0.2.20 — segurança + LGPD (2026-10-06 tarde)
 - Servidor publicado (~17h40; o DO só trocou pro código novo ~5 min depois do deploy — conferir com `curl /api/export` = 401, não 426).
 - Login vence com 60 dias sem uso (`sessions.created` = último uso). Trocar senha e "Sair dos outros PCs" (`auth:logout-others`) derrubam os outros logins (evento `auth:ended`).
