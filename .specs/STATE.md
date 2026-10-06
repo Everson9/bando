@@ -1,13 +1,17 @@
 # STATE
 
-## Corrida da noite 2026-10-06 (dono dormindo, /loop) — no main, ainda NÃO publicado como versão
+## Corrida da noite 2026-10-06 (dono dormindo, /loop) → v0.2.9
+- Servidor + site publicados (~03h40). Versão 0.2.9: tag `v0.2.9` → CI gera Win+Mac; publicar com `scripts/publicar.js` depois de baixar os artefatos (`gh run download -R Everson9/bando`).
+- **Bug de call corrigido (existia desde a v0.2.5):** depois de reconectar ao servidor, o app derrubava em 20 s os amigos que não tinham caído (timer de "órfão" nunca limpo) e os dois lados podiam travar renegociando ("order of m-lines"), live não chegava. Agora limpa o timer, recalcula polite e, se a oferta não encaixa, recria a conexão. e2e checa 23 s depois.
+- Live GPU lê os quadros direto da captura (MediaStreamTrackProcessor → canvas → `requestFrame`), sem `<video>` escondido. Banco `test/live-bench.js` (sem servidor): 58 fps vs 55-57 do caminho antigo vs 49 do OpenH264 cru, em 1080p60 neste PC. `jitterBufferTarget` testado: trava o vídeo (0 fps) → não usar.
 - Live: canvas manda 1 quadro por quadro capturado (`captureStream(0)` + `requestFrame`) em vez de reamostrar a 60 Hz (tirava/repetia quadro = engasgo).
 - Atalhos globais Ctrl+Shift+M/D (funcionam com o jogo na frente, só durante call; liga/desliga em Voz).
 - Volume de amigo até 200% (GainNode acima de 100%).
 - Visual: bandos viraram abas no topo; salas de voz em cartões no alto da coluna; Galera mostra em que sala cada um está (DESIGN.md → Composição).
 - "Chamar a galera" (sino no painel de voz, ou /chamar): avisa quem está online e fora da call.
-- Servidor (código, falta publicar): upload sem tamanho recusado, 500 MB/dia por conta, editar msg exige acesso, `voice:summon`.
-- e2e: usa as mesmas flags do app (caminho GPU testado), aceita `SERVER=http://localhost:8799` (wrangler dev com `--compatibility-date 2026-06-24`).
+- Servidor (publicado): upload sem tamanho recusado, 500 MB/dia por conta, editar msg exige acesso, `voice:summon`, e a limpeza de socket velho com 'drop' (5f8afc4).
+- e2e: usa as mesmas flags do app (caminho GPU testado), aceita `SERVER=http://localhost:8799` (wrangler dev com `--compatibility-date 2026-06-24`; se der "conn new", tem dois workerd na mesma porta → matar por PID e subir de novo). Cobre também trocar a fonte da live e chamar a galera.
+- Stitch MCP: respondeu (projeto criado) mas `generate_screen_from_text` deu timeout 2x sem gerar tela. Redesign feito na mão.
 
 ## Onde parei (2026-10-06 ~06h)
 - v0.2.8 (Win+Mac): bandeja (X esconde, clique direito → Sair), som do PC exclui o próprio app no Win11 (`loopbackWithoutChrome`; Win10 não suporta → aviso), sem filtros de voz no som da live, canvas resiste a perda de contexto, fallback sem som se a captura de áudio falhar (caminho Win11 não testado aqui).
@@ -18,6 +22,7 @@
 - Atualiza ao abrir (splash) — caminho "tem versão nova" ainda não visto rodando de verdade.
 
 ## Próximo passo
+0. Dono: abrir o app (deve aparecer "Atualizando pra versão 0.2.9…") e dar feedback do visual novo (abas no topo, salas em cartão) e da live em jogo.
 1. Na próxima versão: conferir o splash "Atualizando…" ao abrir.
 2. Feedback da live em jogo na v0.2.6 (selo deve mostrar GPU).
 3. Domínio → e-mail.
@@ -27,7 +32,7 @@
 - Backend Cloudflare único DO "main" (cabe algumas centenas ativos/dia no free). Escalar = 1 DO por bando + SFU.
 - Voz/live P2P mesh: voz ~8-10/call, live 1080p60 ~4-5 assistindo.
 - Live só recebe quem clica "Assistir" (transceiver inactive = sender nem codifica).
-- Encoder: câmera vai pra GPU (MediaFoundation); tela fica em OpenH264 (Chromium força SW pra screenshare mesmo com flag).
+- Encoder: câmera vai pra GPU (MediaFoundation). Captura de tela crua o Chromium força pra SW; por isso a live passa por canvas (trilha de canvas pega a GPU). Sem GPU: VP8.
 - Ruído: RNNoise (worklet) + noise gate; Opus com FEC.
 - Mac sem assinatura: sem auto-update (aviso + link). Assinar = US$99/ano (registrado em investimentos).
 - Build local Windows precisa do winCodeSign pré-extraído sem darwin (symlink sem privilégio); no CI não.
