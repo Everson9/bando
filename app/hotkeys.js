@@ -137,7 +137,9 @@ function createHotkeys({ ipcMain, globalShortcut, systemPreferences, platform, s
     if (!running) finish(null);
   }));
   ipcMain.handle('hotkeys:cancel', () => finish(null));
-  ipcMain.handle('hotkeys:status', () => ({ available: !needsPermission() && !!ensureLib(), permission: needsPermission(), error: hookError }));
+  ipcMain.handle('hotkeys:status', () => ({ available: !needsPermission() && !!ensureLib(), permission: needsPermission(), error: hookError, codes: lib?.UiohookKey || null }));
+  ipcMain.handle('hotkeys:label', (_, b) => (b && (Number.isInteger(b.k) || Number.isInteger(b.m)) ? label(b) : ''));
+  ipcMain.on('hotkeys:log', (_, s) => log('window ' + String(s).slice(0, 120)));
   ipcMain.handle('hotkeys:permission', () => platform === 'darwin' && systemPreferences.isTrustedAccessibilityClient(true));
 
   return {

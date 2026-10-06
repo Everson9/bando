@@ -14,6 +14,8 @@ contextBridge.exposeInMainWorld('bando', {
     cancel: () => ipcRenderer.invoke('hotkeys:cancel'),
     status: () => ipcRenderer.invoke('hotkeys:status'),
     permission: () => ipcRenderer.invoke('hotkeys:permission'),
+    label: (b) => ipcRenderer.invoke('hotkeys:label', b),
+    log: (s) => ipcRenderer.send('hotkeys:log', s),
     on: (fn) => ipcRenderer.on('hotkey', (_, ev) => fn(ev)),
   },
   audioExcludable: () => ipcRenderer.invoke('audio:excludable'),

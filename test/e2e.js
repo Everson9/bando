@@ -41,7 +41,7 @@ const hotkeys = require('../app/hotkeys').createHotkeys({
   ipcMain: { on: (ch, fn) => ipcMain.on(ch, onlyA(fn)), handle: (ch, fn) => ipcMain.handle(ch, onlyA(fn)) },
   globalShortcut: require('electron').globalShortcut, systemPreferences: null, platform: 'win32',
   send: (ev) => global.__A?.webContents.send('hotkey', ev),
-  loadHook: () => ({ uIOhook: { on() {}, start() {}, stop() {} }, UiohookKey: { M: 50, D: 32, V: 47 } }),
+  loadHook: () => ({ uIOhook: { on() {}, start() {}, stop() {} }, UiohookKey: require('uiohook-napi').UiohookKey }),
 });
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -172,6 +172,26 @@ app.whenReady().then(async () => {
   hotkeys.inject('mouse', { button: 4, down: false });
   await js(A, `window.__bando.engine.setMuted(false); window.__bando.engine.setInputMode('voice'); return 1`);
   console.log('PTT mic [idle, held, released+80ms, released+380ms, held-but-muted]:', JSON.stringify(ptt), '(want false,true,true,false,false)');
+  // Bando window focused: the system listener may miss keys, the window's own key events must work.
+  const key = (type, code, mods = {}) => `document.dispatchEvent(new KeyboardEvent('${type}', { code: '${code}', bubbles: true, cancelable: true, ...${JSON.stringify(mods)} }));`;
+  await js(A, `localStorage.setItem('bando.hotkeys', JSON.stringify({ ...JSON.parse(localStorage.getItem('bando.hotkeys') || '{}'), mute: { k: 3640, label: 'Alt Gr' } })); return 1`);
+  const m0 = await js(A, 'return window.__bando.engine.muted');
+  await js(A, key('keydown', 'ControlLeft', { ctrlKey: true }) + key('keydown', 'AltRight', { ctrlKey: true, altKey: true }) + key('keyup', 'ControlLeft', { altKey: true }) + key('keyup', 'AltRight') + ' return 1');
+  hotkeys.inject('key', { keycode: 3640, ctrlKey: true, altKey: true, down: true }); hotkeys.inject('key', { keycode: 3640, down: false }); // same press seen by the listener too
+  await wait(300);
+  const m1 = await js(A, 'return window.__bando.engine.muted');
+  await wait(300);
+  const m2 = await js(A, 'return window.__bando.engine.muted');
+  console.log('WINDOW AltGr mute: before', m0, 'after window press + same press from listener', m1, '(want', !m0, ')');
+  await js(A, `if (window.__bando.engine.muted) window.__bando.engine.setMuted(false); return 1`);
+  // record from the window: Gravar -> press V in the window
+  await js(A, `document.querySelector('[data-settings]').click()`); await wait(300);
+  await js(A, `document.querySelector('[data-tab=atalhos]').click()`); await wait(500);
+  await js(A, `document.querySelector('[data-rec=leave]').click()`); await wait(300);
+  await js(A, key('keydown', 'KeyV') + key('keyup', 'KeyV') + ' return 1');
+  await wait(500);
+  console.log('WINDOW record leave:', await js(A, `return JSON.stringify(JSON.parse(localStorage.getItem('bando.hotkeys') || '{}').leave)`));
+  await js(A, `localStorage.setItem('bando.hotkeys', JSON.stringify({ ...JSON.parse(localStorage.getItem('bando.hotkeys')), leave: null })); document.querySelector('.overlay').dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); return 1`);
   console.log('B hears A (L/R):', JSON.stringify(await js(B, lr)));
   const vol = `const e = window.__bando.engine; const p = [...e.peers.values()][0]; e.setUserVolume(p.userId, 0); const at0 = [...p.audioEls.values()].map(x => x.volume); e.setUserVolume(p.userId, 1.6); const el = [...p.audioEls.values()][0]; const boost = { muted: el.muted, gain: el.boost?.gain.gain.value, ctx: e.playCtx?.state }; e.setUserVolume(p.userId, 1); return { userId: !!p.userId, volumesAt0: at0, boost, back: { muted: el.muted, vol: el.volume, boosted: !!el.boost } };`;
   console.log('VOLUME B->A:', JSON.stringify(await js(B, vol)), 'A->B:', JSON.stringify(await js(A, vol)));

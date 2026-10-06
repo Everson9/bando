@@ -302,10 +302,6 @@ document.addEventListener('keydown', (e) => {
     if (modalStack.length) return modalStack[modalStack.length - 1].close();
     if (S.reply) { S.reply = null; renderComposerExtras(); }
   }
-  const mod = e.ctrlKey || e.metaKey;
-  if (globalKeys) return; // the system-wide shortcut already handled it
-  if (mod && e.shiftKey && e.key.toLowerCase() === 'm') { e.preventDefault(); toggleMute(); }
-  if (mod && e.shiftKey && e.key.toLowerCase() === 'd') { e.preventDefault(); toggleDeafen(); }
 });
 
 // ---------- users / avatars ----------
@@ -642,7 +638,7 @@ const DEFAULT_HOTKEYS = {
 const hotkeyMap = () => ({ ...DEFAULT_HOTKEYS, ...LS.get('hotkeys', {}) });
 let lastKeysCfg = '';
 let hotkeysAvailable = false;
-window.bando.hotkeys?.status?.().then((s) => { hotkeysAvailable = !!s?.available; syncGlobalKeys(true); }).catch(() => {});
+window.bando.hotkeys?.status?.().then((s) => { hotkeysAvailable = !!s?.available; hookCodes = s?.codes || null; syncGlobalKeys(true); }).catch(() => {});
 function syncGlobalKeys(force) {
   engine.setPttReady(hotkeysAvailable && !!hotkeyMap().ptt);
   // Mute/deafen work anywhere, in a call or not (the state carries into the next call).
@@ -653,14 +649,61 @@ function syncGlobalKeys(force) {
   lastKeysCfg = cfg;
   window.bando.hotkeys?.set?.(JSON.parse(cfg));
 }
-window.bando.hotkeys?.on?.(({ action, down }) => {
+// Shortcut fired, from the system listener (other windows in front) or from this window's own key
+// events (the system listener misses keys while the Bando window itself is focused). When both
+// see the same press, the second one within 250 ms is dropped.
+const lastFire = {};
+function fireHotkey(action, down) {
+  const id = action + (down ? '+' : '-');
+  const now = performance.now();
+  if (lastFire[id] && now - lastFire[id] < 250) return;
+  lastFire[id] = now;
+  onHotkey(action, down);
+}
+window.bando.hotkeys?.on?.(({ action, down }) => fireHotkey(action, down));
+
+// DOM KeyboardEvent.code -> uiohook key name (codes come from the main process).
+let hookCodes = null;
+const DOM_NAMES = { ControlLeft: 'Ctrl', ControlRight: 'CtrlRight', ShiftLeft: 'Shift', ShiftRight: 'ShiftRight', AltLeft: 'Alt', AltRight: 'AltRight', MetaLeft: 'Meta', MetaRight: 'MetaRight', OSLeft: 'Meta', OSRight: 'MetaRight' };
+const MOD_CODES = new Set([29, 3613, 42, 54, 56, 3640, 3675, 3676]);
+function domKey(e) {
+  if (!hookCodes || !e.code) return null;
+  const name = DOM_NAMES[e.code] || (/^Key[A-Z]$/.test(e.code) ? e.code.slice(3) : /^Digit\d$/.test(e.code) ? e.code.slice(5) : e.code);
+  return Number.isInteger(hookCodes[name]) ? hookCodes[name] : null;
+}
+const sameMods = (b, e) => !!b.ctrl === !!e.ctrlKey && !!b.shift === !!e.shiftKey && !!b.alt === !!e.altKey && !!b.meta === !!e.metaKey;
+let domRecorder = null; // set while the Atalhos tab records from this window
+function windowKey(e, down) {
+  const k = domKey(e);
+  if (k == null) return;
+  if (domRecorder) return domRecorder.key(e, k, down);
+  if (down && e.repeat) return;
+  for (const [action, b] of Object.entries(hotkeyMap())) {
+    if (!b || b.k !== k) continue;
+    if (down && !MOD_CODES.has(k) && !sameMods(b, e)) continue;
+    window.bando.hotkeys?.log?.(`${e.code} ${down ? 'down' : 'up'} -> ${action}`);
+    fireHotkey(action, down);
+  }
+}
+document.addEventListener('keydown', (e) => windowKey(e, true), true);
+document.addEventListener('keyup', (e) => windowKey(e, false), true);
+const windowMouse = (e, down) => {
+  if (e.button < 3) return;
+  const m = e.button + 1; // DOM 3/4 = back/forward = Mouse 4/5
+  if (domRecorder) { if (down) domRecorder.done({ m }); return; }
+  for (const [action, b] of Object.entries(hotkeyMap())) if (b?.m === m) fireHotkey(action, down);
+};
+document.addEventListener('mousedown', (e) => windowMouse(e, true), true);
+document.addEventListener('mouseup', (e) => windowMouse(e, false), true);
+
+function onHotkey(action, down) {
   if (action === 'ptt') return engine.settings.inputMode === 'ptt' && engine.roomId && engine.setPtt(down);
   if (!down) return;
   const key = hotkeyMap()[action]?.label || '';
   if (action === 'mute') { toggleMute(); toast(`${engine.muted ? 'Microfone mutado' : 'Microfone ligado'} pelo atalho ${key}`); }
   if (action === 'deafen') { toggleDeafen(); toast(`${engine.deafened ? 'Ensurdecido' : 'Ouvindo de novo'} pelo atalho ${key}`); }
   if (action === 'leave' && engine.roomId) leaveVoice();
-});
+}
 engine.addEventListener('speaking', () => updateSpeaking());
 engine.addEventListener('error', (e) => toast(e.detail, true));
 engine.addEventListener('device', (e) => {
@@ -2749,6 +2792,35 @@ function tabNotif(body) {
   return null;
 }
 
+// Record a shortcut from whichever sees it first: the system listener (key pressed with another
+// window in front is impossible here, but mouse side buttons and keys the window misses) or this
+// window's own events (the listener misses keys while the Bando window is focused).
+function recordShortcut() {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = async (b) => {
+      if (settled) return;
+      settled = true;
+      domRecorder = null;
+      window.bando.hotkeys.cancel?.();
+      if (b && !b.error && !b.label) b.label = await window.bando.hotkeys.label(b).catch(() => '') || 'Tecla';
+      resolve(b);
+    };
+    let mod = null;
+    domRecorder = {
+      done: finish,
+      key(e, k, down) {
+        e.preventDefault(); e.stopPropagation();
+        if (down && e.code === 'Escape') return finish(null);
+        if (down && MOD_CODES.has(k)) { mod = k; return; }
+        if (down) return finish({ k, ctrl: e.ctrlKey, shift: e.shiftKey, alt: e.altKey, meta: e.metaKey });
+        if (!down && mod === k) return finish({ k }); // a modifier alone (e.g. Alt Gr)
+      },
+    };
+    window.bando.hotkeys.record().then((b) => finish(b), () => finish(null));
+  });
+}
+
 function tabKeys(body) {
   let recordingId = null;
   const render = async () => {
@@ -2780,7 +2852,7 @@ function tabKeys(body) {
       const id = b.dataset.rec;
       if (recordingId) { window.bando.hotkeys.cancel(); return; }
       recordingId = id; render();
-      const got = await window.bando.hotkeys.record().catch(() => null);
+      const got = await recordShortcut();
       recordingId = null;
       if (got?.error) toast(got.error === 'permission' ? 'Falta a permissão de Acessibilidade' : 'Não deu pra gravar neste PC', true);
       else if (got) {
