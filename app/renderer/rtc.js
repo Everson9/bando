@@ -37,19 +37,39 @@ export function mungeSdp(sdp, isScreenSection = () => false, preset = null) {
       const m = /^a=rtpmap:(\d+) (H264|VP8|VP9|AV1|opus)\//i.exec(l);
       if (m) pts.add(m[1]);
     }
+    // VP8 has no a=fmtp line by default: add an empty one so the bitrate hints below apply to it.
+    for (const pt of pts) {
+      if (lines.some((l) => l.startsWith(`a=fmtp:${pt} `))) continue;
+      const at = lines.findIndex((l) => l.startsWith(`a=rtpmap:${pt} `));
+      if (at >= 0 && kind === 'video') lines.splice(at + 1, 0, `a=fmtp:${pt} x-google-placeholder=1`);
+    }
     const out = lines.map((l) => {
       const f = /^a=fmtp:(\d+) (.*)$/.exec(l);
       if (!f || !pts.has(f[1])) return l;
+      l = l.replace(/ x-google-placeholder=1$/, ' ').replace(/^(a=fmtp:\d+ ) $/, '$1');
       const clean = l.replace(/;x-google-(start|min|max)-bitrate=\d+/g, '');
+      const join = (extra) => (/^a=fmtp:\d+ $/.test(clean) ? clean + extra.replace(/^;/, '') : clean + extra);
       if (kind === 'audio') return clean.includes('maxaveragebitrate') ? clean : `${clean};maxaveragebitrate=128000;stereo=1;sprop-stereo=1;useinbandfec=1;usedtx=0`;
       if (screen) {
         const k = (x) => Math.round(x / 1000);
-        return `${clean};x-google-start-bitrate=${k(preset.bitrate)};x-google-min-bitrate=${k(preset.floor)};x-google-max-bitrate=${k(preset.bitrate * 1.15)}`;
+        return join(`;x-google-start-bitrate=${k(preset.bitrate)};x-google-min-bitrate=${k(preset.floor)};x-google-max-bitrate=${k(preset.bitrate * 1.15)}`);
       }
-      return `${clean};x-google-start-bitrate=1500;x-google-min-bitrate=300;x-google-max-bitrate=14000`;
+      return join(';x-google-start-bitrate=1500;x-google-min-bitrate=300;x-google-max-bitrate=14000');
     });
     return out.join('\r\n').slice(2);
   }).join('\r\nm=');
+}
+
+// Live codec. Measured 2026-10-06 on the owner's PC (1080p, high motion, software encode because
+// Chromium won't put screen capture on the GPU): OpenH264 21 ms/frame (~47 fps max), VP8 10.7 ms
+// (~90 fps), VP9 20 ms. So the live goes VP8; the camera keeps H.264 (GPU via Media Foundation).
+function preferCodec(transceiver, mime) {
+  try {
+    const caps = RTCRtpReceiver.getCapabilities('video')?.codecs || [];
+    const want = caps.filter((c) => c.mimeType.toLowerCase() === mime.toLowerCase());
+    if (!want.length) return preferH264(transceiver);
+    transceiver.setCodecPreferences([...want, ...caps.filter((c) => c.mimeType.toLowerCase() !== mime.toLowerCase())]);
+  } catch {}
 }
 
 function preferH264(transceiver) {
@@ -95,7 +115,7 @@ function applyScreenParams(params, pr) {
   enc.maxFramerate = pr.fps;
   enc.scaleResolutionDownBy = 1;
   enc.priority = enc.networkPriority = 'high';
-  params.degradationPreference = pr.content === 'detail' ? 'maintain-resolution' : 'maintain-framerate';
+  params.degradationPreference = pr.keep === 'resolution' || (!pr.keep && pr.content === 'detail') ? 'maintain-resolution' : 'maintain-framerate';
 }
 async function tuneScreenSender(sender, pr) {
   try { const p = sender.getParameters(); if (p.encodings?.length) { applyScreenParams(p, pr); await sender.setParameters(p); } } catch {}
@@ -348,7 +368,7 @@ export class VoiceEngine extends EventTarget {
       const v = stream.getVideoTracks()[0];
       const a = stream.getAudioTracks()[0];
       const id = stream.id.replace(/[^\w]/g, '').slice(0, 40);
-      const items = [{ track: v, name: `scr-${id}-v`, stream, prepare: (tr) => preferH264(tr), tune: (s) => tuneScreenSender(s, this.screenPreset) }];
+      const items = [{ track: v, name: `scr-${id}-v`, stream, prepare: (tr) => preferCodec(tr, 'video/' + (this.settings.liveCodec || 'VP8')), tune: (s) => tuneScreenSender(s, this.screenPreset) }];
       if (a) items.push({ track: a, name: `scr-${id}-a`, stream, tune: (s) => tuneAudioSender(s, 160_000) });
       const r = await this.#getSfu().push(items, (sdp) => mungeSdp(sdp, () => true, this.screenPreset));
       if (this.screen !== stream) return this.sfu.close(r.mids); // stopped meanwhile
@@ -475,8 +495,10 @@ export class VoiceEngine extends EventTarget {
     for (const e of this.sfuStreams.values()) e.el?.setSinkId?.(deviceId || '').catch(() => {});
   }
 
-  async startScreen(presetKey, sourceId, withAudio, mbps) {
+  async startScreen(presetKey, sourceId, withAudio, mbps, priority) {
     let preset = SCREEN_PRESETS[presetKey] || SCREEN_PRESETS['1080p60'];
+    if (priority === 'res') preset = { ...preset, keep: 'resolution' };
+    if (priority === 'fps') preset = { ...preset, keep: 'framerate' };
     if (mbps > 0) preset = { ...preset, bitrate: Math.round(mbps * 1e6), floor: Math.round(mbps * 0.6e6) };
     this.screenPreset = preset;
     await window.bando.selectScreen({ id: sourceId, audio: !!withAudio });
@@ -634,7 +656,7 @@ export class VoiceEngine extends EventTarget {
         tr = p.pc.addTransceiver(track, { direction: 'sendonly', streams: [stream] });
       }
       p.senderStreams.set(tr.sender, kind);
-      if (track.kind === 'video') preferH264(tr);
+      if (track.kind === 'video') kind === 'screen' ? preferCodec(tr, 'video/' + (this.settings.liveCodec || 'VP8')) : preferH264(tr);
     }
     this.#tune(p);
   }

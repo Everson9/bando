@@ -2282,6 +2282,7 @@ async function openScreenPicker() {
   let preset = LS.get('preset', '1080p60');
   let audio = LS.get('shareAudio', false);
   let mbps = LS.get('liveMbps', {}); // per-preset override
+  let priority = LS.get('livePriority', 'fps');
   const m = modal(`
     <div class="modal-head"><h2>Transmitir</h2><p>Escolhe o que mostrar pra galera.</p></div>
     <div class="modal-body">
@@ -2289,6 +2290,9 @@ async function openScreenPicker() {
       <div class="picker-grid"></div>
       <span class="label">Qualidade</span>
       <div class="presets">${Object.entries(SCREEN_PRESETS).map(([k, p]) => `<button class="preset" data-p="${k}"><b>${p.label}</b><small>${p.hint}</small></button>`).join('')}</div>
+      <div class="field"><span>Se o PC não der conta, priorizar</span>
+        <div class="seg"><button data-prio="fps">Fluidez (mantém o fps)</button><button data-prio="res">Nitidez (mantém a resolução)</button></div>
+      </div>
       <label class="field"><span>Banda da live: <b data-mbps-val></b></span>
         <input type="range" min="3" max="25" step="1" data-mbps style="accent-color:var(--accent)">
         <small class="muted">Mais alto = imagem firme em movimento rápido. Cada amigo assistindo direto puxa isso do seu upload. Com cabo e 250 Mb, 12 a 15 vai liso.</small>
@@ -2305,6 +2309,7 @@ async function openScreenPicker() {
       <span class="nm">${s.icon ? `<img src="${s.icon}" alt="">` : ''}${esc(s.name)}</span></button>`).join('') : '<p class="muted">Nada aqui.</p>';
     $$('[data-s]', grid).forEach((b) => (b.onclick = () => { chosen = b.dataset.s; draw(); }));
     $$('[data-p]', m.el).forEach((b) => b.classList.toggle('on', b.dataset.p === preset));
+    $$('[data-prio]', m.el).forEach((b) => b.classList.toggle('on', b.dataset.prio === priority));
     const cur = mbps[preset] || SCREEN_PRESETS[preset].bitrate / 1e6;
     $('[data-mbps]', m.el).value = cur;
     $('[data-mbps-val]', m.el).textContent = `${cur} Mbps · nunca abaixo de ${Math.round(cur * 0.6)}`;
@@ -2313,14 +2318,15 @@ async function openScreenPicker() {
   $$('[data-k]', m.el).forEach((b) => (b.onclick = () => { kind = b.dataset.k; if (!sources.some((s) => s.id === chosen && s.kind === kind)) chosen = sources.find((s) => s.kind === kind)?.id; draw(); }));
   $$('[data-p]', m.el).forEach((b) => (b.onclick = () => { preset = b.dataset.p; draw(); }));
   $('[data-mbps]', m.el).oninput = (e) => { mbps = { ...mbps, [preset]: +e.target.value }; draw(); };
+  $$('[data-prio]', m.el).forEach((b) => (b.onclick = () => { priority = b.dataset.prio; draw(); }));
   const a = $('[data-audio]', m.el);
   if (a) a.onclick = () => { audio = !audio; draw(); };
   $('[data-x]', m.el).onclick = () => m.close();
   $('[data-go]', m.el).onclick = async () => {
     if (!chosen) return toast('Escolhe uma tela ou janela');
-    LS.set('preset', preset); LS.set('shareAudio', audio); LS.set('liveMbps', mbps);
+    LS.set('preset', preset); LS.set('shareAudio', audio); LS.set('liveMbps', mbps); LS.set('livePriority', priority);
     m.close();
-    try { await engine.startScreen(preset, chosen, audio, mbps[preset]); sound.liveStart(); }
+    try { await engine.startScreen(preset, chosen, audio, mbps[preset], priority); sound.liveStart(); }
     catch (e) { console.error(e); toast('Não deu pra transmitir: ' + (e.message || e.name), true); }
   };
   draw();

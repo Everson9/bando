@@ -113,17 +113,22 @@ export default {
       let os = url.pathname.split('/')[2];
       if (!os) os = /Macintosh|Mac OS X/i.test(req.headers.get('user-agent') || '') ? 'mac' : 'win';
       const file = { win: 'Bando-Setup.exe', mac: 'Bando-Mac.dmg' }[os];
-      const obj = file && meta?.[os] && (await env.FILES.get('release/' + file));
+      // Range support so a dropped download resumes instead of starting over.
+      const range = /bytes=(\d+)-(\d*)/.exec(req.headers.get('range') || '');
+      const obj = file && meta?.[os] && (await env.FILES.get('release/' + file, range ? { range: range[2] ? { offset: +range[1], length: +range[2] - +range[1] + 1 } : { offset: +range[1] } } : {}));
       if (!obj) return Response.redirect(url.origin + '/?sem=' + (os || ''), 302);
       const v = meta[os].version || meta.version;
-      return new Response(obj.body, {
-        headers: {
-          'content-type': os === 'mac' ? 'application/x-apple-diskimage' : 'application/octet-stream',
-          'content-length': String(obj.size),
-          'content-disposition': `attachment; filename="${file.replace(/(\.\w+)$/, `-${v}$1`)}"`,
-          'cache-control': 'no-cache',
-        },
-      });
+      const headers = {
+        'content-type': os === 'mac' ? 'application/x-apple-diskimage' : 'application/octet-stream',
+        'content-disposition': `attachment; filename="${file.replace(/(\.\w+)$/, `-${v}$1`)}"`,
+        'cache-control': 'no-cache',
+        'accept-ranges': 'bytes',
+      };
+      if (range && obj.range) {
+        const start = obj.range.offset, len = obj.range.length ?? obj.size - start;
+        return new Response(obj.body, { status: 206, headers: { ...headers, 'content-range': `bytes ${start}-${start + len - 1}/${obj.size}`, 'content-length': String(len) } });
+      }
+      return new Response(obj.body, { headers: { ...headers, 'content-length': String(obj.size) } });
     }
 
     return env.ASSETS.fetch(req);
