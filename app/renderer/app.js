@@ -75,6 +75,7 @@ const P = {
   down: '<path d="m6 9 6 6 6-6"/>',
   eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   eyeOff: '<path d="M9.9 4.2A10 10 0 0 1 12 4c6.5 0 10 8 10 8a17 17 0 0 1-2.2 3.2M6.6 6.6A17 17 0 0 0 2 12s3.5 8 10 8a10 10 0 0 0 5.4-1.6M14.1 14.1a3 3 0 1 1-4.2-4.2M2 2l20 20"/>',
+  bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
   grid: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
 };
 const icon = (n) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${P[n]}</svg>`;
@@ -531,6 +532,33 @@ net.on('voice:update', ({ roomId, participants: raw }) => {
   if (S.view.c === roomId || S.dms.has(roomId)) mark('main');
 });
 
+// "Chamar a galera"
+async function summonFriends() {
+  const r = await new Promise((res) => net.emit('voice:summon', {}, res));
+  if (!r?.ok) return toast(r?.error === 'evento desconhecido' ? 'O servidor ainda não tem essa função' : r?.error || 'Não deu pra chamar', true);
+  toast(r.n ? `Chamado enviado pra ${r.n} ${r.n === 1 ? 'pessoa' : 'pessoas'}` : 'Ninguém online fora da call agora');
+}
+net.on('voice:summon', ({ roomId, room, guildId, guild, from }) => {
+  if (engine.roomId === roomId) return;
+  S.users.set(from.id, from);
+  sound.ring();
+  window.bando.attention(`${from.name} tá chamando`, `Cola na ${room} (${guild})`);
+  const m = modal(`
+    <div class="modal-body ring-card">
+      ${avatar(from)}
+      <h2>${esc(from.name)} tá chamando</h2>
+      <p>Cola na <b>${esc(room)}</b> · ${esc(guild)}</p>
+      <div class="row">
+        <button class="btn ghost" data-no>Agora não</button>
+        <button class="btn primary" data-yes>Entrar na ${esc(room)}</button>
+      </div>
+    </div>`);
+  m.el.classList.add('ring-card');
+  const t = setTimeout(() => m.close(), 45000);
+  $('[data-no]', m.el).onclick = () => { clearTimeout(t); m.close(); };
+  $('[data-yes]', m.el).onclick = () => { clearTimeout(t); m.close(); go(guildId, roomId); joinVoice(roomId); };
+});
+
 let ringing = null;
 net.on('call:ring', ({ roomId, from }) => {
   if (engine.roomId === roomId || ringing) return;
@@ -753,6 +781,7 @@ function renderVoicePanel() {
         <div class="vp-status">Voz conectada ${S.ping != null ? `<small>${S.ping} ms</small>` : ''}</div>
         <div class="vp-room" data-goto>${esc(r.title)} / ${esc(r.sub)}</div>
       </div>
+      ${guildOfChannel(engine.roomId) ? `<button class="icon-btn" data-summon title="Chamar a galera: avisa quem está online e fora da call">${icon('bell')}</button>` : ''}
       <button class="icon-btn on" data-leave title="Desconectar">${icon('hang')}</button>
     </div>
     ${music.state?.current ? `<div class="vp-music" title="${esc(music.state.current.title)} · pedido por ${esc(music.state.current.by)}">${icon('music')}<span>${esc(music.state.current.title)}</span><small>· ${esc(music.state.current.by)}</small></div>` : ''}
@@ -764,6 +793,8 @@ function renderVoicePanel() {
     </div>`;
   $('[data-goto]', el).onclick = () => go(r.g, r.c);
   $('[data-leave]', el).onclick = leaveVoice;
+  const summon = $('[data-summon]', el);
+  if (summon) summon.onclick = summonFriends;
   $('[data-cam]', el).onclick = toggleCamera;
   $('[data-screen]', el).onclick = toggleScreen;
   $('[data-music]', el).onclick = openRadio;
@@ -1546,6 +1577,7 @@ const COMMANDS = [
   { name: 'parar', desc: 'Para a música e limpa a fila' },
   { name: 'radio', desc: 'Abre o painel da Rádio na call' },
   { name: 'som', args: '<nome do som>', desc: 'Toca um som do bando pra todo mundo da call' },
+  { name: 'chamar', desc: 'Avisa quem do bando está online e fora da call pra colar' },
   { name: 'ajuda', desc: 'Lista todos os comandos' },
 ];
 const ALIASES = { play: 'tocar', p: 'tocar', skip: 'pular', s: 'pular', pause: 'pausar', resume: 'continuar', queue: 'fila', q: 'fila', stop: 'parar', help: 'ajuda', música: 'tocar', musica: 'tocar' };
@@ -1621,6 +1653,10 @@ async function runCommand(cmd, channelId) {
   const req = (ev, d = {}) => net.request(ev, { roomId: room, ...d });
   const cur = music.state?.current;
   switch (cmd.name) {
+    case 'chamar': {
+      const r = await new Promise((res) => net.emit('voice:summon', {}, res));
+      return botSay(r?.ok ? (r.n ? `Chamei ${r.n} ${r.n === 1 ? 'pessoa' : 'pessoas'} pra colar na call.` : 'Ninguém online fora da call agora.') : esc(r?.error || 'Não deu'));
+    }
     case 'tocar': {
       if (!cmd.arg) return botSay('Diga o que tocar, ex.: <b>/tocar billie jean</b> ou cole um link do YouTube.');
       botSay(`Procurando <b>${esc(cmd.arg)}</b>…`);

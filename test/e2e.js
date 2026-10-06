@@ -67,6 +67,11 @@ app.whenReady().then(async () => {
   const sfx = Date.now().toString(36).slice(-5);
   const A = mk('A', 0), B = mk('B', 640); global.__A = A;
   await wait(2500);
+  // SERVER=http://localhost:8799 runs the whole flow against a local "wrangler dev" hub.
+  if (process.env.SERVER) {
+    for (const w of [A, B]) await js(w, `localStorage.setItem('bando.server', JSON.stringify(${JSON.stringify(process.env.SERVER)})); location.reload();`).catch(() => {});
+    await wait(3000);
+  }
   await shot(A, '01-auth.png');
 
   for (const [w, u, n] of [[A, 'ana_' + sfx, 'Ana'], [B, 'beto_' + sfx, 'Beto']]) {
@@ -109,6 +114,11 @@ app.whenReady().then(async () => {
   await js(A, `window.__bando.engine.settings.noise = 'off'; window.__bando.engine.settings.gate = true;`);
   await js(A, `[...document.querySelectorAll('[data-v]')][0].click();`);
   await wait(2500);
+  // "Chamar a galera": A (in the call) pings; B is online but outside the call, so B gets a modal.
+  console.log('SUMMON from A:', JSON.stringify(await js(A, `return await new Promise((r) => window.__bandoNet.emit('voice:summon', {}, r))`)));
+  await wait(800);
+  await shot(B, '04b-summon.png');
+  console.log('SUMMON modal on B:', await js(B, `const m = [...document.querySelectorAll('.ring-card h2')].map((x) => x.textContent); document.querySelector('.ring-card [data-no]')?.click(); return JSON.stringify(m);`));
   await js(B, `[...document.querySelectorAll('[data-v]')][0].click();`);
   await wait(5000);
   await shot(A, '05-call-avatars.png');

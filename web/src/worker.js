@@ -788,6 +788,20 @@ export class Hub extends DurableObject {
         this.broadcastVoice(v.roomId);
       }),
 
+      // "Chamar a galera": notify the bando's online members who aren't in this room.
+      'voice:summon': H(function ({ ws, att, me }) {
+        const roomId = att.voice?.roomId;
+        const a = roomId && this.access(me.id, roomId);
+        if (!a?.guild) return { ok: false, error: 'Entre numa sala do bando pra chamar a galera' };
+        const now = Date.now();
+        if (att.lastSummon && now - att.lastSummon < 3 * 60_000) return { ok: false, error: 'Você já chamou agora há pouco. Espera uns minutos.' };
+        this.setAtt(ws, { lastSummon: now });
+        const inside = new Set(this.voiceList(roomId).map((p) => p.userId));
+        const targets = a.guild.members.filter((m) => !inside.has(m) && this.isOnline(m));
+        this.toUsers(targets, 'voice:summon', { roomId, room: a.channel.name, guildId: a.guild.id, guild: a.guild.name, from: this.publicUser(me) });
+        return { ok: true, n: targets.length };
+      }),
+
       'call:decline': H(function ({ me, d }) {
         if (!this.access(me.id, d.roomId)?.dm) return;
         for (const p of this.voiceList(d.roomId)) this.toSid(p.socketId, 'call:declined', { roomId: d.roomId, userId: me.id });
