@@ -643,7 +643,7 @@ function voiceUsersHTML(roomId) {
     const fresh = !S.seenVoiceUsers.has(roomId + p.socketId);
     S.seenVoiceUsers.add(roomId + p.socketId);
     return `<div class="vu ${fresh && S.booted ? 'enter' : ''}" data-user="${u.id}">${avatar(u, { sid })}<span class="name">${esc(u.name)}</span><span class="flags">
-      ${p.screen ? '<span class="live-tag">AO VIVO</span>' : ''}
+      ${p.screen ? (() => { const n = list.filter((x) => x.watch === p.screen && x.socketId !== p.socketId).length; return `<span class="live-tag" title="${n} assistindo">AO VIVO${n ? ` · ${icon('eye')}${n}` : ''}</span>`; })() : ''}
       ${p.video ? icon('video').replace('class="i"', 'class="i" style="color:var(--muted)"') : ''}
       ${p.socketId !== net.id && p.ver && newer(window.bando.version, p.ver) ? `<span class="old-dot" title="Versão antiga (${esc(p.ver)}): peça pra atualizar">!</span>` : ''}${p.serverMuted ? icon('hammer') : ''}${p.deafened ? icon('headOff') : p.muted ? icon('micOff') : ''}
     </span></div>`;
@@ -1797,6 +1797,16 @@ function renderStage() {
     if (old && !ot) { ot = document.createElement('span'); ot.className = 'old-tag'; el.append(ot); }
     if (ot) { ot.hidden = !old; ot.textContent = old ? `versão antiga (${t.ver})` : ''; ot.title = 'Peça pra atualizar: funções novas podem bugar entre versões diferentes'; }
     el.dataset.stats = t.kind === 'screen' ? (t.isMe ? 'me' : `${t.sid}|${t.streamId}`) : '';
+    // Who's watching this live (everyone reports what they watch in their voice state).
+    let vw = $('.viewers', el);
+    if (isScr) {
+      const sid = t.isMe ? engine.screen?.id : t.streamId;
+      const who = (S.voice[engine.roomId] || []).filter((p) => p.watch && p.watch === sid && p.socketId !== t.sid).map((p) => user(p.userId).name);
+      if (!vw) { vw = document.createElement('span'); vw.className = 'viewers'; el.append(vw); }
+      vw.innerHTML = `${icon('eye')}${who.length}`;
+      vw.title = who.length ? `Assistindo: ${who.join(', ')}` : 'Ninguém assistindo ainda';
+      vw.classList.toggle('zero', !who.length);
+    } else vw?.remove();
   });
   // Place tiles only when the order actually changed: moving a <video> pauses it.
   const els = ordered.map((t) => tileEls.get(t.key));

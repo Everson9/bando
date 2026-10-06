@@ -222,6 +222,7 @@ app.whenReady().then(async () => {
   console.log('viewer stats:', JSON.stringify(stats));
   const myStats = await js(A, `return [...document.querySelectorAll('.stats')].map(e => e.textContent)`);
   console.log('sharer stats:', JSON.stringify(myStats));
+  console.log('VIEWERS badge A:', JSON.stringify(await js(A, `const v = document.querySelector('#stage .viewers'); return v ? { n: v.textContent, who: v.title } : null`)));
   // live panel: clicking the screen button while live opens settings instead of stopping
   await js(A, `document.querySelector('[data-a="screen"]').click()`);
   await wait(1500);
