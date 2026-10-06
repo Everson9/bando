@@ -125,9 +125,9 @@ async function gpuH264Available(preset) {
   } catch { return false; }
 }
 
-function makeCanvasPipe(source, getPreset) {
+function makeCanvasPipe(source, getPreset, watched = () => true) {
   if (typeof MediaStreamTrackProcessor === 'function') {
-    try { return makeFramePipe(source, getPreset); } catch (e) { console.warn('frame pipe', e); }
+    try { return makeFramePipe(source, getPreset, watched); } catch (e) { console.warn('frame pipe', e); }
   }
   return makeVideoPipe(source, getPreset);
 }
@@ -136,7 +136,7 @@ function makeCanvasPipe(source, getPreset) {
 // it arrives. No hidden <video>, no compositor: a game covering the window can't throttle it, and
 // a static screen sends nothing new except a 2 fps refresh so a viewer who just joined gets a
 // keyframe right away.
-function makeFramePipe(source, getPreset) {
+function makeFramePipe(source, getPreset, watched = () => true) {
   const c = document.createElement('canvas');
   let ctx = c.getContext('2d', { alpha: false });
   let stopped = false, lost = false, last = 0, reader = null;
@@ -157,7 +157,7 @@ function makeFramePipe(source, getPreset) {
       if (res.done) break;
       const f = res.value;
       try {
-        if (!lost && reader === r) {
+        if (!lost && reader === r && (watched() || performance.now() - last >= 200)) {
           fit(f.displayWidth, f.displayHeight);
           ctx.drawImage(f, 0, 0, c.width, c.height);
           track.requestFrame();
@@ -442,6 +442,9 @@ export class VoiceEngine extends EventTarget {
     this.#stopLocal();
     this.roomId = null;
     this.speaking.clear();
+    // Out of the call, the audio engines would keep a real-time thread waking every ~10 ms for the
+    // rest of the session. Suspended, not closed: the next call resumes them (worklets stay loaded).
+    for (const c of [this.ctx, this.procCtx, this.playCtx]) if (c && c.state === 'running') c.suspend().catch(() => {});
     this.#emit('change');
   }
 
@@ -449,7 +452,7 @@ export class VoiceEngine extends EventTarget {
     this.mic?.release ? this.mic.release() : this.mic?.getTracks().forEach((t) => t.stop());
     for (const s of [this.cam, this.screen, this.screen?.source]) s?.getTracks().forEach((t) => t.stop());
     this.mic = this.cam = this.screen = null;
-    this.meters.clear();
+    for (const key of [...this.meters.keys()]) this.#unmeter(key);
     clearInterval(this.meterTimer);
     this.meterTimer = null;
   }
@@ -478,6 +481,22 @@ export class VoiceEngine extends EventTarget {
       this.sfu.onClosed = () => this.#emit('error', 'A conexão com o servidor de live caiu');
     }
     return this.sfu;
+  }
+
+  // Sharer: nobody watches through the SFU any more — stop that extra encode + upload.
+  unpublishScreenFromSfu() {
+    if (!this.sfuScreen) return;
+    this.sfu?.close(this.sfuScreen.mids);
+    this.sfuScreen = null;
+    this.#pushState();
+  }
+
+  // How many friends watch our live. With nobody watching, the live pipe draws ~5 fps instead of
+  // 60 (the capture keeps being read so it doesn't stall). Drop to 0 is delayed 1 s.
+  setScreenAudience(n) {
+    clearTimeout(this.audienceTimer);
+    if (n > 0) this.screenAudience = n;
+    else this.audienceTimer = setTimeout(() => { this.screenAudience = 0; }, 1000);
   }
 
   // Sharer: publish our live once to the SFU (asked by a viewer through rtc:signal).
@@ -763,7 +782,8 @@ export class VoiceEngine extends EventTarget {
     // GPU path when the PC has a hardware H.264 encoder (settings.liveGpu === false forces VP8/CPU).
     const gpu = this.settings.liveGpu !== false && (await gpuH264Available(preset));
     this.screenCodec = gpu ? 'H264' : 'VP8';
-    this.pipe = gpu ? makeCanvasPipe(new MediaStream([vt]), () => this.screenPreset) : null;
+    this.screenAudience = 0;
+    this.pipe = gpu ? makeCanvasPipe(new MediaStream([vt]), () => this.screenPreset, () => this.screenAudience > 0) : null;
     if (this.pipe) this.pipe.track.contentHint = preset.content;
     const out = this.pipe ? new MediaStream([this.pipe.track, ...stream.getAudioTracks()]) : stream;
     out.source = stream; // original capture, stopped together
@@ -1030,8 +1050,8 @@ export class VoiceEngine extends EventTarget {
           // eat the upload and the encoder the live and the voice need.
           const n = this.peers.size;
           enc.maxBitrate = n <= 1 ? CAMERA.bitrate : n === 2 ? 1_200_000 : 700_000;
-          enc.scaleResolutionDownBy = n >= 3 ? 1.5 : 1; // 720p -> 480p
-          enc.maxFramerate = CAMERA.fps;
+          enc.scaleResolutionDownBy = n >= 4 ? 2 : n >= 3 ? 1.5 : 1; // 720p -> 480p -> 360p
+          enc.maxFramerate = n >= 3 ? 15 : CAMERA.fps; // one encode per friend: halve them in bigger calls
           params.degradationPreference = 'balanced';
         } else if (sender.track.kind === 'audio') {
           enc.maxBitrate = kind === 'screen' ? 160_000 : 96_000;
@@ -1119,21 +1139,31 @@ export class VoiceEngine extends EventTarget {
     p.pc.close();
     this.peers.delete(socketId);
     this.#retuneCams();
-    this.meters.delete(socketId);
+    this.#unmeter(socketId);
     this.speaking.delete(socketId);
     this.#emit('change');
   }
 
   // ---------- speaking detection ----------
   #meter(key, stream) {
+    this.#unmeter(key);
     try {
       this.ctx ||= new AudioContext();
+      if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
       const src = this.ctx.createMediaStreamSource(stream);
       const analyser = this.ctx.createAnalyser();
       analyser.fftSize = 512;
       src.connect(analyser);
-      this.meters.set(key, { analyser, buf: new Uint8Array(analyser.fftSize), hold: 0 });
+      this.meters.set(key, { src, analyser, buf: new Uint8Array(analyser.fftSize), hold: 0 });
     } catch {}
+  }
+  // A meter's nodes stay alive in the context until disconnected; dropping the map entry alone
+  // left them piling up over a long session.
+  #unmeter(key) {
+    const m = this.meters.get(key);
+    if (!m) return;
+    try { m.src?.disconnect(); } catch {}
+    this.meters.delete(key);
   }
 
   #startMeters() {

@@ -158,8 +158,18 @@ function flush() {
 let actx = null, master = null;
 const NOTE = { A4: 440, C5: 523.25, D5: 587.33, E5: 659.25, G5: 783.99, A5: 880, B5: 987.77, C6: 1046.5, E6: 1318.5 };
 function sfxVolume() { return LS.get('sfxVolume', 60) / 100; }
-function audioOut() {
+// The sounds' audio engine sleeps between sounds (a running AudioContext wakes a real-time
+// thread every ~10 ms for as long as the app is open). Each user says how long it needs it awake.
+let sfxSleep = null, sfxAwakeUntil = 0;
+function sfxKeep(ms) {
+  sfxAwakeUntil = Math.max(sfxAwakeUntil, performance.now() + ms);
+  clearTimeout(sfxSleep);
+  sfxSleep = setTimeout(() => { if (performance.now() >= sfxAwakeUntil - 5) actx?.suspend().catch(() => {}); }, sfxAwakeUntil - performance.now() + 1500);
+}
+function audioOut(keepMs = 1500) {
   actx ||= new AudioContext({ latencyHint: 'interactive' });
+  if (actx.state === 'suspended') actx.resume().catch(() => {});
+  sfxKeep(keepMs);
   if (!master) { master = actx.createGain(); master.connect(actx.destination); }
   master.gain.value = sfxVolume();
   if (actx.setSinkId && (actx.sinkId || '') !== (engine.settings.outputId || '')) actx.setSinkId(engine.settings.outputId || '').catch(() => {});
@@ -183,6 +193,7 @@ function tone(notes, { len = 0.22, gap = 0.075, vol = 0.12 } = {}) {
       }
       t += gap;
     }
+    sfxKeep((t - ctx.currentTime + len) * 1000);
   } catch {}
 }
 const sound = {
@@ -581,10 +592,18 @@ net.on('voice:update', ({ roomId, participants: raw }) => {
       else if (via === 'sfu') { if (p.sfu && !engine.sfuStreams.has(p.screen)) pullSfu(p, p.screen); }
       else engine.setWatching(p.screen, S.watching.has(p.screen));
     }
-    // Sharer side: once P2P viewers fill up, pre-publish to the SFU so the next viewer starts instantly.
-    if (engine.screen && engine.sfuAvailable && !engine.sfuScreen) {
-      const mine = participants.filter((p) => p.socketId !== net.id && p.watch === engine.screen.id).length;
-      if (mine >= P2P_VIEWERS) engine.publishScreenToSfu();
+    // Sharer side. The SFU copy goes up only when a viewer asks for it (sfuNeed) — publishing it
+    // "in advance" ran a 2nd encode + upload for the whole live. It comes down again when nobody
+    // has watched through it for 15 s. Viewer count also tells the live pipe how hard to work.
+    if (engine.screen) {
+      const watchers = participants.filter((p) => p.socketId !== net.id && p.watch === engine.screen.id);
+      engine.setScreenAudience(watchers.length);
+      const viaSfu = watchers.filter((p) => p.via === 'sfu').length;
+      clearTimeout(S.sfuIdle);
+      if (engine.sfuScreen && !viaSfu) S.sfuIdle = setTimeout(() => {
+        const now = (S.voice[engine.roomId] || []).filter((p) => p.socketId !== net.id && p.watch === engine.screen?.id && p.via === 'sfu').length;
+        if (!now) engine.unpublishScreenFromSfu();
+      }, 15000);
     }
     const live = new Set(participants.map((p) => p.screen).filter(Boolean));
     for (const id of [...S.watchVia.keys()]) if (!live.has(id)) stopWatching(id);
@@ -1902,7 +1921,7 @@ net.on('sound:play', async ({ roomId, url, name, emoji, by }) => {
   const vol = LS.get('sbVolume', 70) / 100;
   if (vol > 0) {
     try {
-      const ctx = audioOut();
+      const ctx = audioOut(12000);
       if (!soundCache.has(url)) soundCache.set(url, fetch(S.server + url).then((r) => r.arrayBuffer()).then((b) => ctx.decodeAudioData(b)));
       const buf = await soundCache.get(url);
       const src = ctx.createBufferSource(), gain = ctx.createGain();
@@ -2142,8 +2161,17 @@ function startWatching(t) {
   engine.setWatchState(t.streamId, useSfu ? 'sfu' : 'p2p');
   if (!useSfu) return engine.setWatching(t.streamId, true);
   engine.setWatching(t.streamId, false);
-  if (sharer?.sfu) pullSfu(sharer, t.streamId);
-  else engine.requestSfu(t.sid); // sharer publishes, then voice:update brings sharer.sfu
+  if (sharer?.sfu) return pullSfu(sharer, t.streamId);
+  engine.requestSfu(t.sid); // sharer publishes, then voice:update brings sharer.sfu
+  // The request can get lost (sharer reconnecting): ask once more, then watch directly.
+  const retry = (n) => setTimeout(() => {
+    if (S.watchVia.get(t.streamId) !== 'sfu' || engine.sfuStreams.has(t.streamId)) return;
+    if (n < 1) { engine.requestSfu(t.sid); return retry(n + 1); }
+    S.watchVia.set(t.streamId, 'p2p');
+    engine.setWatchState(t.streamId, 'p2p');
+    engine.setWatching(t.streamId, true);
+  }, 6000);
+  retry(0);
 }
 function stopWatching(streamId) {
   engine.setWatching(streamId, false);
@@ -2437,6 +2465,10 @@ async function loadMusic(roomId) {
 }
 function stopMusic() {
   musicPost({ cmd: 'stop' });
+  // The YouTube player page stays loaded (100-200 MB) unless removed; the next song reloads it.
+  music.frame?.remove();
+  music.frame = null;
+  music.ready = false;
   Object.assign(music, { roomId: null, state: null, loadedKey: null, t: 0, d: 0, paused: null });
   S.musicOpen = false;
 }
