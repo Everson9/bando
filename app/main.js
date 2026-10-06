@@ -179,6 +179,32 @@ ipcMain.handle('asset:read', async (_, name) => {
   return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
 });
 
+// YouTube answers Cloudflare's servers with a bot wall for playlists; asked from the user's own
+// connection it doesn't. The radio reads the list here and hands it to the server.
+ipcMain.handle('yt:playlist', async (_, listId) => {
+  if (!/^[\w-]{10,60}$/.test(String(listId))) return null;
+  const r = await require('electron').net.fetch('https://www.youtube.com/youtubei/v1/browse?prettyPrint=false', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ context: { client: { clientName: 'WEB', clientVersion: '2.20250101.00.00', hl: 'pt', gl: 'BR' } }, browseId: 'VL' + listId }),
+  }).catch(() => null);
+  if (!r?.ok) return null;
+  const data = await r.json().catch(() => null);
+  if (!data?.contents) return null;
+  const tracks = [];
+  const walk = (o) => {
+    if (!o || typeof o !== 'object' || tracks.length >= 100) return;
+    if (o.playlistVideoRenderer?.videoId) { const v = o.playlistVideoRenderer; tracks.push({ id: v.videoId, title: v.title?.runs?.[0]?.text || '', author: v.shortBylineText?.runs?.[0]?.text || '' }); return; }
+    if (o.lockupViewModel?.contentType === 'LOCKUP_CONTENT_TYPE_VIDEO') {
+      const md = o.lockupViewModel.metadata?.lockupMetadataViewModel;
+      tracks.push({ id: o.lockupViewModel.contentId, title: md?.title?.content || '', author: md?.metadata?.contentMetadataViewModel?.metadataRows?.[0]?.metadataParts?.[0]?.text?.content || '' });
+      return;
+    }
+    for (const k in o) walk(o[k]);
+  };
+  walk(data.contents);
+  return { name: data.metadata?.playlistMetadataRenderer?.title || 'Playlist', tracks: tracks.filter((t) => /^[\w-]{11}$/.test(t.id)) };
+});
+
 ipcMain.handle('app:metrics', () => {
   const metrics = app.getAppMetrics();
   let ram = 0, cpu = 0;

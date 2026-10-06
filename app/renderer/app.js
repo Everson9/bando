@@ -2018,7 +2018,7 @@ async function runCommand(cmd, channelId) {
     case 'tocar': {
       if (!cmd.arg) return botSay('Diga o que tocar, ex.: <b>/tocar billie jean</b>, ou cole um link do YouTube ou do Spotify (playlist também).');
       botSay(`Procurando <b>${esc(cmd.arg)}</b>…`);
-      const r = await req('music:add', { url: cmd.arg });
+      const r = await addMusic(room, cmd.arg);
       return botSay(r.ok ? `🎵 <b>${esc(r.title)}</b> ${cur ? 'entrou na fila' : 'vai tocar agora'}.` : esc(r.error || 'Não deu'));
     }
     case 'pular':
@@ -2445,6 +2445,15 @@ function syncMusic() {
   if (paused !== music.paused) { music.paused = paused; musicPost(paused ? { cmd: 'pause' } : { cmd: 'play', at }); }
   else if (!paused && Math.abs(music.t - at) > 2.5) musicPost({ cmd: 'seek', at });
 }
+// The server can't read YouTube playlists (bot wall for its IPs): this PC reads it and sends the list.
+async function addMusic(roomId, url) {
+  let r = await net.request('music:add', { roomId, url });
+  if (!r.ok && r.ytList && window.bando.ytPlaylist) {
+    const pl = await window.bando.ytPlaylist(r.ytList).catch(() => null);
+    if (pl?.tracks?.length) r = await net.request('music:add', { roomId, items: pl.tracks, label: pl.name });
+  }
+  return r;
+}
 function musicThumb(t, size) {
   if (t.id) return `<img src="https://i.ytimg.com/vi/${esc(t.id)}/${size}.jpg" alt="">`;
   return `<span class="music-ph" title="Do Spotify: acha o vídeo quando chegar a vez">${icon('music')}</span>`;
@@ -2520,7 +2529,7 @@ function renderMusicPanel(stage) {
     const wasPlaying = !!music.state?.current;
     music.busy = true; inp.value = '';
     renderMusicPanel(stage);
-    const r = await net.request('music:add', { roomId: room, url: text });
+    const r = await addMusic(room, text);
     music.busy = false;
     musicFlash(r.ok ? `${wasPlaying ? 'Na fila' : 'Tocando'}: ${r.title}` : (r.error || 'Não deu'), !r.ok);
     if (!r.ok) { const i = $('[data-url]', panel); if (i) i.value = text; }

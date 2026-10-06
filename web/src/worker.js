@@ -1250,27 +1250,34 @@ export class Hub extends DurableObject {
       'music:add': H(async function ({ att, me, d }) {
         if (att.voice?.roomId !== d.roomId) return { ok: false, error: 'Entre na call pra pôr música' };
         const url = String(d.url || '').trim().slice(0, 500);
-        if (url.length < 2) return { ok: false, error: 'Digite o nome da música ou cole um link' };
+        const given = Array.isArray(d.items) ? d.items.slice(0, MUSIC_QUEUE).filter((x) => x && /^[\w-]{11}$/.test(x.id)) : [];
+        if (url.length < 2 && !given.length) return { ok: false, error: 'Digite o nome da música ou cole um link' };
         const by = me.name;
         let items, label;
+        // A YouTube playlist read by the app itself (see addMusic in the app).
+        if (given.length) {
+          items = given.map((x) => ({ id: x.id, title: String(x.title || 'Vídeo do YouTube').slice(0, 120), author: String(x.author || '').slice(0, 60) }));
+          label = String(d.label || 'Playlist').slice(0, 80);
+        }
         let spot = /(?:open\.spotify\.com\/(?:intl-[\w-]+\/)?|spotify:)(track|album|playlist|artist)[/:]([A-Za-z0-9]{10,40})/.exec(url);
         const ytList = /youtube\.com\/playlist\?(?:.*&)?list=([\w-]{10,60})/.exec(url);
         const ytVideo = /(?:youtu\.be\/|youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/|live\/|embed\/))([\w-]{11})/.exec(url);
-        if (!spot && /spotify\.link\/|spoti\.fi\//.test(url)) {
+        if (items) { /* list from the app */ } else if (!spot && /spotify\.link\/|spoti\.fi\//.test(url)) {
           // Short share link: follow it to the real open.spotify.com address.
           const r = await fetch(url.startsWith('http') ? url : 'https://' + url, { headers: BROWSER, redirect: 'follow' }).catch(() => null);
           const body = r ? r.url + ' ' + (await r.text().catch(() => '')) : '';
           spot = /open\.spotify\.com\/(?:intl-[\w-]+\/)?(track|album|playlist|artist)\/([A-Za-z0-9]{10,40})/.exec(body);
           if (!spot) return { ok: false, error: 'Não consegui abrir esse link do Spotify' };
         }
-        if (spot) {
+        if (items) { /* list from the app */ } else if (spot) {
           const res = await spotifyTracks(spot[1], spot[2]).catch(() => null);
           if (!res?.tracks.length) return { ok: false, error: 'Não consegui ler esse link do Spotify (é público?)' };
           items = res.tracks.map((t) => ({ id: null, title: t.title.slice(0, 120), author: t.author.slice(0, 60), seconds: t.seconds, src: 'spotify' }));
           label = spot[1] === 'track' ? items[0].title : `${res.name.slice(0, 80)} (Spotify)`;
         } else if (ytList && !ytVideo) {
           const res = await youtubePlaylist(ytList[1]).catch(() => null);
-          if (!res?.tracks.length) return { ok: false, error: 'Não consegui ler essa playlist (é pública?)' };
+          // ytList: the app then reads it from its own connection and sends the list (addMusic).
+          if (!res?.tracks.length) return { ok: false, error: 'Não consegui ler essa playlist (é pública?)', ytList: ytList[1] };
           items = res.tracks.map((t) => ({ id: t.id, title: t.title.slice(0, 120), author: t.author.slice(0, 60) }));
           label = res.name.slice(0, 80);
         } else {

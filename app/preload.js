@@ -19,6 +19,7 @@ contextBridge.exposeInMainWorld('bando', {
     on: (fn) => ipcRenderer.on('hotkey', (_, ev) => fn(ev)),
   },
   audioExcludable: () => ipcRenderer.invoke('audio:excludable'),
+  ytPlaylist: (listId) => ipcRenderer.invoke('yt:playlist', listId),
   update: {
     state: () => ipcRenderer.invoke('update:state'),
     check: () => ipcRenderer.invoke('update:check'),
