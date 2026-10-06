@@ -1,5 +1,14 @@
 # STATE
 
+## Corrida da noite 2026-10-06 (dono dormindo, /loop) — no main, ainda NÃO publicado como versão
+- Live: canvas manda 1 quadro por quadro capturado (`captureStream(0)` + `requestFrame`) em vez de reamostrar a 60 Hz (tirava/repetia quadro = engasgo).
+- Atalhos globais Ctrl+Shift+M/D (funcionam com o jogo na frente, só durante call; liga/desliga em Voz).
+- Volume de amigo até 200% (GainNode acima de 100%).
+- Visual: bandos viraram abas no topo; salas de voz em cartões no alto da coluna; Galera mostra em que sala cada um está (DESIGN.md → Composição).
+- "Chamar a galera" (sino no painel de voz, ou /chamar): avisa quem está online e fora da call.
+- Servidor (código, falta publicar): upload sem tamanho recusado, 500 MB/dia por conta, editar msg exige acesso, `voice:summon`.
+- e2e: usa as mesmas flags do app (caminho GPU testado), aceita `SERVER=http://localhost:8799` (wrangler dev com `--compatibility-date 2026-06-24`).
+
 ## Onde parei (2026-10-06 ~06h)
 - v0.2.8 (Win+Mac): bandeja (X esconde, clique direito → Sair), som do PC exclui o próprio app no Win11 (`loopbackWithoutChrome`; Win10 não suporta → aviso), sem filtros de voz no som da live, canvas resiste a perda de contexto, fallback sem som se a captura de áudio falhar (caminho Win11 não testado aqui).
 - v0.2.6 publicada (Windows; Mac via CI em Everson9/bando). Repo agora é **Everson9/bando** (privado); hxdgDES/bando arquivado. hxdgDES é colaborador (push) → `gh ... -R Everson9/bando` funciona com a conta ativa.
