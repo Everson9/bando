@@ -504,6 +504,8 @@ svg.i { width: 20px; height: 20px; flex: none; stroke: currentColor; fill: none;
 .music-q { position: relative; display: flex; align-items: center; gap: 8px; background: var(--raised); border-radius: var(--r-sm); padding: 6px 6px 6px 8px; }
 .music-n { color: var(--muted); font-size: 13px; width: 14px; flex: none; }
 .music-q img { width: 48px; height: 36px; object-fit: cover; border-radius: 4px; flex: none; }
+.music-ph { width: 48px; height: 36px; border-radius: 4px; flex: none; display: grid; place-items: center; background: var(--hover); color: var(--muted); }
+.music-ph .i { width: 18px; height: 18px; }
 .music-q-txt { flex: 1; min-width: 0; }
 .music-q-txt b { display: block; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .music-q-txt small { color: var(--muted); font-size: 12px; }

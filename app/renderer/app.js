@@ -1762,7 +1762,8 @@ function soundBubble(userId, text) {
 
 // ---------- chat commands (/ or !) with autocomplete ----------
 const COMMANDS = [
-  { name: 'tocar', args: '<música ou link>', desc: 'Põe uma música na Rádio da call (busca no YouTube pelo nome)' },
+  { name: 'tocar', args: '<música ou link>', desc: 'Põe na Rádio: nome da música, link do YouTube (vídeo ou playlist) ou do Spotify (música, álbum, playlist)' },
+  { name: 'embaralhar', desc: 'Embaralha a fila da Rádio' },
   { name: 'pular', desc: 'Pula a música que está tocando' },
   { name: 'pausar', desc: 'Pausa a música' },
   { name: 'continuar', desc: 'Volta a tocar a música pausada' },
@@ -1851,7 +1852,7 @@ async function runCommand(cmd, channelId) {
       return botSay(r?.ok ? (r.n ? `Chamei ${r.n} ${r.n === 1 ? 'pessoa' : 'pessoas'} pra colar na call.` : 'Ninguém online fora da call agora.') : esc(r?.error || 'Não deu'));
     }
     case 'tocar': {
-      if (!cmd.arg) return botSay('Diga o que tocar, ex.: <b>/tocar billie jean</b> ou cole um link do YouTube.');
+      if (!cmd.arg) return botSay('Diga o que tocar, ex.: <b>/tocar billie jean</b>, ou cole um link do YouTube ou do Spotify (playlist também).');
       botSay(`Procurando <b>${esc(cmd.arg)}</b>…`);
       const r = await req('music:add', { url: cmd.arg });
       return botSay(r.ok ? `🎵 <b>${esc(r.title)}</b> ${cur ? 'entrou na fila' : 'vai tocar agora'}.` : esc(r.error || 'Não deu'));
@@ -1868,6 +1869,12 @@ async function runCommand(cmd, channelId) {
       if (!cur) return botSay('Nada tocando.');
       await req('music:pause', { on: false });
       return botSay('Tocando de novo.');
+    case 'embaralhar': {
+      const n = music.state?.queue?.length || 0;
+      if (n < 2) return botSay('Precisa de 2+ músicas na fila pra embaralhar.');
+      await req('music:shuffle');
+      return botSay(`Embaralhei as ${n} músicas da fila.`);
+    }
     case 'parar':
       await req('music:stop');
       return botSay('Parei a música e limpei a fila.');
@@ -2274,6 +2281,10 @@ function syncMusic() {
   if (paused !== music.paused) { music.paused = paused; musicPost(paused ? { cmd: 'pause' } : { cmd: 'play', at }); }
   else if (!paused && Math.abs(music.t - at) > 2.5) musicPost({ cmd: 'seek', at });
 }
+function musicThumb(t, size) {
+  if (t.id) return `<img src="https://i.ytimg.com/vi/${esc(t.id)}/${size}.jpg" alt="">`;
+  return `<span class="music-ph" title="Do Spotify: acha o vídeo quando chegar a vez">${icon('music')}</span>`;
+}
 const fmtClock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 function updateMusicProgress() {
   const bar = $('.music-panel .music-bar i'), time = $('.music-panel [data-time]');
@@ -2304,7 +2315,7 @@ function renderMusicPanel(stage) {
     <div class="row between"><b class="music-title">${icon('music')}Rádio do bando</b><button class="icon-btn" data-mclose title="Fechar">${icon('x')}</button></div>
     ${cur ? `
       <div class="music-now ${music.shownNow !== cur.key ? 'fresh' : ''}">
-        <img src="https://i.ytimg.com/vi/${esc(cur.id)}/mqdefault.jpg" alt="">
+        ${musicThumb(cur, 'mqdefault')}
         <div><b>${esc(cur.title)}</b><small>${esc(cur.author || '')}${cur.author ? ' · ' : ''}pedido por ${esc(cur.by)}</small></div>
       </div>
       <div class="music-bar"><i></i></div>
@@ -2314,15 +2325,15 @@ function renderMusicPanel(stage) {
           <button class="icon-btn" data-mskip title="Pular">${icon('skip')}</button>
           <button class="icon-btn" data-mstop title="Parar e limpar a fila">${icon('x')}</button>
         </div>
-      </div>` : '<p class="muted">Nada tocando. Digite o nome da música (ex.: billie jean) ou cole um link do YouTube: todo mundo da call ouve junto.</p>'}
+      </div>` : '<p class="muted">Nada tocando. Digite o nome da música (ex.: billie jean) ou cole um link do YouTube ou do Spotify (música, álbum ou playlist): todo mundo da call ouve junto.</p>'}
     <form class="row" data-madd><input class="input" data-url placeholder="Nome da música ou link" style="flex:1;min-width:0" ${music.busy ? 'disabled' : ''}><button class="btn primary" ${music.busy ? 'disabled' : ''}>${music.busy ? '<i class="spin"></i>Buscando…' : 'Pôr'}</button></form>
     ${music.flash ? `<div class="music-flash ${music.flash.bad ? 'bad' : ''}">${music.flash.bad ? icon('x') : '<svg class="i check" viewBox="0 0 24 24"><path d="M5 12.5 10 17 19 7"/></svg>'}<span>${esc(music.flash.text)}</span></div>` : ''}
     <label class="field"><span>Volume da música (só pra você)</span><input type="range" min="0" max="100" value="${LS.get('musicVolume', 40)}" data-mvol style="accent-color:var(--accent)"></label>
-    <span class="label">${st.queue.length ? `A seguir — ${st.queue.length}` : 'Fila vazia'}</span>
+    <div class="row between"><span class="label">${st.queue.length ? `A seguir — ${st.queue.length}` : 'Fila vazia'}</span>${st.queue.length > 1 ? `<div class="row" style="gap:4px"><button class="btn ghost small-btn" data-mshuffle>Embaralhar</button><button class="btn ghost small-btn" data-mclear>Limpar fila</button></div>` : ''}</div>
     ${st.queue.length ? `<div class="music-queue">${st.queue.map((q, i) => `
       <div class="music-q ${music.seen.has(q.key) ? '' : 'fresh'}">
         <span class="music-n">${i + 1}</span>
-        <img src="https://i.ytimg.com/vi/${esc(q.id)}/default.jpg" alt="">
+        ${musicThumb(q, 'default')}
         <div class="music-q-txt"><b title="${esc(q.title)}">${esc(q.title)}</b><small>${esc(q.by)}</small></div>
         <div class="music-q-acts">
           <button class="icon-btn" data-mjump="${esc(q.key)}" title="Tocar agora">${icon('play')}</button>
@@ -2358,6 +2369,8 @@ function renderMusicPanel(stage) {
   b('[data-mpause]', () => req('music:pause', { on: !paused }));
   b('[data-mskip]', () => req('music:skip'));
   b('[data-mstop]', () => req('music:stop'));
+  b('[data-mshuffle]', () => req('music:shuffle'));
+  b('[data-mclear]', () => req('music:clear'));
   $$('[data-mrm]', panel).forEach((x) => (x.onclick = () => req('music:remove', { key: x.dataset.mrm })));
   $$('[data-mjump]', panel).forEach((x) => (x.onclick = () => req('music:jump', { key: x.dataset.mjump })));
   $$('[data-mup]', panel).forEach((x) => (x.onclick = () => req('music:move', { key: x.dataset.mup, dir: -1 })));

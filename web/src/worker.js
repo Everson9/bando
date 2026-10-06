@@ -41,16 +41,33 @@ function safeEqual(a, b) {
   return r === 0;
 }
 
+const BROWSER = {
+  'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36',
+  'accept-language': 'pt-BR,pt;q=0.9,en;q=0.8',
+  cookie: 'CONSENT=YES+1; SOCS=CAI',
+};
+const MUSIC_QUEUE = 100;
+
+// YouTube sometimes answers a burst of requests with redirects that set a cookie and loop when the
+// cookie isn't sent back (Workers' fetch keeps no cookie jar): follow by hand, carrying cookies.
+async function ytFetch(url) {
+  let cookie = BROWSER.cookie;
+  for (let hop = 0; hop < 5; hop++) {
+    const r = await fetch(url, { headers: { ...BROWSER, cookie }, redirect: 'manual' });
+    if (r.status < 300 || r.status >= 400) return r;
+    const set = r.headers.getSetCookie?.() || [];
+    for (const c of set) { const kv = c.split(';')[0]; const k = kv.split('=')[0]; cookie = cookie.split('; ').filter((x) => !x.startsWith(k + '=')).concat(kv).join('; '); }
+    const loc = r.headers.get('location');
+    if (!loc) return r;
+    url = new URL(loc, url).href;
+  }
+  throw new Error('youtube redirects');
+}
+
 // YouTube search without an API key: read the results page's embedded ytInitialData (what music
 // bots like Jockie/ytsr do). Returns [{ id, title, author, seconds }].
 async function youtubeSearch(q, limit = 6) {
-  const r = await fetch('https://www.youtube.com/results?search_query=' + encodeURIComponent(q) + '&sp=EgIQAQ%253D%253D', {
-    headers: {
-      'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36',
-      'accept-language': 'pt-BR,pt;q=0.9,en;q=0.8',
-      cookie: 'CONSENT=YES+1; SOCS=CAI',
-    },
-  });
+  const r = await ytFetch('https://www.youtube.com/results?search_query=' + encodeURIComponent(q) + '&sp=EgIQAQ%253D%253D');
   if (!r.ok) return [];
   const html = await r.text();
   const m = /var ytInitialData = (\{.*?\});<\/script>/s.exec(html) || /ytInitialData"\] = (\{.*?\});/s.exec(html);
@@ -71,6 +88,64 @@ async function youtubeSearch(q, limit = 6) {
   };
   walk(data.contents);
   return out;
+}
+
+// A public YouTube playlist page (first ~100 videos). Returns { name, tracks: [{ id, title, author, seconds }] }.
+async function youtubePlaylist(listId) {
+  const r = await ytFetch('https://www.youtube.com/playlist?list=' + encodeURIComponent(listId));
+  if (!r.ok) return null;
+  const m = /var ytInitialData = (\{.*?\});<\/script>/s.exec(await r.text());
+  if (!m) return null;
+  let data;
+  try { data = JSON.parse(m[1]); } catch { return null; }
+  const tracks = [];
+  const clock = (s) => (/^\d+(:\d+)+$/.test(s || '') ? s.split(':').reduce((a, x) => a * 60 + +x, 0) : 0);
+  const walk = (o) => {
+    if (!o || typeof o !== 'object' || tracks.length >= MUSIC_QUEUE) return;
+    if (o.playlistVideoRenderer?.videoId) {
+      const v = o.playlistVideoRenderer;
+      tracks.push({ id: v.videoId, title: v.title?.runs?.[0]?.text || '', author: v.shortBylineText?.runs?.[0]?.text || '', seconds: +v.lengthSeconds || 0 });
+      return;
+    }
+    if (o.lockupViewModel?.contentType === 'LOCKUP_CONTENT_TYPE_VIDEO') {
+      const v = o.lockupViewModel, md = v.metadata?.lockupMetadataViewModel;
+      const author = md?.metadata?.contentMetadataViewModel?.metadataRows?.[0]?.metadataParts?.[0]?.text?.content || '';
+      const len = JSON.stringify(v.contentImage || {}).match(/"text":"(\d+(?::\d+)+)"/)?.[1];
+      tracks.push({ id: v.contentId, title: md?.title?.content || '', author, seconds: clock(len) });
+      return;
+    }
+    for (const k in o) walk(o[k]);
+  };
+  walk(data.contents);
+  const name = data.metadata?.playlistMetadataRenderer?.title || data.header?.pageHeaderRenderer?.pageTitle || 'Playlist';
+  return { name, tracks: tracks.filter((t) => /^[\w-]{11}$/.test(t.id)) };
+}
+
+// Spotify without an API key: the public embed page carries the title, artists and track list
+// (what Discord music bots read). Songs then play from YouTube — Spotify itself can't be streamed
+// to a whole call. Returns { name, tracks: [{ title, author, seconds }] }.
+async function spotifyTracks(kind, id) {
+  const r = await fetch(`https://open.spotify.com/embed/${kind}/${id}`, { headers: BROWSER });
+  if (!r.ok) return null;
+  const m = /<script id="__NEXT_DATA__" type="application\/json">(.*?)<\/script>/s.exec(await r.text());
+  if (!m) return null;
+  let e;
+  try { e = JSON.parse(m[1]).props?.pageProps?.state?.data?.entity; } catch { return null; }
+  if (!e) return null;
+  if (kind === 'track') return { name: e.name || e.title, tracks: [{ title: e.name || e.title || '', author: (e.artists || []).map((a) => a.name).join(', ') || e.subtitle || '', seconds: Math.round((e.duration || 0) / 1000) }] };
+  const tracks = (e.trackList || []).filter((t) => t.isPlayable !== false && t.title).map((t) => ({ title: t.title, author: t.subtitle || '', seconds: Math.round((t.duration || 0) / 1000) }));
+  return { name: e.name || e.title || 'Spotify', tracks };
+}
+
+// A song known only by name (from Spotify): best YouTube match, preferring the same length.
+async function youtubeFor(track) {
+  const found = await youtubeSearch(`${track.title} ${track.author}`.trim()).catch(() => []);
+  if (!found.length) return null;
+  if (track.seconds) {
+    const close = found.filter((v) => Math.abs(v.seconds - track.seconds) <= 15).sort((a, b) => Math.abs(a.seconds - track.seconds) - Math.abs(b.seconds - track.seconds))[0];
+    if (close) return close.id;
+  }
+  return (found.find((v) => v.seconds > 30 && v.seconds <= 900) || found[0]).id;
 }
 
 export default {
@@ -349,10 +424,27 @@ export class Hub extends DurableObject {
     else this.sql.exec('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', 'music:' + roomId, JSON.stringify(st));
     this.toUsers(this.audience(roomId), 'music:update', { roomId, state: st, now: Date.now() });
   }
-  musicNext(roomId, st) {
-    const next = st.queue.shift();
+  // Songs from Spotify enter the queue by name; the YouTube video is found when it's their turn
+  // (one search per song, not 100 at once). Unfindable ones are skipped.
+  async musicNext(roomId, st) {
+    let next;
+    while ((next = st.queue.shift())) {
+      if (next.id) break;
+      next.id = await youtubeFor(next).catch(() => null);
+      if (next.id) break;
+    }
     st.current = next ? { ...next, startedAt: Date.now() + 1500, pausedAt: null } : null;
     this.musicSet(roomId, st);
+  }
+  // Music events of a room run one at a time: a YouTube lookup in the middle must not let a second
+  // "ended"/"skip" read the same state and skip twice.
+  withMusic(roomId, fn) {
+    const locks = (this.musicLocks ||= new Map());
+    const run = (locks.get(roomId) || Promise.resolve()).then(fn, fn);
+    const tail = run.catch(() => {});
+    locks.set(roomId, tail);
+    tail.then(() => { if (locks.get(roomId) === tail) locks.delete(roomId); });
+    return run;
   }
 
   removeMember(g, userId) {
@@ -1057,81 +1149,141 @@ export class Hub extends DurableObject {
 
       'music:add': H(async function ({ att, me, d }) {
         if (att.voice?.roomId !== d.roomId) return { ok: false, error: 'Entre na call pra pôr música' };
-        const url = String(d.url || '').trim();
-        const m = /(?:youtu\.be\/|youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/|live\/|embed\/))([\w-]{11})/.exec(url);
-        let id = m?.[1];
-        let title = 'Vídeo do YouTube', author = '';
-        if (!id) {
-          // Typed a name ("billie jean"): search like music bots do, prefer songs under 15 min.
-          if (url.length < 2) return { ok: false, error: 'Digite o nome da música ou cole um link' };
-          const found = await youtubeSearch(url).catch(() => []);
-          const pick = found.find((v) => v.seconds > 30 && v.seconds <= 900) || found[0];
-          if (!pick) return { ok: false, error: 'Não achei nada com esse nome' };
-          id = pick.id; title = pick.title.slice(0, 120); author = pick.author.slice(0, 60);
+        const url = String(d.url || '').trim().slice(0, 500);
+        if (url.length < 2) return { ok: false, error: 'Digite o nome da música ou cole um link' };
+        const by = me.name;
+        let items, label;
+        let spot = /(?:open\.spotify\.com\/(?:intl-[\w-]+\/)?|spotify:)(track|album|playlist|artist)[/:]([A-Za-z0-9]{10,40})/.exec(url);
+        const ytList = /youtube\.com\/playlist\?(?:.*&)?list=([\w-]{10,60})/.exec(url);
+        const ytVideo = /(?:youtu\.be\/|youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/|live\/|embed\/))([\w-]{11})/.exec(url);
+        if (!spot && /spotify\.link\/|spoti\.fi\//.test(url)) {
+          // Short share link: follow it to the real open.spotify.com address.
+          const r = await fetch(url.startsWith('http') ? url : 'https://' + url, { headers: BROWSER, redirect: 'follow' }).catch(() => null);
+          const body = r ? r.url + ' ' + (await r.text().catch(() => '')) : '';
+          spot = /open\.spotify\.com\/(?:intl-[\w-]+\/)?(track|album|playlist|artist)\/([A-Za-z0-9]{10,40})/.exec(body);
+          if (!spot) return { ok: false, error: 'Não consegui abrir esse link do Spotify' };
         }
-        if (title === 'Vídeo do YouTube') try {
-          const r = await fetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent('https://www.youtube.com/watch?v=' + id)}`);
-          if (r.ok) { const j = await r.json(); title = String(j.title || title).slice(0, 120); author = String(j.author_name || '').slice(0, 60); }
-          else if (r.status === 401 || r.status === 403) return { ok: false, error: 'Esse vídeo não pode tocar fora do YouTube' };
-          else if (r.status === 404 || r.status === 400) return { ok: false, error: 'Vídeo não encontrado' };
-        } catch {}
-        const st = this.musicGet(d.roomId);
-        if (st.queue.length >= 50) return { ok: false, error: 'Fila cheia (50)' };
-        st.queue.push({ key: newId(), id, title, author, by: me.name });
-        if (!st.current) this.musicNext(d.roomId, st); else this.musicSet(d.roomId, st);
-        return { ok: true, title };
+        if (spot) {
+          const res = await spotifyTracks(spot[1], spot[2]).catch(() => null);
+          if (!res?.tracks.length) return { ok: false, error: 'Não consegui ler esse link do Spotify (é público?)' };
+          items = res.tracks.map((t) => ({ id: null, title: t.title.slice(0, 120), author: t.author.slice(0, 60), seconds: t.seconds, src: 'spotify' }));
+          label = spot[1] === 'track' ? items[0].title : `${res.name.slice(0, 80)} (Spotify)`;
+        } else if (ytList && !ytVideo) {
+          const res = await youtubePlaylist(ytList[1]).catch(() => null);
+          if (!res?.tracks.length) return { ok: false, error: 'Não consegui ler essa playlist (é pública?)' };
+          items = res.tracks.map((t) => ({ id: t.id, title: t.title.slice(0, 120), author: t.author.slice(0, 60) }));
+          label = res.name.slice(0, 80);
+        } else {
+          let id = ytVideo?.[1];
+          let title = 'Vídeo do YouTube', author = '';
+          if (!id) {
+            // Typed a name ("billie jean"): search like music bots do, prefer songs under 15 min.
+            const found = await youtubeSearch(url).catch(() => []);
+            const pick = found.find((v) => v.seconds > 30 && v.seconds <= 900) || found[0];
+            if (!pick) return { ok: false, error: 'Não achei nada com esse nome' };
+            id = pick.id; title = pick.title.slice(0, 120); author = pick.author.slice(0, 60);
+          }
+          if (title === 'Vídeo do YouTube') try {
+            const r = await fetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent('https://www.youtube.com/watch?v=' + id)}`);
+            if (r.ok) { const j = await r.json(); title = String(j.title || title).slice(0, 120); author = String(j.author_name || '').slice(0, 60); }
+            else if (r.status === 401 || r.status === 403) return { ok: false, error: 'Esse vídeo não pode tocar fora do YouTube' };
+            else if (r.status === 404 || r.status === 400) return { ok: false, error: 'Vídeo não encontrado' };
+          } catch {}
+          items = [{ id, title, author }];
+          label = title;
+        }
+        return this.withMusic(d.roomId, async () => {
+          const st = this.musicGet(d.roomId);
+          const room = MUSIC_QUEUE - st.queue.length;
+          if (room <= 0) return { ok: false, error: `Fila cheia (${MUSIC_QUEUE})` };
+          const add = items.slice(0, room).map((x) => ({ key: newId(), ...x, by }));
+          st.queue.push(...add);
+          if (!st.current) await this.musicNext(d.roomId, st); else this.musicSet(d.roomId, st);
+          if (items.length === 1) return { ok: true, title: label, count: 1 };
+          const left = items.length - add.length;
+          return { ok: true, title: `${label} · ${add.length} músicas${left ? ` (fila cheia: ${left} ficaram de fora)` : ''}`, count: add.length };
+        });
       }),
 
       'music:skip': H(function ({ att, d }) {
         if (att.voice?.roomId !== d.roomId) return { ok: false, error: 'Só quem está na call' };
-        this.musicNext(d.roomId, this.musicGet(d.roomId));
+        return this.withMusic(d.roomId, () => this.musicNext(d.roomId, this.musicGet(d.roomId)));
       }),
 
       'music:ended': H(function ({ att, d }) {
         if (att.voice?.roomId !== d.roomId) return;
-        const st = this.musicGet(d.roomId);
-        if (st.current?.key === d.key) this.musicNext(d.roomId, st); // first reporter wins
+        return this.withMusic(d.roomId, async () => {
+          const st = this.musicGet(d.roomId);
+          if (st.current?.key === d.key) await this.musicNext(d.roomId, st); // first reporter wins
+        });
       }),
 
       'music:pause': H(function ({ att, d }) {
         if (att.voice?.roomId !== d.roomId) return { ok: false, error: 'Só quem está na call' };
-        const st = this.musicGet(d.roomId);
-        if (!st.current) return;
-        if (d.on && st.current.pausedAt == null) st.current.pausedAt = Math.max(0, Date.now() - st.current.startedAt);
-        if (!d.on && st.current.pausedAt != null) { st.current.startedAt = Date.now() - st.current.pausedAt; st.current.pausedAt = null; }
-        this.musicSet(d.roomId, st);
+        return this.withMusic(d.roomId, () => {
+          const st = this.musicGet(d.roomId);
+          if (!st.current) return;
+          if (d.on && st.current.pausedAt == null) st.current.pausedAt = Math.max(0, Date.now() - st.current.startedAt);
+          if (!d.on && st.current.pausedAt != null) { st.current.startedAt = Date.now() - st.current.pausedAt; st.current.pausedAt = null; }
+          this.musicSet(d.roomId, st);
+        });
       }),
 
       'music:remove': H(function ({ att, d }) {
         if (att.voice?.roomId !== d.roomId) return { ok: false, error: 'Só quem está na call' };
-        const st = this.musicGet(d.roomId);
-        st.queue = st.queue.filter((x) => x.key !== d.key);
-        this.musicSet(d.roomId, st);
+        return this.withMusic(d.roomId, () => {
+          const st = this.musicGet(d.roomId);
+          st.queue = st.queue.filter((x) => x.key !== d.key);
+          this.musicSet(d.roomId, st);
+        });
       }),
 
       // Play a queued song right now (it jumps the line; the current one is dropped).
       'music:jump': H(function ({ att, d }) {
         if (att.voice?.roomId !== d.roomId) return { ok: false, error: 'Só quem está na call' };
-        const st = this.musicGet(d.roomId);
-        const i = st.queue.findIndex((x) => x.key === d.key);
-        if (i < 0) return { ok: false, error: 'Não está mais na fila' };
-        st.queue.unshift(...st.queue.splice(i, 1));
-        this.musicNext(d.roomId, st);
+        return this.withMusic(d.roomId, async () => {
+          const st = this.musicGet(d.roomId);
+          const i = st.queue.findIndex((x) => x.key === d.key);
+          if (i < 0) return { ok: false, error: 'Não está mais na fila' };
+          st.queue.unshift(...st.queue.splice(i, 1));
+          await this.musicNext(d.roomId, st);
+        });
       }),
 
       'music:move': H(function ({ att, d }) {
         if (att.voice?.roomId !== d.roomId) return { ok: false, error: 'Só quem está na call' };
-        const st = this.musicGet(d.roomId);
-        const i = st.queue.findIndex((x) => x.key === d.key);
-        const j = i + (d.dir < 0 ? -1 : 1);
-        if (i < 0 || j < 0 || j >= st.queue.length) return;
-        [st.queue[i], st.queue[j]] = [st.queue[j], st.queue[i]];
-        this.musicSet(d.roomId, st);
+        return this.withMusic(d.roomId, () => {
+          const st = this.musicGet(d.roomId);
+          const i = st.queue.findIndex((x) => x.key === d.key);
+          const j = i + (d.dir < 0 ? -1 : 1);
+          if (i < 0 || j < 0 || j >= st.queue.length) return;
+          [st.queue[i], st.queue[j]] = [st.queue[j], st.queue[i]];
+          this.musicSet(d.roomId, st);
+        });
+      }),
+
+      // Empty the queue but keep the current song playing.
+      'music:clear': H(function ({ att, d }) {
+        if (att.voice?.roomId !== d.roomId) return { ok: false, error: 'Só quem está na call' };
+        return this.withMusic(d.roomId, () => {
+          const st = this.musicGet(d.roomId);
+          st.queue = [];
+          this.musicSet(d.roomId, st);
+        });
+      }),
+
+      'music:shuffle': H(function ({ att, d }) {
+        if (att.voice?.roomId !== d.roomId) return { ok: false, error: 'Só quem está na call' };
+        return this.withMusic(d.roomId, () => {
+          const st = this.musicGet(d.roomId);
+          for (let i = st.queue.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [st.queue[i], st.queue[j]] = [st.queue[j], st.queue[i]]; }
+          this.musicSet(d.roomId, st);
+        });
       }),
 
       'music:stop': H(function ({ att, d }) {
         if (att.voice?.roomId !== d.roomId) return { ok: false, error: 'Só quem está na call' };
-        this.musicSet(d.roomId, { queue: [], current: null });
+        return this.withMusic(d.roomId, () => this.musicSet(d.roomId, { queue: [], current: null }));
       }),
 
       ping: H(function () { return { ok: true, t: Date.now() }; }, true),
