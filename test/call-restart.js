@@ -9,6 +9,11 @@ app.commandLine.appendSwitch('use-fake-device-for-media-stream');
 app.commandLine.appendSwitch('use-fake-ui-for-media-stream');
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 app.commandLine.appendSwitch('mute-audio');
+// Same as app/main.js: a window covered by others (three stacked on a small CI screen) must not be
+// put to sleep, or its mic processing goes quiet (seen on macOS).
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
+app.commandLine.appendSwitch('disable-background-timer-throttling');
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 for (const ch of ['update:state', 'update:check']) ipcMain.handle(ch, () => ({ status: 'manual' }));
 ipcMain.handle('audio:excludable', () => false);
 ipcMain.handle('hotkeys:status', () => ({}));
