@@ -128,8 +128,12 @@ function makeCanvasPipe(source, getPreset) {
   v.muted = true; v.playsInline = true; v.srcObject = source;
   v.play().catch(() => {});
   const c = document.createElement('canvas');
-  const ctx = c.getContext('2d', { alpha: false, desynchronized: true });
-  let stopped = false, last = 0;
+  let ctx = c.getContext('2d', { alpha: false });
+  let stopped = false, last = 0, lost = false;
+  // Under heavy GPU load (games) the canvas can lose its context: skip frames until it's back,
+  // keeping the last image instead of sending black.
+  c.addEventListener('contextlost', (e) => { e.preventDefault(); lost = true; });
+  c.addEventListener('contextrestored', () => { lost = false; ctx = c.getContext('2d', { alpha: false }); });
   const fit = () => {
     const pr = getPreset();
     const sw = v.videoWidth || pr.width, sh = v.videoHeight || pr.height;
@@ -137,7 +141,11 @@ function makeCanvasPipe(source, getPreset) {
     const w = Math.max(2, Math.round((sw * k) / 2) * 2), h = Math.max(2, Math.round((sh * k) / 2) * 2);
     if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
   };
-  const draw = () => { if (stopped || v.readyState < 2) return; fit(); ctx.drawImage(v, 0, 0, c.width, c.height); last = performance.now(); };
+  const draw = () => {
+    if (stopped || lost || v.readyState < 2 || !v.videoWidth) return;
+    fit();
+    try { ctx.drawImage(v, 0, 0, c.width, c.height); last = performance.now(); } catch {}
+  };
   const onFrame = () => { if (stopped) return; draw(); v.requestVideoFrameCallback(onFrame); };
   v.requestVideoFrameCallback(onFrame);
   // Window minimized → no compositor frames → requestVideoFrameCallback stops. Keep drawing on a timer.
@@ -572,7 +580,7 @@ export class VoiceEngine extends EventTarget {
     await window.bando.selectScreen({ id: sourceId, audio: !!withAudio });
     const fresh = await navigator.mediaDevices.getDisplayMedia({
       video: { width: { ideal: preset.width, max: preset.width }, height: { ideal: preset.height, max: preset.height }, frameRate: { ideal: preset.fps, max: preset.fps } },
-      audio: !!withAudio,
+      audio: withAudio ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2 } : false,
     });
     const live = this.screen;
     const nv = fresh.getVideoTracks()[0];
@@ -611,7 +619,7 @@ export class VoiceEngine extends EventTarget {
         height: { ideal: preset.height, max: preset.height },
         frameRate: { ideal: preset.fps, max: preset.fps },
       },
-      audio: !!withAudio,
+      audio: withAudio ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2 } : false,
     });
     const vt = stream.getVideoTracks()[0];
     vt.contentHint = preset.content;

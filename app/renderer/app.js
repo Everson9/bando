@@ -2347,10 +2347,17 @@ async function openScreenPicker() {
         <input type="range" min="3" max="25" step="1" data-mbps style="accent-color:var(--accent)">
         <small class="muted">Mais alto = imagem firme em movimento rápido. Cada amigo assistindo direto puxa isso do seu upload. Com cabo e 250 Mb, 12 a 15 vai liso.</small>
       </label>
-      ${window.bando.platform === 'win32' ? `<div class="row between"><div><b>Som do PC</b><br><small class="muted">Transmite o áudio do Windows junto. Quem tá na call pode se ouvir com atraso.</small></div><button class="toggle" data-audio aria-label="Som do PC"></button></div>` : ''}
+      ${window.bando.platform === 'win32' ? `<div class="row between"><div><b>Som do PC</b><br><small class="muted" data-audio-hint>Transmite o som do jogo/vídeo junto.</small></div><button class="toggle" data-audio aria-label="Som do PC"></button></div>` : ''}
     </div>
     <div class="modal-foot">${live ? `<button class="btn danger" data-stop style="margin-right:auto">${icon('x')}Parar transmissão</button>` : ''}<button class="btn ghost" data-x>${live ? 'Fechar' : 'Cancelar'}</button><button class="btn primary" data-go>${icon('screen')}${live ? 'Aplicar' : 'Transmitir'}</button></div>`, { wide: true });
   const grid = $('.picker-grid', m.el);
+  window.bando.audioExcludable?.().then((ok) => {
+    const h = $('[data-audio-hint]', m.el);
+    if (!h) return;
+    h.innerHTML = ok
+      ? 'Transmite o som do jogo/vídeo junto. A voz da call e a Rádio ficam de fora.'
+      : '<b style="color:#F2C14E">Windows 10:</b> o som do PC leva junto a voz da call e a Rádio, e o pessoal ouve eco atrasado. Use só se precisar mesmo (no Windows 11 isso não acontece).';
+  });
   const draw = () => {
     $$('[data-k]', m.el).forEach((b) => b.classList.toggle('on', b.dataset.k === kind));
     const list = sources.filter((s) => s.kind === kind);

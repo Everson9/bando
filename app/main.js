@@ -1,6 +1,6 @@
 // Electron main process. Kept deliberately small: one window, no extra helper windows,
 // talks to the hosted Bando server (Cloudflare), see web/.
-const { app, BrowserWindow, ipcMain, desktopCapturer, session, shell, Notification, clipboard } = require('electron');
+const { app, BrowserWindow, ipcMain, desktopCapturer, session, shell, Notification, clipboard, Tray, Menu, nativeImage } = require('electron');
 const path = require('path');
 
 const profile = (process.argv.find((a) => a.startsWith('--perfil=')) || '').split('=')[1];
@@ -28,6 +28,10 @@ if (!gotLock) app.quit();
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); } });
 
 let win = null;
+let tray = null;
+let quitting = false;
+const ownAudioExcludable = () => process.platform === 'win32' && +require('os').release().split('.')[2] >= 20348;
+ipcMain.handle('audio:excludable', () => ownAudioExcludable());
 let pendingSource = null; // { id, audio } chosen in our own picker before getDisplayMedia()
 
 function createWindow() {
@@ -54,6 +58,15 @@ function createWindow() {
     },
   });
   win.removeMenu();
+  win.on('close', (e) => {
+    if (quitting || process.platform !== 'win32') return;
+    e.preventDefault();
+    win.hide();
+    if (!trayHintShown && Notification.isSupported()) {
+      trayHintShown = true;
+      new Notification({ title: 'O Bando continua aberto', body: 'Ele fica aqui na bandeja (perto do relógio). Clique direito no ícone → Sair pra fechar de vez.', silent: true }).show();
+    }
+  });
   win.once('ready-to-show', () => win.show());
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 
@@ -66,6 +79,23 @@ function createWindow() {
     if (input.type === 'keyDown' && (input.control || input.meta) && input.key.toLowerCase() === 'r') win.webContents.reload();
   });
 }
+
+let trayHintShown = false;
+function makeTray() {
+  if (tray) return;
+  const img = nativeImage.createFromPath(path.join(__dirname, 'renderer', 'icon.png')).resize({ width: 16, height: 16 });
+  tray = new Tray(img);
+  tray.setToolTip('Bando');
+  const show = () => { if (!win) return; win.show(); if (win.isMinimized()) win.restore(); win.focus(); };
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: 'Abrir o Bando', click: show },
+    { type: 'separator' },
+    { label: 'Sair do Bando', click: () => { quitting = true; app.quit(); } },
+  ]));
+  tray.on('click', show);
+  tray.on('double-click', show);
+}
+app.on('before-quit', () => { quitting = true; }); // updater's quitAndInstall must really close
 
 app.whenReady().then(async () => {
   if (!gotLock) return; // second copy: the first one was focused, nothing to open
@@ -83,7 +113,9 @@ app.whenReady().then(async () => {
       const chosen = sources.find((s) => s.id === pendingSource?.id) || sources[0];
       const wantAudio = pendingSource?.audio && process.platform === 'win32';
       pendingSource = null;
-      callback(wantAudio ? { video: chosen, audio: 'loopback' } : { video: chosen });
+      // Windows 11 (build ≥ 20348) can capture the PC sound *without* Bando's own playback, so
+      // friends don't hear the call echoed back. Windows 10 falls back to the full mix.
+      callback(wantAudio ? { video: chosen, audio: ownAudioExcludable() ? 'loopbackWithoutChrome' : 'loopback' } : { video: chosen });
     } catch (e) {
       console.error(e);
       callback({});
@@ -92,6 +124,7 @@ app.whenReady().then(async () => {
 
   if (canAutoUpdate) await updateBeforeStart();
   createWindow();
+  if (process.platform === 'win32') makeTray();
   setupUpdater();
 });
 
