@@ -47,9 +47,9 @@
       <ul>
         <li>Guardamos o mínimo pra o app funcionar: usuário, nome, foto, mensagens e arquivos que você manda.</li>
         <li><b>Não pedimos e-mail, telefone nem documento.</b> Não vendemos dados e não mostramos anúncio.</li>
-        <li>Sua senha é guardada embaralhada: <b>ninguém do Bando consegue ver.</b></li>
+        <li>Sua senha nem chega ao servidor: o app manda só uma versão embaralhada dela. <b>Ninguém do Bando consegue ver.</b></li>
         <li>Voz, vídeo e live são criptografados e <b>não são gravados.</b></li>
-        <li>Mensagens não são criptografadas de ponta a ponta (igual Discord, diferente de WhatsApp).</li>
+        <li><b>Conversas privadas são protegidas de ponta a ponta</b> (texto e anexos): só você e a outra pessoa leem. Mensagens nos bandos não são (igual Discord).</li>
         <li>Você baixa tudo o que é seu e exclui a conta quando quiser, dentro do app.</li>
       </ul>
     </section>
@@ -77,7 +77,7 @@
     <h2>4. Quem vê o quê</h2>
     <ul>
       <li><b>Membros do seu bando</b> veem seu perfil, se você está online, em que sala está e o que você manda ali.</li>
-      <li><b>Conversa privada:</b> só você e a outra pessoa.</li>
+      <li><b>Conversa privada:</b> só você e a outra pessoa. Quando os dois usam o app atualizado, ela fica protegida de ponta a ponta e nem o servidor consegue ler.</li>
       <li><b>Arquivos:</b> qualquer pessoa com o link exato do arquivo consegue abrir. O link é longo e aleatório, impossível de adivinhar, mas não repasse links de coisas privadas.</li>
       <li>Pessoas sem bando em comum com você não veem seu perfil, nem se você está online.</li>
     </ul>
@@ -93,7 +93,8 @@
     <ul>
       <li>Toda conexão com o servidor é criptografada (HTTPS/WSS).</li>
       <li>Voz, vídeo e live usam a criptografia do WebRTC (DTLS-SRTP). Em call direta, vão de um PC pro outro sem passar pelo servidor.</li>
-      <li>Mensagens e arquivos ficam no servidor, criptografados no disco pela Cloudflare. <b>Não são criptografados de ponta a ponta</b>: tecnicamente, quem administra o servidor teria como acessá-los. Não fazemos isso.</li>
+      <li><b>Conversas privadas:</b> texto e anexos são embaralhados no seu PC antes de sair, com uma chave que só você e a outra pessoa têm (ECDH + AES-GCM). O servidor guarda só o embaralhado. A sua chave fica guardada pela sua senha: <b>se esquecer a senha, essas conversas não têm como voltar.</b></li>
+      <li><b>Mensagens nos bandos</b> e arquivos dos bandos ficam no servidor, criptografados no disco pela Cloudflare, mas <b>não de ponta a ponta</b>: tecnicamente, quem administra o servidor teria como acessá-los. Não fazemos isso.</li>
       <li>Trocar a senha desconecta a conta de todos os outros PCs.</li>
     </ul>
 
@@ -108,7 +109,7 @@
     <h2>8. Seus direitos (art. 18 da LGPD)</h2>
     <p>Tudo isso você faz sozinho, em <b>Configurações → Minha conta</b>:</p>
     <ul>
-      <li><b>Ver e levar seus dados:</b> "Baixar meus dados" gera um arquivo com seu perfil, bandos e todas as suas mensagens.</li>
+      <li><b>Ver e levar seus dados:</b> "Baixar meus dados" gera um arquivo com seu perfil, bandos e todas as suas mensagens (as das conversas protegidas vão embaralhadas, como estão no servidor).</li>
       <li><b>Corrigir:</b> nome, foto, cor e status se editam a qualquer hora.</li>
       <li><b>Excluir:</b> "Excluir minha conta" apaga perfil, foto, mensagens, arquivos e conversas privadas. Bandos que você criou passam pro próximo admin, ou pro membro mais antigo. Emotes, figurinhas e sons que você subiu num bando continuam com o bando; quem modera pode removê-los.</li>
       <li><b>Encerrar logins:</b> "Sair dos outros PCs".</li>
