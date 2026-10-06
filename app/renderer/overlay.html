@@ -7,14 +7,22 @@
   <style>
     @font-face { font-family: 'Barlow Condensed'; font-weight: 700; src: url('fonts/barlow-condensed-latin-700-normal.woff2') format('woff2'); }
     html, body { margin: 0; background: transparent; overflow: hidden; user-select: none; }
-    body { font: 700 15px/1 'Barlow Condensed', system-ui, sans-serif; color: #EEF0F3; padding: 8px; }
+    body { font: 700 15px/1 'Barlow Condensed', system-ui, sans-serif; color: #EEF0F3; padding: 8px; zoom: var(--s, 1); opacity: var(--bright, 1); }
+    body.nonames .name, body.nonames .live { display: none; }
+    body.nonames .p { padding: 0 2px; }
+    body.arrange .list { -webkit-app-region: drag; cursor: move; outline: 2px dashed #C8F25A; outline-offset: 2px; border-radius: 10px; }
+    .bar { display: none; margin-top: 8px; align-items: center; gap: 8px; -webkit-app-region: no-drag; }
+    body.arrange .bar { display: flex; }
+    .bar span { background: rgba(14, 15, 18, 0.85); padding: 6px 8px; border-radius: 6px; font-size: 13px; }
+    .bar button { font: inherit; border: 0; border-radius: 6px; padding: 6px 12px; background: #C8F25A; color: #101208; cursor: pointer; }
     .list { display: flex; flex-direction: column; gap: 4px; }
     body.r .list { align-items: flex-end; }
     body:not(.r) .list { align-items: flex-start; }
-    .p { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px 0 2px; border-radius: 15px; background: rgba(14, 15, 18, 0.72); max-width: 100%; }
+    .p { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px 0 2px; border-radius: 15px; background: rgba(14, 15, 18, var(--bg, 0.72)); max-width: 100%; }
     body.r .p { flex-direction: row-reverse; padding: 0 2px 0 10px; }
     .av { width: 26px; height: 26px; border-radius: 50%; flex: none; display: grid; place-items: center; font-size: 12px; color: #101208; overflow: hidden; box-shadow: 0 0 0 2px transparent; }
-    .av img { width: 100%; height: 100%; object-fit: cover; }
+    .av { position: relative; }
+    .av img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
     .p.speaking .av { box-shadow: 0 0 0 2px #C8F25A; }
     .p.speaking .name { color: #fff; }
     .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 150px; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6); }
@@ -25,6 +33,7 @@
 </head>
 <body>
   <div class="list" id="list"></div>
+  <div class="bar"><span>Arraste pra onde quiser</span><button id="done">Pronto</button></div>
   <script src="overlay-view.js"></script>
 </body>
 </html>

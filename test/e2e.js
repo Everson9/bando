@@ -51,6 +51,7 @@ app.whenReady().then(() => {
   overlay = require('../app/overlay').createOverlay({
     BrowserWindow, screen: require('electron').screen, getMain: () => global.__A,
     ipcMain: { on: (ch, fn) => ipcMain.on(ch, onlyA(fn)) },
+    onPos: (p) => global.__A?.webContents.send('overlay:pos', p),
   });
 });
 function mk(name, x) {
@@ -117,6 +118,22 @@ app.whenReady().then(async () => {
   await js(B, `${type('#composer', 'digitando...')} `);
   await wait(800);
   await shot(A, '04-chat.png');
+  // Tall 300x600 photo as avatar: must go up as a 256x256 WebP and render as a circle of the avatar's size.
+  console.log('AVATAR webp:', JSON.stringify(await js(A, `
+    const c = document.createElement('canvas'); c.width = 300; c.height = 600; const x = c.getContext('2d');
+    x.fillStyle = '#5AD7F2'; x.fillRect(0, 0, 300, 600); x.fillStyle = '#F25AA8'; x.fillRect(0, 150, 300, 300);
+    const blob = await new Promise((r) => c.toBlob(r, 'image/png'));
+    document.querySelector('[data-settings]').click(); await new Promise((r) => setTimeout(r, 400));
+    const up = await (async () => { const inp = window.__bando; return null; })();
+    const file = new File([blob], 'alta.png', { type: 'image/png' });
+    const res = await window.__bandoUpload(file, { square: 256 });
+    await window.__bandoNet.request('profile:update', { avatar: res.url });
+    const img = new Image(); img.src = window.__bando.S.server + res.url; await img.decode();
+    document.querySelector('.overlay')?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 800));
+    const av = document.querySelector('.user-panel .avatar'), im = av.querySelector('img');
+    const a = av.getBoundingClientRect(), b = im?.getBoundingClientRect();
+    return { url: res.url, type: res.type, size: res.size, w: img.naturalWidth, h: img.naturalHeight, avatarBox: [Math.round(a.width), Math.round(a.height)], imgBox: b && [Math.round(b.width), Math.round(b.height)] };`)));
   // Rename a channel (admin A) and silence it on B: B gets the new name, and no popup from it.
   console.log('RENAME:', JSON.stringify(await js(A, `const g = [...window.__bando.S.guilds.values()][0]; const ch = g.channels.find((c) => c.name === 'memes'); return await window.__bandoNet.request('channel:rename', { guildId: g.id, channelId: ch.id, name: 'Zoeira Total' });`)));
   await wait(600);
@@ -211,6 +228,25 @@ app.whenReady().then(async () => {
   console.log('OVERLAY toggle shortcut -> setting now', await js(A, `return localStorage.getItem('bando.overlay')`));
   await js(A, `localStorage.setItem('bando.overlay', 'true'); return 1`);
   console.log('OVERLAY other window in front:', JSON.stringify(ovA), '| Bando in front -> visible:', !!overlay.window()?.isVisible());
+  // Sobreposição tab: preview with Bando in front, bigger size, drag-to-position (Pronto saves it)
+  await js(A, "document.querySelector('[data-settings]').click()"); await wait(300);
+  await js(A, "document.querySelector('[data-tab=sobreposicao]').click()"); await wait(400);
+  await shot(A, '10d-overlay-tab.png');
+  await js(A, "const r = document.querySelector('[data-r=overlayScale]'); r.value = 150; r.dispatchEvent(new Event('input')); document.querySelector('[data-preview]').click(); return 1");
+  await wait(800);
+  const pv = overlay.window();
+  console.log('OVERLAY preview with Bando in front:', JSON.stringify({ visible: !!pv?.isVisible(), bounds: pv?.getBounds() }));
+  await js(A, "document.querySelector('[data-arrange]').click(); return 1");
+  await wait(1000);
+  const aw = overlay.window();
+  const arr = { visible: !!aw?.isVisible(), mode: await aw.webContents.executeJavaScript("document.body.classList.contains('arrange')") };
+  aw.setPosition(400, 300); await wait(200);
+  fs.writeFileSync(path.join(out, '10e-overlay-arrange.png'), (await aw.webContents.capturePage()).toPNG());
+  await aw.webContents.executeJavaScript("document.getElementById('done').click()");
+  await wait(600);
+  console.log('OVERLAY arrange:', JSON.stringify(arr), 'saved:', await js(A, "return localStorage.getItem('bando.overlayCorner') + ' ' + localStorage.getItem('bando.overlayPos')"));
+  await js(A, "localStorage.setItem('bando.overlayScale', '100'); localStorage.setItem('bando.overlayCorner', JSON.stringify('tl')); localStorage.removeItem('bando.overlayPos'); document.querySelector('.overlay').dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); return 1");
+  await wait(5500);
   console.log('B hears A (L/R):', JSON.stringify(await js(B, lr)));
   const vol = `const e = window.__bando.engine; const p = [...e.peers.values()][0]; e.setUserVolume(p.userId, 0); const at0 = [...p.audioEls.values()].map(x => x.volume); e.setUserVolume(p.userId, 1.6); const el = [...p.audioEls.values()][0]; const boost = { muted: el.muted, gain: el.boost?.gain.gain.value, ctx: e.playCtx?.state }; e.setUserVolume(p.userId, 1); return { userId: !!p.userId, volumesAt0: at0, boost, back: { muted: el.muted, vol: el.volume, boosted: !!el.boost } };`;
   console.log('VOLUME B->A:', JSON.stringify(await js(B, vol)), 'A->B:', JSON.stringify(await js(A, vol)));

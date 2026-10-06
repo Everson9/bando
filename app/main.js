@@ -165,7 +165,7 @@ const hotkeys = require('./hotkeys').createHotkeys({
 app.on('will-quit', () => hotkeys.stop());
 // Call overlay over games (app/overlay.js); created after the app is ready (needs screen).
 let overlay = null;
-app.whenReady().then(() => { overlay = require('./overlay').createOverlay({ BrowserWindow, screen, ipcMain, getMain: () => win }); });
+app.whenReady().then(() => { overlay = require('./overlay').createOverlay({ BrowserWindow, screen, ipcMain, getMain: () => win, onPos: (p) => win?.webContents.send('overlay:pos', p) }); });
 // navigator.clipboard is blocked in the sandboxed renderer; copy through the main process.
 ipcMain.handle('clip:write', (_, text) => { clipboard.writeText(String(text).slice(0, 10000)); return true; });
 

@@ -1460,7 +1460,36 @@ function renderComposerExtras() {
   $$('[data-rm]', box).forEach((b) => (b.onclick = () => { S.pending = S.pending.filter((p) => p.id !== b.dataset.rm); renderComposerExtras(); }));
 }
 
-async function uploadFile(file) {
+// Pictures go up as WebP: avatars/icons cropped to a 256 px square from the center, chat images
+// at most 2048 px on the long side. GIFs (may be animated) and SVGs go up untouched; if WebP
+// wouldn't be smaller and nothing had to be resized, the original goes.
+async function shrinkImage(file, { square = 0, max = 2048 } = {}) {
+  if (!/^image\/(png|jpe?g|webp|bmp)$/i.test(file.type || '')) return file;
+  let bmp;
+  try { bmp = await createImageBitmap(file); } catch { return file; }
+  const sw = bmp.width, sh = bmp.height;
+  let sx = 0, sy = 0, cw = sw, ch = sh, w, h;
+  if (square) {
+    const side = Math.min(sw, sh);
+    sx = Math.round((sw - side) / 2); sy = Math.round((sh - side) / 2); cw = ch = side;
+    w = h = Math.min(square, side);
+  } else {
+    const k = Math.min(1, max / Math.max(sw, sh));
+    w = Math.max(1, Math.round(sw * k)); h = Math.max(1, Math.round(sh * k));
+  }
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  c.getContext('2d').drawImage(bmp, sx, sy, cw, ch, 0, 0, w, h);
+  bmp.close?.();
+  const blob = await new Promise((r) => c.toBlob(r, 'image/webp', 0.86));
+  const changed = square || w !== sw || h !== sh;
+  if (!blob || (!changed && blob.size >= file.size)) return file;
+  const name = (file.name || 'imagem').replace(/\.[^.]+$/, '') + '.webp';
+  return new File([blob], name, { type: 'image/webp' });
+}
+
+async function uploadFile(file, shrink) {
+  if (shrink !== false) file = await shrinkImage(file, shrink || {});
   const r = await fetch(S.server + '/upload', {
     method: 'POST',
     headers: { 'x-token': S.token, 'x-filename': encodeURIComponent(file.name || 'colado.png'), 'content-type': file.type || 'application/octet-stream' },
@@ -1623,7 +1652,7 @@ async function addMediaFlow(g, kind) {
     const f = new FormData(e.target);
     const btn = $('.modal-foot .btn.primary', m.el); btn.disabled = true; btn.textContent = 'Enviando…';
     try {
-      const up = await uploadFile(file);
+      const up = await uploadFile(file, kind === 'sound' ? false : { max: kind === 'emote' ? 128 : 320 });
       const r = await net.request('media:add', { guildId: g.id, kind, url: up.url, name: f.get('name'), emoji: f.get('emoji'), dur });
       if (!r.ok) throw new Error(r.error);
       m.close();
@@ -2092,6 +2121,8 @@ setInterval(async () => {
 // In-game overlay: who is in the call, who is talking (main process shows it only when another
 // window is in front). Sent only when something changed.
 let lastOverlay = '';
+window.bando.onOverlayPos?.((p) => { LS.set('overlayCorner', 'custom'); LS.set('overlayPos', p); pushOverlay(); overlayTabRefresh?.(); toast('Posição da sobreposição salva'); });
+let overlayTabRefresh = null;
 function pushOverlay() {
   if (!window.bando.overlay) return;
   const list = engine.roomId ? (S.voice[engine.roomId] || []) : [];
@@ -2105,7 +2136,7 @@ function pushOverlay() {
       muted: me ? engine.muted : !!p.muted, deafened: me ? engine.deafened : !!p.deafened, live: !!p.screen,
     };
   });
-  const st = JSON.stringify({ on: LS.get('overlay', true), corner: LS.get('overlayCorner', 'tl'), people });
+  const st = JSON.stringify({ on: LS.get('overlay', true), corner: LS.get('overlayCorner', 'tl'), pos: LS.get('overlayPos', null), people, scale: LS.get('overlayScale', 100) / 100, bg: LS.get('overlayBg', 72) / 100, bright: LS.get('overlayBright', 100) / 100, onlySpeaking: LS.get('overlayOnlySpeaking', false), names: LS.get('overlayNames', true) });
   if (st === lastOverlay) return;
   lastOverlay = st;
   window.bando.overlay(JSON.parse(st));
@@ -2520,7 +2551,7 @@ function openGuildSettings(g) {
   $('[data-icon]', m.el).onclick = async () => {
     const f = await pickImage();
     if (!f) return;
-    try { iconUrl = (await uploadFile(f)).url; $('[data-icon]', m.el).innerHTML = `<img src="${esc(S.server + iconUrl)}" alt="">`; }
+    try { iconUrl = (await uploadFile(f, { square: 256 })).url; $('[data-icon]', m.el).innerHTML = `<img src="${esc(S.server + iconUrl)}" alt="">`; }
     catch (e) { toast(e.message, true); }
   };
   $('[data-x]', m.el).onclick = () => m.close();
@@ -2630,6 +2661,7 @@ function openSettings(tab = 'conta') {
         <button data-tab="voz">Voz e vídeo</button>
         <button data-tab="atalhos">Atalhos</button>
         <button data-tab="notif">Notificações</button>
+        <button data-tab="sobreposicao">Sobreposição</button>
         <button data-tab="desempenho">Desempenho e versão</button>
         <button class="danger" data-logout>Sair da conta</button>
       </nav>
@@ -2639,7 +2671,7 @@ function openSettings(tab = 'conta') {
   const show = (t) => {
     stopTab?.(); stopTab = null;
     $$('[data-tab]', m.el).forEach((b) => b.classList.toggle('on', b.dataset.tab === t));
-    stopTab = ({ conta: tabAccount, voz: tabVoice, atalhos: tabKeys, notif: tabNotif, desempenho: tabPerf })[t](body);
+    stopTab = ({ conta: tabAccount, voz: tabVoice, atalhos: tabKeys, notif: tabNotif, sobreposicao: tabOverlay, desempenho: tabPerf })[t](body);
   };
   $$('[data-tab]', m.el).forEach((b) => (b.onclick = () => show(b.dataset.tab)));
   $('[data-logout]', m.el).onclick = async () => {
@@ -2678,7 +2710,7 @@ function tabAccount(body) {
     if (!f) return;
     if (f.size > 5 * 1024 * 1024) return toast('Foto grande demais (máx. 5 MB)', true);
     try {
-      avatarUrl = (await uploadFile(f)).url;
+      avatarUrl = (await uploadFile(f, { square: 256 })).url;
       const r = await net.request('profile:update', { avatar: avatarUrl });
       if (!r.ok) throw new Error(r.error || 'Não salvou');
       S.me = r.me; S.users.set(r.me.id, r.me);
@@ -2739,10 +2771,6 @@ function tabVoice(body) {
         <input type="range" min="0" max="100" step="5" value="${LS.get('sfxVolume', 60)}" data-sfx style="accent-color:var(--accent)">
         <small class="muted">Entrar e sair da call, mutar, câmera, live, mensagem. Em 0 fica tudo mudo.</small>
       </label>
-      <div class="row between"><div><b>Sobreposição no jogo</b><br><small class="muted">Na call, com outro app na frente (jogo, navegador), mostra num canto quem está na call e quem está falando. Não funciona em jogo no modo "tela cheia exclusiva" (use "sem bordas").</small></div><button class="toggle ${LS.get('overlay', true) ? 'on' : ''}" data-ovl aria-label="Sobreposição no jogo"></button></div>
-      <div class="field" data-ovl-corner ${LS.get('overlay', true) ? '' : 'hidden'}><span>Canto da sobreposição</span>
-        <div class="seg">${[['tl', 'Em cima, esquerda'], ['tr', 'Em cima, direita'], ['bl', 'Embaixo, esquerda'], ['br', 'Embaixo, direita']].map(([k, n]) => `<button data-corner="${k}" class="${LS.get('overlayCorner', 'tl') === k ? 'on' : ''}">${n}</button>`).join('')}</div>
-      </div>
       <div class="field"><span>Modo do microfone</span>
         <div class="seg" data-imode>
           <button data-m="voice" class="${s.inputMode !== 'ptt' ? 'on' : ''}">Detectar voz</button>
@@ -2762,8 +2790,7 @@ function tabVoice(body) {
     $('[data-gate-db]', body).onchange = (e) => { s.gateDb = +e.target.value; applyMic(); };
     $('[data-test]', body).onclick = () => (testStream ? stopTest() : startTest());
     $$('[data-m]', body).forEach((b) => (b.onclick = () => { engine.setInputMode(b.dataset.m); saveVoiceSettings(); render(); }));
-    $('[data-ovl]', body).onclick = (e) => { LS.set('overlay', !LS.get('overlay', true)); e.currentTarget.classList.toggle('on', LS.get('overlay', true)); $('[data-ovl-corner]', body).hidden = !LS.get('overlay', true); pushOverlay(); };
-    $$('[data-corner]', body).forEach((b) => (b.onclick = () => { LS.set('overlayCorner', b.dataset.corner); $$('[data-corner]', body).forEach((x) => x.classList.toggle('on', x === b)); pushOverlay(); }));
+
     $('[data-autowatch]', body).onclick = (e) => { S.autoWatch = !S.autoWatch; LS.set('autoWatch', S.autoWatch); e.currentTarget.classList.toggle('on', S.autoWatch); };
   };
   const startTest = async () => {
@@ -2795,6 +2822,61 @@ function tabVoice(body) {
   };
   render();
   return stopTest;
+}
+
+function tabOverlay(body) {
+  let recording = false;
+  const slider = (key, label, min, max, def, unit = '%') => `<label class="field"><span>${label}: <b data-v="${key}">${LS.get(key, def)}${unit}</b></span><input type="range" min="${min}" max="${max}" step="5" value="${LS.get(key, def)}" data-r="${key}" style="accent-color:var(--accent)"></label>`;
+  const toggle = (key, def, name, hint) => `<div class="row between"><div><b>${name}</b><br><small class="muted">${hint}</small></div><button class="toggle ${LS.get(key, def) ? 'on' : ''}" data-t="${key}" data-d="${def}" aria-label="${name}"></button></div>`;
+  const render = () => {
+    const on = LS.get('overlay', true);
+    const key = hotkeyMap().overlay;
+    body.innerHTML = `
+      <h2>Sobreposição no jogo</h2>
+      <p class="muted" style="margin:0">Na call, com outro app na frente (jogo, navegador), mostra num canto quem está na call e quem está falando. Funciona com o jogo em janela ou "tela cheia sem bordas"; em "tela cheia exclusiva" pode não aparecer.</p>
+      ${toggle('overlay', true, 'Mostrar sobreposição', 'Desligado: nada aparece por cima dos outros apps.')}
+      <div data-ovl-opts ${on ? '' : 'hidden'} style="display:flex;flex-direction:column;gap:16px">
+        <div class="field"><span>Posição</span>
+          <div class="seg">${[['tl', 'Em cima, esquerda'], ['tr', 'Em cima, direita'], ['bl', 'Embaixo, esquerda'], ['br', 'Embaixo, direita']].map(([k, n]) => `<button data-corner="${k}" class="${LS.get('overlayCorner', 'tl') === k ? 'on' : ''}">${n}</button>`).join('')}</div>
+          <div class="row" style="gap:10px;margin-top:8px"><button class="btn" data-arrange>Posicionar arrastando</button><small class="muted">${LS.get('overlayCorner', 'tl') === 'custom' ? 'Usando a posição que você arrastou.' : 'Aparece um exemplo na tela: arraste e clique em Pronto.'}</small></div>
+        </div>
+        ${slider('overlayScale', 'Tamanho', 70, 180, 100)}
+        ${slider('overlayBg', 'Fundo atrás dos nomes', 0, 100, 72)}
+        ${slider('overlayBright', 'Brilho (quanto aparece)', 30, 100, 100)}
+        ${toggle('overlayNames', true, 'Mostrar nomes', 'Desligado: só as bolinhas.')}
+        ${toggle('overlayOnlySpeaking', false, 'Só quem está falando', 'Some quem está quieto; a sobreposição aparece quando alguém fala.')}
+        <div class="row between"><div><b>Atalho pra mostrar / esconder</b><br><small class="muted">Funciona com o jogo na frente.</small></div>
+          <div class="row" style="gap:8px"><span class="kbd ${key ? '' : 'none'} ${recording ? 'rec' : ''}">${recording ? 'Aperte a tecla…' : key ? esc(key.label) : 'Sem atalho'}</span><button class="btn" data-ovl-rec>${recording ? 'Cancelar' : 'Gravar'}</button>${key ? `<button class="icon-btn" data-ovl-clear title="Tirar atalho">${icon('x')}</button>` : ''}</div></div>
+        <div><button class="btn primary" data-preview>Ver na tela por 5 segundos</button></div>
+      </div>`;
+    $$('[data-t]', body).forEach((b) => (b.onclick = () => { const k = b.dataset.t; LS.set(k, !LS.get(k, b.dataset.d === 'true')); pushOverlay(); render(); }));
+    $$('[data-corner]', body).forEach((b) => (b.onclick = () => { LS.set('overlayCorner', b.dataset.corner); pushOverlay(); render(); window.bando.overlayPreview?.(); }));
+    $$('[data-r]', body).forEach((r) => {
+      r.oninput = () => { LS.set(r.dataset.r, +r.value); $(`[data-v="${r.dataset.r}"]`, body).textContent = r.value + '%'; pushOverlay(); };
+      r.onchange = () => window.bando.overlayPreview?.();
+    });
+    $('[data-arrange]', body).onclick = () => { pushOverlay(); window.bando.overlayArrange?.(); toast('Arraste a sobreposição e clique em Pronto'); };
+    const prev = $('[data-preview]', body);
+    if (prev) prev.onclick = () => window.bando.overlayPreview?.();
+    const clear = $('[data-ovl-clear]', body);
+    if (clear) clear.onclick = () => { LS.set('hotkeys', { ...LS.get('hotkeys', {}), overlay: null }); syncGlobalKeys(); render(); };
+    const rec = $('[data-ovl-rec]', body);
+    if (rec) rec.onclick = async () => {
+      if (recording) { window.bando.hotkeys.cancel(); return; }
+      recording = true; render();
+      const got = await recordShortcut();
+      recording = false;
+      if (got && !got.error) {
+        const clash = HOTKEY_ACTIONS.find((a) => a.id !== 'overlay' && hotkeyMap()[a.id] && (got.m ? hotkeyMap()[a.id].m === got.m : hotkeyMap()[a.id].k === got.k && !!hotkeyMap()[a.id].ctrl === !!got.ctrl && !!hotkeyMap()[a.id].shift === !!got.shift && !!hotkeyMap()[a.id].alt === !!got.alt && !!hotkeyMap()[a.id].meta === !!got.meta));
+        if (clash) toast(`${got.label} já é o atalho de "${clash.name}"`, true);
+        else { LS.set('hotkeys', { ...LS.get('hotkeys', {}), overlay: got }); syncGlobalKeys(); }
+      }
+      render();
+    };
+  };
+  render();
+  overlayTabRefresh = render;
+  return () => { overlayTabRefresh = null; if (recording) window.bando.hotkeys?.cancel?.(); };
 }
 
 function tabNotif(body) {
@@ -2936,6 +3018,7 @@ function tabPerf(body) {
 
 window.__bando = { engine, S, get music() { return music; } };
 window.__bandoNet = net;
+window.__bandoUpload = uploadFile; // tests
 document.body.classList.add('os-' + window.bando.platform);
 if (window.bando.platform === 'darwin') {
   for (const el of document.querySelectorAll('[title*="Ctrl+"]')) el.title = el.title.replace(/Ctrl\+/g, '⌘');
