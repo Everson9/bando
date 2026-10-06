@@ -7,6 +7,10 @@
 
 - 0.2.12 (~11h): atalhos valem fora da call; filtro de repetição por tempo (AltGr/keyup perdido travava a tecla); log em %APPDATA%/Bando/hotkeys.log (só modificadores, teclas de atalho e botões laterais). Dono tinha gravado mutar = Alt Gr e não funcionou na 0.2.11 — confirmar com o log. **Incidente:** abri dist/win-unpacked (0.2.10) pra teste, o updater instalou por cima e reiniciou o Bando do dono às 10:47; perfis de teste não se atualizam mais.
 
+- 0.2.13: atalhos também pela própria janela do Bando (no PC do dono o uiohook NÃO recebe teclas com o Bando em foco — log provou: Alt Gr chega com Google/Antigravity na frente, nada com o Bando na frente); pressão vista pelos dois em <250 ms conta 1x; gravar atalho também pela janela.
+- 0.2.15: sobreposição no jogo (app/overlay.js: janela transparente, clique atravessa, sempre por cima; aparece em call com outro app na frente; anel verde = falando). Voz e vídeo: liga/desliga + canto; atalho "Mostrar / esconder sobreposição". Não injeta no jogo → tela cheia exclusiva pode esconder.
+- Diagnóstico: inspector do main do app do dono via `process._debugProcess(pid)` + CDP em 127.0.0.1:9229 (só leitura). Meus keyTap de teste também chegam no Bando do dono — não usar com ele aberto.
+
 ## Corrida da noite 2026-10-06 (dono dormindo, /loop) → v0.2.9
 - **v0.2.9 publicada ~04h08 (Win+Mac)** + servidor e site (~03h40). Feed conferido (latest.yml 0.2.9, exe 74390287 bytes). Fluxo: tag `v*` → CI → `gh run download -R Everson9/bando` → copiar pra dist/ → `node scripts/publicar.js`. O publicar agora recusa exe velho em dist/ (aconteceu 1 min: 0.2.8 rotulado 0.2.9, sem efeito porque o latest.yml era o velho).
 - **Bug de call corrigido (existia desde a v0.2.5):** depois de reconectar ao servidor, o app derrubava em 20 s os amigos que não tinham caído (timer de "órfão" nunca limpo) e os dois lados podiam travar renegociando ("order of m-lines"), live não chegava. Agora limpa o timer, recalcula polite e, se a oferta não encaixa, recria a conexão. e2e checa 23 s depois.
