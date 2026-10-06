@@ -82,6 +82,7 @@ const S = {
   pending: [],
   focusKey: null,
   watching: new Set(), // remote screen stream ids I chose to watch
+  watchVia: new Map(), // streamId -> 'p2p' | 'sfu'
   seenScreens: new Set(),
   autoWatch: LS.get('autoWatch', false),
   ping: null,
@@ -93,6 +94,13 @@ const net = new Net(S.server);
 const engine = new VoiceEngine(net);
 Object.assign(engine.settings, LS.get('voice', {}));
 engine.iceProvider = async () => (await fetch(S.server + '/api/turn', { headers: { 'x-token': S.token || '' } })).json();
+engine.sfuApi = async (op, sessionId, body) => (await fetch(S.server + '/api/sfu', {
+  method: 'POST',
+  headers: { 'x-token': S.token || '', 'content-type': 'application/json' },
+  body: JSON.stringify({ op, sessionId, body }),
+})).json();
+// How many friends watch a live directly (P2P) before new viewers go through the SFU.
+const P2P_VIEWERS = LS.get('p2pViewers', 3);
 engine.muted = LS.get('muted', false);
 engine.deafened = LS.get('deafened', false);
 const saveVoiceSettings = () => LS.set('voice', engine.settings);
@@ -433,8 +441,13 @@ net.on('voice:update', ({ roomId, participants }) => {
         if (S.autoWatch) S.watching.add(p.screen);
         if (!S.focusKey || S.focusKey.startsWith('av:')) S.focusKey = 'scr:' + p.socketId;
       }
-      engine.setWatching(p.screen, S.watching.has(p.screen));
+      const via = S.watchVia.get(p.screen);
+      if (S.watching.has(p.screen) && !via) startWatching({ sid: p.socketId, streamId: p.screen });
+      else if (via === 'sfu') { if (p.sfu && !engine.sfuStreams.has(p.screen)) pullSfu(p, p.screen); }
+      else engine.setWatching(p.screen, S.watching.has(p.screen));
     }
+    const live = new Set(participants.map((p) => p.screen).filter(Boolean));
+    for (const id of [...S.watchVia.keys()]) if (!live.has(id)) stopWatching(id);
   }
   if (ringing?.roomId === roomId && !participants.length) ringing.stop();
   mark('sidebar', 'rail', 'stage', 'members');
@@ -1162,8 +1175,8 @@ function tileAction(act, t, e) {
   if (act === 'watch' || act === 'unwatch') {
     const on = act === 'watch';
     on ? S.watching.add(t.streamId) : S.watching.delete(t.streamId);
-    engine.setWatching(t.streamId, on);
-    if (on) S.focusKey = t.key;
+    if (on) { S.focusKey = t.key; startWatching(t); }
+    else stopWatching(t.streamId);
     return renderStage();
   }
   if (act === 'svol') {
@@ -1174,6 +1187,36 @@ function tileAction(act, t, e) {
     const v = Math.round((engine.settings.volumes[t.u.id] ?? 1) * 100);
     return menu(e.clientX - 120, e.clientY - 70, [{ label: `Voz de ${t.u.name}`, value: v, range: (x) => { engine.setUserVolume(t.u.id, x / 100); saveVoiceSettings(); } }]);
   }
+}
+
+// Hybrid live: up to P2P_VIEWERS watch directly; after that, new viewers pull from the SFU
+// (the sharer then uploads one extra copy to Cloudflare instead of one per viewer).
+function startWatching(t) {
+  const room = S.voice[engine.roomId] || [];
+  const sharer = room.find((p) => p.socketId === t.sid);
+  const p2pViewers = room.filter((p) => p.socketId !== net.id && p.watch === t.streamId && p.via === 'p2p').length;
+  const useSfu = engine.sfuAvailable && p2pViewers >= P2P_VIEWERS;
+  S.watchVia.set(t.streamId, useSfu ? 'sfu' : 'p2p');
+  engine.setWatchState(t.streamId, useSfu ? 'sfu' : 'p2p');
+  if (!useSfu) return engine.setWatching(t.streamId, true);
+  engine.setWatching(t.streamId, false);
+  if (sharer?.sfu) pullSfu(sharer, t.streamId);
+  else engine.requestSfu(t.sid); // sharer publishes, then voice:update brings sharer.sfu
+}
+function stopWatching(streamId) {
+  engine.setWatching(streamId, false);
+  engine.unwatchSfu(streamId);
+  S.watchVia.delete(streamId);
+  if (engine.watchState.watch === streamId) engine.setWatchState(null);
+}
+function pullSfu(sharer, streamId) {
+  engine.watchSfu(streamId, sharer.userId, sharer.sfu).catch((e) => {
+    console.warn('sfu pull', e);
+    toast('Servidor de live falhou, assistindo direto', true);
+    S.watchVia.set(streamId, 'p2p');
+    engine.setWatchState(streamId, 'p2p');
+    engine.setWatching(streamId, true);
+  });
 }
 
 function renderStage() {

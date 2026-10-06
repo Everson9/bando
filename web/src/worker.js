@@ -37,7 +37,7 @@ export default {
     const url = new URL(req.url);
     if (req.method === 'OPTIONS') return new Response(null, { headers: cors });
 
-    if (url.pathname === '/ws' || url.pathname === '/upload' || url.pathname === '/api/turn') {
+    if (url.pathname === '/ws' || url.pathname === '/upload' || url.pathname === '/api/turn' || url.pathname === '/api/sfu') {
       return env.HUB.get(env.HUB.idFromName('main')).fetch(req);
     }
 
@@ -194,6 +194,7 @@ export class Hub extends DurableObject {
     const url = new URL(req.url);
     if (url.pathname === '/upload') return this.upload(req);
     if (url.pathname === '/api/turn') return this.turn(req);
+    if (url.pathname === '/api/sfu') return this.sfu(req);
     if (req.headers.get('upgrade') !== 'websocket') return new Response('expected websocket', { status: 426 });
     const pair = new WebSocketPair();
     this.ctx.acceptWebSocket(pair[1]);
@@ -207,17 +208,44 @@ export class Hub extends DurableObject {
     const user = this.userByToken(req.headers.get('x-token'));
     if (!user) return json({ ok: false, error: 'login' }, 401);
     const stun = [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }];
-    if (!this.env.TURN_KEY_ID || !this.env.TURN_KEY_TOKEN) return json({ ok: true, iceServers: stun, relay: false });
+    const sfu = !!(this.env.SFU_APP_ID && this.env.SFU_APP_TOKEN);
+    if (!this.env.TURN_KEY_ID || !this.env.TURN_KEY_TOKEN) return json({ ok: true, iceServers: stun, relay: false, sfu });
     const r = await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${this.env.TURN_KEY_ID}/credentials/generate-ice-servers`, {
       method: 'POST',
       headers: { authorization: `Bearer ${this.env.TURN_KEY_TOKEN}`, 'content-type': 'application/json' },
       body: JSON.stringify({ ttl: 86400 }),
     });
-    if (!r.ok) return json({ ok: true, iceServers: stun, relay: false, error: 'turn ' + r.status });
+    if (!r.ok) return json({ ok: true, iceServers: stun, relay: false, sfu, error: 'turn ' + r.status });
     const j = await r.json();
     // Drop port-53 URLs: many browsers/ISPs block them and they just slow ICE down.
     const ice = (j.iceServers ? [].concat(j.iceServers) : []).map((s) => ({ ...s, urls: [].concat(s.urls).filter((u) => !/:53(\?|$)/.test(u)) }));
-    return json({ ok: true, iceServers: [...ice, ...stun], relay: true });
+    return json({ ok: true, iceServers: [...ice, ...stun], relay: true, sfu });
+  }
+
+  // Thin proxy to Cloudflare Realtime SFU (keeps the app token server-side). Used for lives with
+  // 4+ viewers: the sharer uploads once, Cloudflare fans out.
+  async sfu(req) {
+    if (req.method !== 'POST') return json({ ok: false }, 405);
+    const user = this.userByToken(req.headers.get('x-token'));
+    if (!user) return json({ ok: false, error: 'login' }, 401);
+    if (!this.env.SFU_APP_ID || !this.env.SFU_APP_TOKEN) return json({ ok: false, error: 'sfu off' }, 503);
+    const { op, sessionId, body } = await req.json().catch(() => ({}));
+    if (sessionId && !/^[\w-]{1,100}$/.test(sessionId)) return json({ ok: false, error: 'bad session' }, 400);
+    const base = `https://rtc.live.cloudflare.com/v1/apps/${this.env.SFU_APP_ID}`;
+    const route = {
+      new: ['POST', '/sessions/new'],
+      tracks: ['POST', `/sessions/${sessionId}/tracks/new`],
+      renegotiate: ['PUT', `/sessions/${sessionId}/renegotiate`],
+      close: ['PUT', `/sessions/${sessionId}/tracks/close`],
+    }[op];
+    if (!route || (op !== 'new' && !sessionId)) return json({ ok: false, error: 'bad op' }, 400);
+    const r = await fetch(base + route[1], {
+      method: route[0],
+      headers: { authorization: `Bearer ${this.env.SFU_APP_TOKEN}`, 'content-type': 'application/json' },
+      body: JSON.stringify(body || {}),
+    });
+    const text = await r.text();
+    return new Response(text, { status: r.status, headers: { 'content-type': 'application/json', ...cors } });
   }
 
   async upload(req) {
@@ -557,7 +585,14 @@ export class Hub extends DurableObject {
         if (!att.voice) return;
         const v = { ...att.voice };
         for (const k of ['muted', 'deafened']) if (k in d) v[k] = !!d[k];
-        for (const k of ['video', 'screen']) if (k in d) v[k] = typeof d[k] === 'string' ? d[k].slice(0, 100) : null;
+        for (const k of ['video', 'screen', 'watch']) if (k in d) v[k] = typeof d[k] === 'string' ? d[k].slice(0, 100) : null;
+        if ('via' in d) v.via = d.via === 'sfu' ? 'sfu' : d.via === 'p2p' ? 'p2p' : null;
+        if ('sfu' in d) {
+          const x = d.sfu;
+          v.sfu = x && typeof x.session === 'string' && typeof x.video === 'string'
+            ? { session: x.session.slice(0, 100), video: x.video.slice(0, 100), audio: typeof x.audio === 'string' ? x.audio.slice(0, 100) : null }
+            : null;
+        }
         this.setAtt(ws, { voice: v });
         this.broadcastVoice(v.roomId);
       }),

@@ -4,6 +4,7 @@
 // for a group of friends (up to ~6 people).
 
 import { RnnoiseWorkletNode, NoiseGateWorkletNode } from './vendor/noise/index.js';
+import { SfuClient } from './sfu.js';
 
 const DEFAULT_ICE = [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }];
 
@@ -60,6 +61,21 @@ function preferH264(transceiver) {
   } catch {}
 }
 
+function applyScreenParams(params, pr) {
+  const enc = params.encodings[0];
+  enc.maxBitrate = pr.bitrate;
+  enc.maxFramerate = pr.fps;
+  enc.scaleResolutionDownBy = 1;
+  enc.priority = enc.networkPriority = 'high';
+  params.degradationPreference = pr.content === 'detail' ? 'maintain-resolution' : 'maintain-framerate';
+}
+async function tuneScreenSender(sender, pr) {
+  try { const p = sender.getParameters(); if (p.encodings?.length) { applyScreenParams(p, pr); await sender.setParameters(p); } } catch {}
+}
+async function tuneAudioSender(sender, bitrate) {
+  try { const p = sender.getParameters(); if (p.encodings?.length) { p.encodings[0].maxBitrate = bitrate; await sender.setParameters(p); } } catch {}
+}
+
 export class VoiceEngine extends EventTarget {
   constructor(socket) {
     super();
@@ -75,6 +91,14 @@ export class VoiceEngine extends EventTarget {
     this.settings = { inputId: '', outputId: '', noise: 'ai', gate: true, gateDb: -50, volumes: {}, streamVolumes: {} };
     this.screenIds = new Set(); // remote stream ids that are screen shares (told by the app from voice state)
     this.unwatched = new Set(); // remote screen stream ids we chose not to receive
+    // Hybrid live: first viewers get it P2P; later ones pull it from Cloudflare's SFU, where the
+    // sharer uploads one copy. sfuApi is set by the app (proxy through our server).
+    this.sfu = null;
+    this.sfuApi = null;
+    this.sfuAvailable = false;
+    this.sfuScreen = null; // what we publish: { session, video, audio, mids }
+    this.sfuStreams = new Map(); // streamId -> { stream, mids, el, userId } pulled from the SFU
+    this.watchState = { watch: null, via: null };
     this.ctx = null;
     this.meters = new Map(); // key -> { analyser, buf }
     this.speaking = new Set();
@@ -209,6 +233,7 @@ export class VoiceEngine extends EventTarget {
     try {
       const r = await this.iceProvider?.();
       if (r?.iceServers?.length) { this.iceServers = r.iceServers; this.iceAt = Date.now(); this.relay = !!r.relay; }
+      this.sfuAvailable = !!r?.sfu;
     } catch {}
   }
 
@@ -240,6 +265,11 @@ export class VoiceEngine extends EventTarget {
     if (!this.roomId) return;
     this.socket.emit('voice:leave', {}, () => {});
     for (const id of [...this.peers.keys()]) this.#dropPeer(id);
+    for (const id of [...this.sfuStreams.keys()]) this.unwatchSfu(id);
+    this.sfuScreen = null;
+    this.sfu?.destroy();
+    this.sfu = null;
+    this.watchState = { watch: null, via: null };
     this.#stopLocal();
     this.roomId = null;
     this.speaking.clear();
@@ -261,7 +291,89 @@ export class VoiceEngine extends EventTarget {
       deafened: this.deafened,
       video: this.cam?.id || null,
       screen: this.screen?.id || null,
+      watch: this.watchState.watch,
+      via: this.watchState.via,
+      sfu: this.sfuScreen ? { session: this.sfuScreen.session, video: this.sfuScreen.video, audio: this.sfuScreen.audio } : null,
     });
+  }
+
+  setWatchState(watch, via) {
+    this.watchState = { watch: watch || null, via: watch ? via : null };
+    this.#pushState();
+  }
+
+  // ---------- SFU (hybrid live) ----------
+  #getSfu() {
+    if (!this.sfu) {
+      this.sfu = new SfuClient(this.sfuApi);
+      this.sfu.onClosed = () => this.#emit('error', 'A conexão com o servidor de live caiu');
+    }
+    return this.sfu;
+  }
+
+  // Sharer: publish our live once to the SFU (asked by a viewer through rtc:signal).
+  async publishScreenToSfu() {
+    if (!this.screen || this.sfuScreen || this.sfuPublishing || !this.sfuAvailable) return;
+    this.sfuPublishing = true;
+    const stream = this.screen;
+    try {
+      const v = stream.getVideoTracks()[0];
+      const a = stream.getAudioTracks()[0];
+      const id = stream.id.replace(/[^\w]/g, '').slice(0, 40);
+      const items = [{ track: v, name: `scr-${id}-v`, stream, prepare: (tr) => preferH264(tr), tune: (s) => tuneScreenSender(s, this.screenPreset) }];
+      if (a) items.push({ track: a, name: `scr-${id}-a`, stream, tune: (s) => tuneAudioSender(s, 160_000) });
+      const r = await this.#getSfu().push(items, mungeSdp);
+      if (this.screen !== stream) return this.sfu.close(r.mids); // stopped meanwhile
+      this.sfuScreen = { session: r.sessionId, video: items[0].name, audio: a ? items[1].name : null, mids: r.mids };
+      this.#pushState();
+    } catch (e) {
+      console.warn('sfu publish', e);
+      this.#emit('error', 'Servidor de live indisponível agora');
+    } finally {
+      this.sfuPublishing = false;
+    }
+  }
+
+  requestSfu(sharerSocketId) {
+    this.socket.emit('rtc:signal', { to: sharerSocketId, data: { sfuNeed: true } });
+  }
+
+  // Viewer: pull a friend's live from the SFU.
+  async watchSfu(streamId, userId, info) {
+    if (this.sfuStreams.has(streamId)) return;
+    const entry = { pending: true, userId, mids: [] };
+    this.sfuStreams.set(streamId, entry);
+    try {
+      const got = await this.#getSfu().pull(info.session, [info.video, info.audio].filter(Boolean));
+      if (this.sfuStreams.get(streamId) !== entry) return this.sfu.close(got.map((g) => g.mid));
+      entry.mids = got.map((g) => g.mid);
+      entry.stream = new MediaStream(got.map((g) => g.track));
+      const at = got.find((g) => g.track.kind === 'audio')?.track;
+      if (at) {
+        const el = new Audio();
+        el.autoplay = true;
+        el.srcObject = new MediaStream([at]);
+        el.muted = this.deafened;
+        el.volume = Math.max(0, Math.min(1, this.settings.streamVolumes?.[userId] ?? 1));
+        if (this.settings.outputId) el.setSinkId?.(this.settings.outputId).catch(() => {});
+        el.play().catch(() => {});
+        entry.el = el;
+      }
+      entry.pending = false;
+      this.#emit('change');
+    } catch (e) {
+      this.sfuStreams.delete(streamId);
+      throw e;
+    }
+  }
+
+  unwatchSfu(streamId) {
+    const e = this.sfuStreams.get(streamId);
+    if (!e) return;
+    this.sfuStreams.delete(streamId);
+    if (e.el) e.el.srcObject = null;
+    this.sfu?.close(e.mids);
+    this.#emit('change');
   }
 
   setMuted(v) {
@@ -275,6 +387,7 @@ export class VoiceEngine extends EventTarget {
   setDeafened(v) {
     this.deafened = !!v;
     for (const p of this.peers.values()) for (const el of p.audioEls.values()) el.muted = this.deafened;
+    for (const e of this.sfuStreams.values()) if (e.el) e.el.muted = this.deafened;
     this.mic?.getAudioTracks().forEach((t) => (t.enabled = !this.muted && !this.deafened));
     this.#pushState();
     this.#emit('change');
@@ -289,6 +402,7 @@ export class VoiceEngine extends EventTarget {
   setStreamVolume(userId, vol) {
     (this.settings.streamVolumes ||= {})[userId] = vol;
     for (const p of this.peers.values()) if (p.userId === userId) this.#applyVolume(p);
+    for (const e of this.sfuStreams.values()) if (e.el && e.userId === userId) e.el.volume = Math.max(0, Math.min(1, vol));
   }
 
   markScreen(streamId) {
@@ -330,6 +444,7 @@ export class VoiceEngine extends EventTarget {
   setOutput(deviceId) {
     this.settings.outputId = deviceId;
     for (const p of this.peers.values()) for (const el of p.audioEls.values()) el.setSinkId?.(deviceId || '').catch(() => {});
+    for (const e of this.sfuStreams.values()) e.el?.setSinkId?.(deviceId || '').catch(() => {});
   }
 
   async startScreen(presetKey, sourceId, withAudio) {
@@ -361,6 +476,7 @@ export class VoiceEngine extends EventTarget {
     this.screen = null;
     stream.getTracks().forEach((t) => t.stop());
     for (const p of this.peers.values()) this.#removeStream(p, 'screen');
+    if (this.sfuScreen) { this.sfu?.close(this.sfuScreen.mids); this.sfuScreen = null; }
     if (!silent) { this.#pushState(); this.#emit('change'); }
   }
 
@@ -384,7 +500,7 @@ export class VoiceEngine extends EventTarget {
 
   // Remote stream lookup for the UI (participant.video / participant.screen hold stream ids).
   remoteStream(socketId, streamId) {
-    return this.peers.get(socketId)?.streams.get(streamId) || null;
+    return this.sfuStreams.get(streamId)?.stream || this.peers.get(socketId)?.streams.get(streamId) || null;
   }
 
   // ---------- peers ----------
@@ -496,12 +612,7 @@ export class VoiceEngine extends EventTarget {
         if (!params.encodings?.length) continue;
         const enc = params.encodings[0];
         if (kind === 'screen' && sender.track.kind === 'video') {
-          const pr = this.screenPreset;
-          enc.maxBitrate = pr.bitrate;
-          enc.maxFramerate = pr.fps;
-          enc.scaleResolutionDownBy = 1;
-          enc.priority = enc.networkPriority = 'high';
-          params.degradationPreference = pr.content === 'detail' ? 'maintain-resolution' : 'maintain-framerate';
+          applyScreenParams(params, this.screenPreset);
         } else if (kind === 'cam') {
           enc.maxBitrate = CAMERA.bitrate;
           enc.maxFramerate = CAMERA.fps;
@@ -515,8 +626,9 @@ export class VoiceEngine extends EventTarget {
     }
   }
 
-  async #onSignal(from, { description, candidate }) {
+  async #onSignal(from, { description, candidate, sfuNeed }) {
     if (!this.roomId) return;
+    if (sfuNeed) return this.publishScreenToSfu();
     const p = this.#peer(from);
     const pc = p.pc;
     try {
