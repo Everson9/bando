@@ -1,0 +1,60 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>live bench</title>
+<body style="margin:0;background:#111;color:#eee;font:14px sans-serif">
+<pre id="out">bench…</pre>
+<script type="module">
+// Dev-only, driven by test/live-bench.js: capture the screen, push it through a live pipe, send it
+// over a local WebRTC loopback (H.264) and measure what the receiver gets.
+import { makeFramePipe, makeVideoPipe } from '../app/renderer/rtc.js';
+
+const preset = { width: 1920, height: 1080, fps: 60, bitrate: 12_000_000, floor: 7_000_000 };
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function run(mode, seconds) {
+  const cap = await navigator.mediaDevices.getDisplayMedia({ video: { width: { max: 1920 }, height: { max: 1080 }, frameRate: { ideal: 60, max: 60 } }, audio: false });
+  const vt = cap.getVideoTracks()[0];
+  vt.contentHint = 'motion';
+  const pipe = mode === 'frame' ? makeFramePipe(cap, () => preset) : mode === 'video' ? makeVideoPipe(cap, () => preset) : null;
+  const track = pipe ? pipe.track : vt;
+  const a = new RTCPeerConnection(), b = new RTCPeerConnection();
+  a.onicecandidate = (e) => e.candidate && b.addIceCandidate(e.candidate);
+  b.onicecandidate = (e) => e.candidate && a.addIceCandidate(e.candidate);
+  const tr = a.addTransceiver(track, { direction: 'sendonly' });
+  const caps = RTCRtpReceiver.getCapabilities('video').codecs;
+  tr.setCodecPreferences([...caps.filter((c) => /h264/i.test(c.mimeType) && /42e0/.test(c.sdpFmtpLine || '')), ...caps.filter((c) => !/h264/i.test(c.mimeType))]);
+  let got = null;
+  b.ontrack = (e) => { got = e.track; };
+  const offer = await a.createOffer();
+  await a.setLocalDescription(offer);
+  await b.setRemoteDescription(offer);
+  const ans = await b.createAnswer();
+  await b.setLocalDescription(ans);
+  await a.setRemoteDescription(ans);
+  const p = tr.sender.getParameters();
+  p.encodings[0].maxBitrate = preset.bitrate; p.encodings[0].maxFramerate = 60; p.degradationPreference = 'maintain-framerate';
+  await tr.sender.setParameters(p).catch(() => {});
+  await wait(3000); // warm up
+  const snap = async () => {
+    let o = {};
+    (await b.getStats()).forEach((s) => { if (s.type === 'inbound-rtp' && s.kind === 'video') o = { fd: s.framesDecoded, d: s.totalInterFrameDelay, d2: s.totalSquaredInterFrameDelay, w: s.frameWidth, dec: s.decoderImplementation, drop: s.framesDropped || 0, fr: s.freezeCount || 0 }; });
+    (await a.getStats()).forEach((s) => { if (s.type === 'outbound-rtp' && s.kind === 'video') { o.enc = s.encoderImplementation; o.fe = s.framesEncoded; o.lim = s.qualityLimitationReason; } });
+    return o;
+  };
+  const s0 = await snap();
+  await wait(seconds * 1000);
+  const s1 = await snap();
+  const n = s1.fd - s0.fd;
+  const mean = (s1.d - s0.d) / n;
+  const sd = Math.sqrt(Math.max(0, (s1.d2 - s0.d2) / n - mean * mean));
+  pipe?.stop(); vt.stop(); a.close(); b.close();
+  return { mode, fps: +(n / seconds).toFixed(1), encFps: +((s1.fe - s0.fe) / seconds).toFixed(1), interFrameMs: +(mean * 1000).toFixed(1), jitterMs: +(sd * 1000).toFixed(1), freezes: s1.fr - s0.fr, w: s1.w, enc: s1.enc, dec: s1.dec, lim: s1.lim };
+}
+
+window.bench = async (modes, seconds = 10) => {
+  const out = [];
+  for (const m of modes) { out.push(await run(m, seconds)); document.getElementById('out').textContent = JSON.stringify(out, null, 1); await wait(800); }
+  return out;
+};
+</script>
+</body>

@@ -124,6 +124,59 @@ async function gpuH264Available(preset) {
 }
 
 function makeCanvasPipe(source, getPreset) {
+  if (typeof MediaStreamTrackProcessor === 'function') {
+    try { return makeFramePipe(source, getPreset); } catch (e) { console.warn('frame pipe', e); }
+  }
+  return makeVideoPipe(source, getPreset);
+}
+
+// Preferred: read the capture's frames directly (MediaStreamTrackProcessor) and draw each one as
+// it arrives. No hidden <video>, no compositor: a game covering the window can't throttle it, and
+// a static screen sends nothing new except a 2 fps refresh so a viewer who just joined gets a
+// keyframe right away.
+function makeFramePipe(source, getPreset) {
+  const c = document.createElement('canvas');
+  let ctx = c.getContext('2d', { alpha: false });
+  let stopped = false, lost = false, last = 0, reader = null;
+  c.addEventListener('contextlost', (e) => { e.preventDefault(); lost = true; });
+  c.addEventListener('contextrestored', () => { lost = false; ctx = c.getContext('2d', { alpha: false }); });
+  const track = c.captureStream(0).getVideoTracks()[0];
+  const fit = (sw, sh) => {
+    const pr = getPreset();
+    const k = Math.min(1, pr.width / sw, pr.height / sh);
+    const w = Math.max(2, Math.round((sw * k) / 2) * 2), h = Math.max(2, Math.round((sh * k) / 2) * 2);
+    if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+  };
+  const pump = async (vt) => {
+    const r = (reader = new MediaStreamTrackProcessor({ track: vt, maxBufferSize: 1 }).readable.getReader());
+    while (!stopped && reader === r) {
+      let res;
+      try { res = await r.read(); } catch { break; }
+      if (res.done) break;
+      const f = res.value;
+      try {
+        if (!lost && reader === r) {
+          fit(f.displayWidth, f.displayHeight);
+          ctx.drawImage(f, 0, 0, c.width, c.height);
+          track.requestFrame();
+          last = performance.now();
+        }
+      } catch {} finally { f.close(); }
+    }
+  };
+  const start = (stream) => { const vt = stream.getVideoTracks()[0]; if (vt) pump(vt); };
+  start(source);
+  const refresh = setInterval(() => { if (!stopped && !lost && last && performance.now() - last > 500) { track.requestFrame(); last = performance.now(); } }, 250);
+  return {
+    track,
+    setSource(s) { reader?.cancel().catch(() => {}); reader = null; start(s); },
+    stop() { stopped = true; clearInterval(refresh); reader?.cancel().catch(() => {}); track.stop(); },
+  };
+}
+
+export { makeFramePipe, makeVideoPipe }; // for test/live-bench.js
+
+function makeVideoPipe(source, getPreset) {
   const v = document.createElement('video');
   v.muted = true; v.playsInline = true; v.srcObject = source;
   v.play().catch(() => {});
