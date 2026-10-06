@@ -468,8 +468,10 @@ engine.addEventListener('change', () => mark('sidebar', 'rail', 'voicepanel', 'u
 engine.addEventListener('speaking', () => updateSpeaking());
 engine.addEventListener('error', (e) => toast(e.detail, true));
 
+// Latency readout only while in a call: idle pings would keep the server's Durable Object awake
+// (no hibernation) and eat the free-tier request quota for nothing.
 setInterval(async () => {
-  if (!net.connected || !S.me) return;
+  if (!net.connected || !S.me || !engine.roomId) return;
   const t0 = performance.now();
   const r = await net.request('ping');
   if (r.ok) { S.ping = Math.round(performance.now() - t0); if (engine.roomId) mark('voicepanel'); }

@@ -17,6 +17,7 @@ export class Net {
     const url = this.base.replace(/^http/, 'ws') + '/ws';
     const ws = (this.ws = new WebSocket(url));
     ws.onmessage = (e) => {
+      if (e.data === 'pong') return;
       let m;
       try { m = JSON.parse(e.data); } catch { return; }
       if (m.t === 'ack') {
@@ -32,6 +33,9 @@ export class Net {
         this.#fire(m.t, m.d);
       }
     };
+    // Keepalive under Cloudflare's ~100s idle cutoff; answered at the edge (see worker).
+    clearInterval(this.keepalive);
+    this.keepalive = setInterval(() => { if (ws.readyState === 1) ws.send('ping'); }, 40000);
     ws.onclose = () => {
       const was = this.connected;
       this.connected = false;
