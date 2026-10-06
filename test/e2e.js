@@ -90,13 +90,16 @@ app.whenReady().then(async () => {
   await wait(800);
   await shot(A, '04-chat.png');
 
-  // voice: both join "Resenha"
+  // voice: both join "Resenha" (A without AI denoise so the fake beep isn't scrubbed; gate stays on)
+  await js(A, `window.__bando.engine.settings.noise = 'off'; window.__bando.engine.settings.gate = true;`);
   await js(A, `[...document.querySelectorAll('[data-v]')][0].click();`);
   await wait(2500);
   await js(B, `[...document.querySelectorAll('[data-v]')][0].click();`);
   await wait(5000);
   await shot(A, '05-call-avatars.png');
   const audioDiag = `const out=[]; for (const p of window.__bando.engine.peers.values()) { const st = await p.pc.getStats(); let inA=0, outA=0; st.forEach(s => { if (s.type==='inbound-rtp' && s.kind==='audio') inA += s.bytesReceived; if (s.type==='outbound-rtp' && s.kind==='audio') outA += s.bytesSent; }); out.push({ conn: p.pc.connectionState, sig: p.pc.signalingState, inAudioKB: Math.round(inA/1024), outAudioKB: Math.round(outA/1024), els: p.audioEls.size, paused: [...p.audioEls.values()].map(e=>e.paused), muted: [...p.audioEls.values()].map(e=>e.muted) }); } return out;`;
+  const lr = `const p = [...window.__bando.engine.peers.values()][0]; const st = [...p.streams.values()].find(x => x.getAudioTracks().length); const ctx = new AudioContext(); const src = ctx.createMediaStreamSource(st); const sp = ctx.createChannelSplitter(2); src.connect(sp); const an = [0,1].map(i => { const a = ctx.createAnalyser(); a.fftSize = 2048; sp.connect(a, i); return a; }); const tot=[0,0]; for (let k=0;k<20;k++){ await new Promise(r=>setTimeout(r,100)); an.forEach((a,i)=>{ const b=new Float32Array(2048); a.getFloatTimeDomainData(b); let s=0; for (const v of b) s+=v*v; tot[i]+=Math.sqrt(s/2048); }); } ctx.close(); return { left: +(tot[0]/20).toFixed(4), right: +(tot[1]/20).toFixed(4), channels: st.getAudioTracks()[0].getSettings().channelCount };`;
+  console.log('B hears A (L/R):', JSON.stringify(await js(B, lr)));
   console.log('AUDIO A:', JSON.stringify(await js(A, audioDiag)));
   console.log('AUDIO B:', JSON.stringify(await js(B, audioDiag)));
   console.log('mic chain:', JSON.stringify(await js(A, `const e = window.__bando.engine; return { processed: !!e.mic?.release && e.mic.getAudioTracks()[0]?.label === '', wasmKB: Math.round((e.rnnoiseWasm?.byteLength || 0) / 1024), ctx: e.procCtx?.state, rate: e.procCtx?.sampleRate, noise: e.settings.noise, gate: e.settings.gate }`)));

@@ -161,9 +161,17 @@ export class VoiceEngine extends EventTarget {
         this.gateNode = new NoiseGateWorkletNode(ctx, { openThreshold: s.gateDb, closeThreshold: s.gateDb - 6, holdMs: 220, maxChannels: 1 });
         nodes.push(this.gateNode);
       }
+      // The worklets only fill channel 0. Copy it to both sides, otherwise friends hear us only
+      // in the left ear (Opus is negotiated stereo for screen-share audio).
+      const split = ctx.createChannelSplitter(2);
+      const merge = ctx.createChannelMerger(2);
       const dest = ctx.createMediaStreamDestination();
-      nodes.push(dest);
       for (let i = 0; i < nodes.length - 1; i++) nodes[i].connect(nodes[i + 1]);
+      nodes[nodes.length - 1].connect(split);
+      split.connect(merge, 0, 0);
+      split.connect(merge, 0, 1);
+      merge.connect(dest);
+      nodes.push(split, merge, dest);
       const out = dest.stream;
       out.release = () => {
         release();
