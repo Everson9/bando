@@ -1,14 +1,17 @@
 # STATE
 
-## Onde parei (2026-10-06)
-- Bando v0.1.2 em build no GitHub Actions (repo privado hxdgDES/bando, workflow build.yml → artefatos `windows` e `mac`).
-- Publicado: v0.1.1 Windows em https://bando.ej061222.workers.dev (Worker `bando` + Durable Object `Hub` + R2 `bando-files`).
-- Dono testando com amigos: **sem áudio entre casas diferentes** → falta TURN. Código pronto (`/api/turn` no worker, `engine.iceProvider` no app); falta o dono criar TURN key no dash Cloudflare (conta ej061222) e eu rodar `wrangler secret put TURN_KEY_ID` / `TURN_KEY_TOKEN` em `web/`.
+## Onde parei (2026-10-06 ~02h)
+- v0.1.7 publicada (Windows; Mac sai via CI e `publicar.js --only=mac --version=X`).
+- Feito nesta leva: modo estável da live (piso/teto de bitrate por seção SDP, Mbps ajustável), câmera com picker (Iriun/DroidCam/OBS), sons por ação + animações, cargos (dono/admin/mod) + expulsar/banir do bando + tirar/silenciar/banir da call, Rádio do bando (fila YouTube sincronizada, player hospedado em web/public/player.html).
+- SFU Cloudflare ligado (secrets SFU_APP_ID/SFU_APP_TOKEN): live híbrida — 3 primeiros P2P, 4º+ via SFU. Testado (1920x1080 chega).
+- Pendente: TURN key (relay de voz pra NAT fechado) — dono criou só o SFU.
+- E-mail (Resend) parado até ter domínio; patch do servidor em .specs/planos/email-patch-servidor.py.
+- "Cano" GPU (MediaStreamTrackGenerator) deixa a live preta: desligado (settings.gpuLive).
 
 ## Próximo passo
-1. Receber TURN key → secrets → testar `/api/turn` com token (relay: true).
-2. Baixar artefatos do run v0.1.2 (`gh run download <id> -R hxdgDES/bando -D dist`), `node scripts/publicar.js` (win+mac+feed de update).
-3. Confirmar que o app instalado do dono (0.1.1) se atualiza sozinho pra 0.1.2 (primeiro teste real do auto-update).
+1. TURN key → `wrangler secret put TURN_KEY_ID/TURN_KEY_TOKEN` em web/.
+2. Investigar GPU encode da tela sem o cano (ou consertar o cano).
+3. Domínio → ligar e-mail.
 
 ## Decisões
 - Electron (não Tauri): screen share + áudio do PC confiáveis no Windows; ~335 MB RAM ocioso (medido).
