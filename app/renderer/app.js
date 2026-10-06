@@ -628,12 +628,14 @@ const HOTKEY_ACTIONS = [
   { id: 'mute', name: 'Mutar / desmutar microfone' },
   { id: 'deafen', name: 'Ensurdecer / voltar a ouvir' },
   { id: 'leave', name: 'Sair da call' },
+  { id: 'overlay', name: 'Mostrar / esconder sobreposição', hint: 'As bolinhas da call em cima do jogo.' },
 ];
 const DEFAULT_HOTKEYS = {
   mute: { k: 50, shift: true, ...(mac ? { meta: true } : { ctrl: true }), label: mac ? 'Shift+Cmd+M' : 'Ctrl+Shift+M' },
   deafen: { k: 32, shift: true, ...(mac ? { meta: true } : { ctrl: true }), label: mac ? 'Shift+Cmd+D' : 'Ctrl+Shift+D' },
   ptt: null,
   leave: null,
+  overlay: null,
 };
 const hotkeyMap = () => ({ ...DEFAULT_HOTKEYS, ...LS.get('hotkeys', {}) });
 let lastKeysCfg = '';
@@ -703,6 +705,7 @@ function onHotkey(action, down) {
   if (action === 'mute') { toggleMute(); toast(`${engine.muted ? 'Microfone mutado' : 'Microfone ligado'} pelo atalho ${key}`); }
   if (action === 'deafen') { toggleDeafen(); toast(`${engine.deafened ? 'Ensurdecido' : 'Ouvindo de novo'} pelo atalho ${key}`); }
   if (action === 'leave' && engine.roomId) leaveVoice();
+  if (action === 'overlay') { LS.set('overlay', !LS.get('overlay', true)); pushOverlay(); toast(LS.get('overlay', true) ? 'Sobreposição ligada' : 'Sobreposição desligada'); }
 }
 engine.addEventListener('speaking', () => updateSpeaking());
 engine.addEventListener('error', (e) => toast(e.detail, true));

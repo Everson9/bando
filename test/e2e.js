@@ -206,6 +206,10 @@ app.whenReady().then(async () => {
   const ovA = ow && !ow.isDestroyed() ? { visible: ow.isVisible(), rows: await ow.webContents.executeJavaScript('document.querySelectorAll(".p").length'), names: await ow.webContents.executeJavaScript('[...document.querySelectorAll(".name")].map((x) => x.textContent).join(",")'), bounds: ow.getBounds() } : null;
   if (ow?.isVisible()) fs.writeFileSync(path.join(out, '05z-overlay.png'), (await ow.webContents.capturePage()).toPNG());
   A.focus(); await wait(200); overlay.onMainFocus(); await wait(300);
+  await js(A, `localStorage.setItem('bando.hotkeys', JSON.stringify({ ...JSON.parse(localStorage.getItem('bando.hotkeys') || '{}'), overlay: { k: 67, label: 'F9' } })); document.dispatchEvent(new KeyboardEvent('keydown', { code: 'F9', bubbles: true })); document.dispatchEvent(new KeyboardEvent('keyup', { code: 'F9', bubbles: true })); return 1`);
+  await wait(200);
+  console.log('OVERLAY toggle shortcut -> setting now', await js(A, `return localStorage.getItem('bando.overlay')`));
+  await js(A, `localStorage.setItem('bando.overlay', 'true'); return 1`);
   console.log('OVERLAY other window in front:', JSON.stringify(ovA), '| Bando in front -> visible:', !!overlay.window()?.isVisible());
   console.log('B hears A (L/R):', JSON.stringify(await js(B, lr)));
   const vol = `const e = window.__bando.engine; const p = [...e.peers.values()][0]; e.setUserVolume(p.userId, 0); const at0 = [...p.audioEls.values()].map(x => x.volume); e.setUserVolume(p.userId, 1.6); const el = [...p.audioEls.values()][0]; const boost = { muted: el.muted, gain: el.boost?.gain.gain.value, ctx: e.playCtx?.state }; e.setUserVolume(p.userId, 1); return { userId: !!p.userId, volumesAt0: at0, boost, back: { muted: el.muted, vol: el.volume, boosted: !!el.boost } };`;
