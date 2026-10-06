@@ -2086,7 +2086,30 @@ setInterval(async () => {
   }
 }, 1000);
 
+// In-game overlay: who is in the call, who is talking (main process shows it only when another
+// window is in front). Sent only when something changed.
+let lastOverlay = '';
+function pushOverlay() {
+  if (!window.bando.overlay) return;
+  const list = engine.roomId ? (S.voice[engine.roomId] || []) : [];
+  const people = list.map((p) => {
+    const me = p.socketId === net.id;
+    const u = user(p.userId);
+    return {
+      name: u.name, color: u.color, initials: initials(u.name), me,
+      avatar: u.avatar ? S.server + u.avatar : null,
+      speaking: engine.speaking.has(me ? 'me' : p.socketId),
+      muted: me ? engine.muted : !!p.muted, deafened: me ? engine.deafened : !!p.deafened, live: !!p.screen,
+    };
+  });
+  const st = JSON.stringify({ on: LS.get('overlay', true), corner: LS.get('overlayCorner', 'tl'), people });
+  if (st === lastOverlay) return;
+  lastOverlay = st;
+  window.bando.overlay(JSON.parse(st));
+}
+
 function updateSpeaking() {
+  pushOverlay();
   for (const el of $$('[data-sid]')) {
     const sid = el.dataset.sid;
     if (!sid) { el.classList.remove('speaking'); continue; }
@@ -2713,6 +2736,10 @@ function tabVoice(body) {
         <input type="range" min="0" max="100" step="5" value="${LS.get('sfxVolume', 60)}" data-sfx style="accent-color:var(--accent)">
         <small class="muted">Entrar e sair da call, mutar, câmera, live, mensagem. Em 0 fica tudo mudo.</small>
       </label>
+      <div class="row between"><div><b>Sobreposição no jogo</b><br><small class="muted">Na call, com outro app na frente (jogo, navegador), mostra num canto quem está na call e quem está falando. Não funciona em jogo no modo "tela cheia exclusiva" (use "sem bordas").</small></div><button class="toggle ${LS.get('overlay', true) ? 'on' : ''}" data-ovl aria-label="Sobreposição no jogo"></button></div>
+      <div class="field" data-ovl-corner ${LS.get('overlay', true) ? '' : 'hidden'}><span>Canto da sobreposição</span>
+        <div class="seg">${[['tl', 'Em cima, esquerda'], ['tr', 'Em cima, direita'], ['bl', 'Embaixo, esquerda'], ['br', 'Embaixo, direita']].map(([k, n]) => `<button data-corner="${k}" class="${LS.get('overlayCorner', 'tl') === k ? 'on' : ''}">${n}</button>`).join('')}</div>
+      </div>
       <div class="field"><span>Modo do microfone</span>
         <div class="seg" data-imode>
           <button data-m="voice" class="${s.inputMode !== 'ptt' ? 'on' : ''}">Detectar voz</button>
@@ -2732,6 +2759,8 @@ function tabVoice(body) {
     $('[data-gate-db]', body).onchange = (e) => { s.gateDb = +e.target.value; applyMic(); };
     $('[data-test]', body).onclick = () => (testStream ? stopTest() : startTest());
     $$('[data-m]', body).forEach((b) => (b.onclick = () => { engine.setInputMode(b.dataset.m); saveVoiceSettings(); render(); }));
+    $('[data-ovl]', body).onclick = (e) => { LS.set('overlay', !LS.get('overlay', true)); e.currentTarget.classList.toggle('on', LS.get('overlay', true)); $('[data-ovl-corner]', body).hidden = !LS.get('overlay', true); pushOverlay(); };
+    $$('[data-corner]', body).forEach((b) => (b.onclick = () => { LS.set('overlayCorner', b.dataset.corner); $$('[data-corner]', body).forEach((x) => x.classList.toggle('on', x === b)); pushOverlay(); }));
     $('[data-autowatch]', body).onclick = (e) => { S.autoWatch = !S.autoWatch; LS.set('autoWatch', S.autoWatch); e.currentTarget.classList.toggle('on', S.autoWatch); };
   };
   const startTest = async () => {

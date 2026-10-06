@@ -25,6 +25,7 @@ contextBridge.exposeInMainWorld('bando', {
     install: () => ipcRenderer.invoke('update:install'),
     on: (fn) => ipcRenderer.on('update:state', (_, s) => fn(s)),
   },
+  overlay: (state) => ipcRenderer.send('overlay:state', state),
   attention: (title, body, flash = true) => ipcRenderer.send('app:attention', { title, body, flash }),
   badge: (count) => ipcRenderer.send('app:badge', count),
   platform: process.platform,

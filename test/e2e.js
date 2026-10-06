@@ -45,6 +45,14 @@ const hotkeys = require('../app/hotkeys').createHotkeys({
 });
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+// Real overlay module, attached to window A.
+let overlay = null;
+app.whenReady().then(() => {
+  overlay = require('../app/overlay').createOverlay({
+    BrowserWindow, screen: require('electron').screen, getMain: () => global.__A,
+    ipcMain: { on: (ch, fn) => ipcMain.on(ch, onlyA(fn)) },
+  });
+});
 function mk(name, x) {
   const ses = session.fromPartition('e2e-' + name + Date.now());
   ses.setPermissionRequestHandler((_, __, cb) => cb(true));
@@ -192,6 +200,13 @@ app.whenReady().then(async () => {
   await wait(500);
   console.log('WINDOW record leave:', await js(A, `return JSON.stringify(JSON.parse(localStorage.getItem('bando.hotkeys') || '{}').leave)`));
   await js(A, `localStorage.setItem('bando.hotkeys', JSON.stringify({ ...JSON.parse(localStorage.getItem('bando.hotkeys')), leave: null })); document.querySelector('.overlay').dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); return 1`);
+  // Overlay: A in the call, another window in front -> list shows; A in front -> hidden.
+  B.focus(); await wait(200); overlay.onMainFocus(); await wait(1200);
+  const ow = overlay.window();
+  const ovA = ow && !ow.isDestroyed() ? { visible: ow.isVisible(), rows: await ow.webContents.executeJavaScript('document.querySelectorAll(".p").length'), names: await ow.webContents.executeJavaScript('[...document.querySelectorAll(".name")].map((x) => x.textContent).join(",")'), bounds: ow.getBounds() } : null;
+  if (ow?.isVisible()) fs.writeFileSync(path.join(out, '05z-overlay.png'), (await ow.webContents.capturePage()).toPNG());
+  A.focus(); await wait(200); overlay.onMainFocus(); await wait(300);
+  console.log('OVERLAY other window in front:', JSON.stringify(ovA), '| Bando in front -> visible:', !!overlay.window()?.isVisible());
   console.log('B hears A (L/R):', JSON.stringify(await js(B, lr)));
   const vol = `const e = window.__bando.engine; const p = [...e.peers.values()][0]; e.setUserVolume(p.userId, 0); const at0 = [...p.audioEls.values()].map(x => x.volume); e.setUserVolume(p.userId, 1.6); const el = [...p.audioEls.values()][0]; const boost = { muted: el.muted, gain: el.boost?.gain.gain.value, ctx: e.playCtx?.state }; e.setUserVolume(p.userId, 1); return { userId: !!p.userId, volumesAt0: at0, boost, back: { muted: el.muted, vol: el.volume, boosted: !!el.boost } };`;
   console.log('VOLUME B->A:', JSON.stringify(await js(B, vol)), 'A->B:', JSON.stringify(await js(A, vol)));

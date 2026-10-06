@@ -1,6 +1,6 @@
 // Electron main process. Kept deliberately small: one window, no extra helper windows,
 // talks to the hosted Bando server (Cloudflare), see web/.
-const { app, BrowserWindow, ipcMain, desktopCapturer, session, shell, Notification, clipboard, Tray, Menu, nativeImage, globalShortcut, systemPreferences } = require('electron');
+const { app, BrowserWindow, ipcMain, desktopCapturer, session, shell, Notification, clipboard, Tray, Menu, nativeImage, globalShortcut, systemPreferences, screen } = require('electron');
 const path = require('path');
 
 const profile = (process.argv.find((a) => a.startsWith('--perfil=')) || '').split('=')[1];
@@ -68,6 +68,7 @@ function createWindow() {
     }
   });
   win.once('ready-to-show', () => win.show());
+  for (const ev of ['focus', 'blur', 'show', 'hide', 'minimize', 'restore']) win.on(ev, () => overlay?.onMainFocus());
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -161,6 +162,9 @@ const hotkeys = require('./hotkeys').createHotkeys({
   logFile: path.join(app.getPath('userData'), 'hotkeys.log'),
 });
 app.on('will-quit', () => hotkeys.stop());
+// Call overlay over games (app/overlay.js); created after the app is ready (needs screen).
+let overlay = null;
+app.whenReady().then(() => { overlay = require('./overlay').createOverlay({ BrowserWindow, screen, ipcMain, getMain: () => win }); });
 // navigator.clipboard is blocked in the sandboxed renderer; copy through the main process.
 ipcMain.handle('clip:write', (_, text) => { clipboard.writeText(String(text).slice(0, 10000)); return true; });
 
