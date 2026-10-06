@@ -154,6 +154,7 @@ const sound = {
   mute: () => tone([392], 0.05, 0, 0.05),
   unmute: () => tone([587], 0.05, 0, 0.05),
   ring: () => tone([880, 1175, 880, 1175], 0.14, 0.16, 0.06),
+  cam: () => tone([660, 880], 0.07, 0.06, 0.05),
 };
 
 // ---------- toasts, modals, menus ----------
@@ -705,9 +706,85 @@ async function leaveVoice() {
   S.focusKey = null;
   mark('main', 'sidebar', 'voicepanel', 'rail', 'user');
 }
+function cameraError(e) {
+  return {
+    NotAllowedError: 'O Windows bloqueou a câmera. Libere em Configurações do Windows → Privacidade → Câmera.',
+    NotReadableError: 'A câmera está ocupada por outro app (Zoom, Discord, OBS…). Feche ele e tente de novo.',
+    NotFoundError: 'Nenhuma câmera encontrada.',
+    OverconstrainedError: 'Essa câmera não aceitou o formato. Tente outra da lista.',
+  }[e?.name] || 'Não deu pra abrir a câmera.';
+}
 async function toggleCamera() {
-  try { engine.cam ? engine.stopCamera() : await engine.startCamera(); }
-  catch { toast('Não achei câmera', true); }
+  if (engine.cam) return engine.stopCamera();
+  // First time (or the saved camera is gone): show the picker. Otherwise turn it on straight away.
+  let cams = [];
+  try { cams = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput'); } catch {}
+  const saved = engine.settings.camId;
+  if (!saved || !cams.some((c) => c.deviceId === saved)) return openCameraPicker(true);
+  try { await engine.startCamera(saved); sound.cam(); }
+  catch (e) { toast(cameraError(e), true); openCameraPicker(true); }
+}
+
+// Camera picker with live preview. Lists every camera Windows/macOS sees, including phone apps
+// (Iriun, DroidCam, Camo) and OBS Virtual Camera; refreshes when one is plugged in or started.
+async function openCameraPicker(turnOn) {
+  let preview = null, chosen = engine.settings.camId || '';
+  const stopPreview = () => { preview?.getTracks().forEach((t) => t.stop()); preview = null; };
+  const m = modal(`
+    <div class="modal-head"><h2>Câmera</h2><p>Escolha a câmera. App de celular (Iriun, DroidCam) aparece aqui quando está aberto no PC e no celular.</p></div>
+    <div class="modal-body">
+      <div class="cam-preview"><video autoplay playsinline muted></video><span class="muted" data-cam-msg>Abrindo…</span></div>
+      <div class="cam-list" data-cams></div>
+      <button class="btn ghost" data-refresh style="align-self:flex-start">Procurar câmeras de novo</button>
+    </div>
+    <div class="modal-foot"><button class="btn ghost" data-x>Cancelar</button><button class="btn primary" data-go>${icon('video')}${turnOn ? 'Ligar câmera' : 'Usar esta'}</button></div>`,
+  { onClose: () => { stopPreview(); navigator.mediaDevices.removeEventListener('devicechange', refresh); } });
+  const video = $('video', m.el), msg = $('[data-cam-msg]', m.el), list = $('[data-cams]', m.el);
+  const show = async () => {
+    stopPreview();
+    msg.textContent = 'Abrindo…'; msg.hidden = false; video.srcObject = null;
+    try {
+      preview = await VoiceEngine.openCamera(chosen);
+      video.srcObject = preview;
+      msg.hidden = true;
+      const label = preview.getVideoTracks()[0]?.label;
+      if (!chosen && label) { const all = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput'); chosen = all.find((d) => d.label === label)?.deviceId || ''; draw(all); }
+    } catch (e) { msg.textContent = cameraError(e); }
+  };
+  const draw = (cams) => {
+    list.innerHTML = cams.length
+      ? cams.map((c, i) => {
+        const name = c.label || `Câmera ${i + 1}`;
+        const tag = /iriun|droidcam|camo|epoccam|ivcam/i.test(name) ? 'celular' : /obs|virtual/i.test(name) ? 'virtual' : '';
+        return `<button class="cam-item ${c.deviceId === chosen ? 'on' : ''}" data-id="${esc(c.deviceId)}">${icon('video')}<span>${esc(name)}</span>${tag ? `<small class="cam-tag">${tag}</small>` : ''}</button>`;
+      }).join('')
+      : `<p class="muted">Nenhuma câmera encontrada.<br><b>Iriun:</b> abra o Iriun no PC e no celular, na mesma rede Wi-Fi, e clique em "Procurar câmeras de novo".</p>`;
+    $$('[data-id]', list).forEach((b) => (b.onclick = () => { chosen = b.dataset.id; draw(cams); show(); }));
+  };
+  async function refresh() {
+    let cams = [];
+    try { cams = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput'); } catch {}
+    if (chosen && !cams.some((c) => c.deviceId === chosen)) chosen = cams[0]?.deviceId || '';
+    if (!chosen && cams[0]?.deviceId) chosen = cams[0].deviceId;
+    draw(cams);
+    return cams;
+  }
+  navigator.mediaDevices.addEventListener('devicechange', refresh);
+  $('[data-refresh]', m.el).onclick = async () => { await refresh(); show(); };
+  $('[data-x]', m.el).onclick = () => m.close();
+  $('[data-go]', m.el).onclick = async () => {
+    engine.settings.camId = chosen;
+    saveVoiceSettings();
+    stopPreview();
+    m.close();
+    if (!turnOn && !engine.cam) return toast('Câmera escolhida');
+    try {
+      if (engine.cam) engine.stopCamera();
+      if (engine.roomId) { await engine.startCamera(chosen); sound.cam(); }
+    } catch (e) { toast(cameraError(e), true); }
+  };
+  await refresh();
+  show();
 }
 function toggleScreen() { engine.screen ? engine.stopScreen() : openScreenPicker(); }
 
@@ -1705,6 +1782,7 @@ function tabVoice(body) {
       <label class="field"><span>Microfone</span><select data-in>${opt(ins, s.inputId)}</select></label>
       <div class="field"><span>Teste do microfone</span><div class="row"><button class="btn" data-test>Testar</button><div class="meter" style="flex:1"><i></i></div></div></div>
       <label class="field"><span>Saída de áudio</span><select data-out>${opt(outs, s.outputId)}</select></label>
+      <div class="field"><span>Câmera</span><div class="row between"><span>${esc(devices.find((d) => d.kind === 'videoinput' && d.deviceId === s.camId)?.label || 'Nenhuma escolhida')}</span><button class="btn" data-cam-pick>Escolher câmera</button></div></div>
       <div class="field"><span>Redução de ruído</span>
         <div class="seg" data-noise>
           <button data-n="ai" class="${s.noise === 'ai' || s.noise === true ? 'on' : ''}">IA (recomendado)</button>
@@ -1722,6 +1800,7 @@ function tabVoice(body) {
       <div><span class="label">Atalhos</span><p class="muted" style="margin:6px 0 0">${window.bando.platform === 'darwin' ? '⌘' : 'Ctrl'}+Shift+M muta · ${window.bando.platform === 'darwin' ? '⌘' : 'Ctrl'}+Shift+D ensurdece</p></div>`;
     $('[data-in]', body).onchange = async (e) => { await engine.setInput(e.target.value); saveVoiceSettings(); if (testStream) startTest(); };
     $('[data-out]', body).onchange = (e) => { engine.setOutput(e.target.value); saveVoiceSettings(); };
+    $('[data-cam-pick]', body).onclick = () => openCameraPicker(false);
     const applyMic = async () => { saveVoiceSettings(); if (engine.roomId) await engine.reloadMic(); if (testStream) startTest(); };
     $$('[data-n]', body).forEach((b) => (b.onclick = () => { s.noise = b.dataset.n; $$('[data-n]', body).forEach((x) => x.classList.toggle('on', x === b)); applyMic(); }));
     $('[data-gate]', body).onclick = (e) => { s.gate = s.gate === false; e.currentTarget.classList.toggle('on', s.gate); $('[data-gate-row]', body).hidden = !s.gate; applyMic(); };

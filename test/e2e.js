@@ -113,6 +113,9 @@ app.whenReady().then(async () => {
   console.log('mic chain:', JSON.stringify(await js(A, `const e = window.__bando.engine; return { processed: !!e.mic?.release && e.mic.getAudioTracks()[0]?.label === '', wasmKB: Math.round((e.rnnoiseWasm?.byteLength || 0) / 1024), ctx: e.procCtx?.state, rate: e.procCtx?.sampleRate, noise: e.settings.noise, gate: e.settings.gate }`)));
 
   await js(B, `${click('[data-cam]')}`);
+  await wait(2500);
+  await shot(B, '06a-cam-picker.png');
+  await js(B, `document.querySelector('.modal [data-go]').click()`);
   await wait(3000);
   console.log('AUDIO after cam B:', JSON.stringify(await js(B, audioDiag)));
   await wait(4000);

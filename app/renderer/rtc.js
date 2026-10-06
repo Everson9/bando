@@ -513,10 +513,20 @@ export class VoiceEngine extends EventTarget {
     if (!silent) { this.#pushState(); this.#emit('change'); }
   }
 
-  async startCamera() {
-    this.cam = await navigator.mediaDevices.getUserMedia({
-      video: { width: { ideal: CAMERA.width }, height: { ideal: CAMERA.height }, frameRate: { ideal: CAMERA.fps } },
-    });
+  // Open a camera. Phone-as-webcam apps (Iriun, DroidCam, Camo) and OBS Virtual Camera show up as
+  // normal devices; some only accept their own resolution, so retry without size hints.
+  static async openCamera(deviceId) {
+    const base = deviceId ? { deviceId: { exact: deviceId } } : {};
+    try {
+      return await navigator.mediaDevices.getUserMedia({ video: { ...base, width: { ideal: CAMERA.width }, height: { ideal: CAMERA.height }, frameRate: { ideal: CAMERA.fps } } });
+    } catch (e) {
+      if (e.name === 'NotAllowedError') throw e;
+      return navigator.mediaDevices.getUserMedia({ video: Object.keys(base).length ? base : true });
+    }
+  }
+
+  async startCamera(deviceId = this.settings.camId) {
+    this.cam = await VoiceEngine.openCamera(deviceId);
     for (const p of this.peers.values()) this.#addStream(p, this.cam, 'cam');
     this.#pushState();
     this.#emit('change');
