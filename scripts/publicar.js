@@ -8,11 +8,15 @@ const path = require('path');
 
 const root = path.join(__dirname, '..');
 const web = path.join(root, 'web');
-const { version } = require(path.join(root, 'package.json'));
+// --only=mac --version=0.1.5 publishes just that platform with an explicit version (CI builds
+// can finish after package.json was bumped again; never label a build with the wrong version).
+const arg = (k) => (process.argv.find((a) => a.startsWith(`--${k}=`)) || '').split('=')[1];
+const version = arg('version') || require(path.join(root, 'package.json')).version;
+const only = arg('only');
 const files = { win: 'Bando-Setup.exe', mac: 'Bando-Mac.dmg' };
 
 // Keep what's already published for platforms we're not uploading now.
-let meta = { version, updated: new Date().toISOString() };
+let meta = { updated: new Date().toISOString() };
 try {
   const prev = JSON.parse(execFileSync('npx', ['wrangler', 'r2', 'object', 'get', 'bando-files/release/latest.json', '--pipe', '--remote'], { cwd: web, shell: true, stdio: ['ignore', 'pipe', 'ignore'] }).toString());
   meta = { ...prev, ...meta };
@@ -22,6 +26,7 @@ const put = (key, file, type) => execFileSync('npx', ['wrangler', 'r2', 'object'
 
 let any = false;
 for (const [platform, name] of Object.entries(files)) {
+  if (only && platform !== only) continue;
   const file = path.join(root, 'dist', name);
   if (!fs.existsSync(file)) continue;
   any = true;
@@ -31,10 +36,11 @@ for (const [platform, name] of Object.entries(files)) {
 }
 if (!any) { console.error('Nada em dist/ — rode npm run instalador'); process.exit(1); }
 // Windows auto-update feed (electron-updater): latest.yml points at Bando-Setup.exe.
-for (const [name, type] of [['Bando-Setup.exe.blockmap', 'application/octet-stream'], ['latest.yml', 'text/yaml']]) {
+for (const [name, type] of only === 'mac' ? [] : [['Bando-Setup.exe.blockmap', 'application/octet-stream'], ['latest.yml', 'text/yaml']]) {
   const file = path.join(root, 'dist', name);
   if (fs.existsSync(file)) put('update/' + name, file, type);
 }
+meta.version = [meta.win?.version, meta.mac?.version].filter(Boolean).sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))[0] || version;
 const metaFile = path.join(root, 'dist', 'latest.json');
 fs.writeFileSync(metaFile, JSON.stringify(meta));
 put('release/latest.json', metaFile, 'application/json');
