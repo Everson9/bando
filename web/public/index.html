@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Bando — chat, voz e live pro seu grupo</title>
+  <meta name="description" content="App de PC leve pra sua galera: bandos com canais de texto e voz, chamadas e transmissão de tela em 1080p a 60fps." />
+  <link rel="icon" href="/icon.png" />
+  <meta property="og:title" content="Bando — chat, voz e live pro seu grupo" />
+  <meta property="og:description" content="Leve no PC. Live em 1080p a 60fps." />
+  <meta property="og:image" content="/app-chat.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #0E0F12; --panel: #15171C; --raised: #1C1F26; --line: #2A2F3A;
+      --text: #EEF0F3; --muted: #A3AAB6; --accent: #C8F25A; --accent-ink: #101208;
+      --ease: cubic-bezier(0.23, 1, 0.32, 1);
+      color-scheme: dark;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; }
+    body { background: var(--bg); color: var(--text); font: 600 17px/1.45 'Barlow Condensed', system-ui, sans-serif; -webkit-font-smoothing: antialiased; overflow-x: hidden; }
+    a { color: inherit; }
+    .wrap { max-width: 1160px; margin: 0 auto; padding: 0 24px; }
+    nav { display: flex; align-items: center; justify-content: space-between; height: 72px; }
+    .logo { display: flex; align-items: center; gap: 10px; font-weight: 800; letter-spacing: 0.18em; color: var(--accent); font-size: 20px; text-decoration: none; }
+    .logo img { width: 34px; height: 34px; border-radius: 9px; }
+    .nav-dl { font-weight: 700; color: var(--muted); text-decoration: none; }
+    .nav-dl:hover { color: var(--text); }
+
+    .hero { display: grid; grid-template-columns: 1fr 1.15fr; gap: 56px; align-items: center; padding: 48px 0 80px; }
+    h1 { font-size: clamp(54px, 7.4vw, 96px); line-height: 0.92; font-weight: 800; text-transform: uppercase; letter-spacing: -0.5px; margin: 0 0 22px; }
+    h1 em { font-style: normal; color: var(--accent); }
+    .lead { font-size: 22px; color: var(--muted); margin: 0 0 32px; max-width: 30ch; }
+    .cta { display: inline-flex; align-items: center; gap: 12px; height: 60px; padding: 0 28px; border-radius: 10px; background: var(--accent); color: var(--accent-ink); font-weight: 800; font-size: 22px; text-decoration: none; text-transform: uppercase; letter-spacing: 0.04em; transition: transform 160ms var(--ease), background 160ms var(--ease); }
+    .cta:hover { background: #D6F77E; }
+    .cta:active { transform: scale(0.97); }
+    .cta svg { width: 26px; height: 26px; }
+    .cta[aria-disabled="true"] { background: var(--raised); color: var(--muted); pointer-events: none; }
+    .meta { margin-top: 14px; color: var(--muted); font-size: 15px; }
+    .meta b { color: var(--text); }
+
+    .shot { position: relative; }
+    .shot img { width: 100%; display: block; border-radius: 14px; border: 1px solid var(--line); box-shadow: 0 40px 80px -30px rgba(0, 0, 0, 0.8); }
+    .shot .floating { position: absolute; width: 52%; right: -24px; bottom: -48px; border: 3px solid var(--bg); }
+    .pill { position: absolute; left: -18px; top: 28px; background: var(--accent); color: var(--accent-ink); font-weight: 800; padding: 8px 14px; border-radius: 8px; text-transform: uppercase; letter-spacing: 0.06em; font-size: 15px; }
+
+    .numbers { display: grid; grid-template-columns: repeat(4, 1fr); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); margin-top: 40px; }
+    .numbers div { padding: 28px 24px; border-left: 1px solid var(--line); }
+    .numbers div:first-child { border-left: 0; padding-left: 0; }
+    .numbers b { display: block; font-size: 52px; line-height: 1; font-weight: 800; color: var(--accent); }
+    .numbers span { color: var(--muted); font-size: 17px; }
+
+    .features { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; padding: 80px 0; }
+    .feature { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 26px; }
+    .feature svg { width: 30px; height: 30px; stroke: var(--accent); fill: none; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+    .feature h3 { font-size: 26px; margin: 14px 0 6px; font-weight: 800; }
+    .feature p { margin: 0; color: var(--muted); }
+
+    .steps { padding: 0 0 90px; }
+    .steps h2 { font-size: 48px; font-weight: 800; text-transform: uppercase; margin: 0 0 28px; letter-spacing: -0.5px; }
+    .steps ol { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; counter-reset: s; }
+    .steps li { counter-increment: s; border-top: 3px solid var(--accent); padding-top: 16px; }
+    .steps li::before { content: '0' counter(s); display: block; font-size: 42px; font-weight: 800; color: var(--accent); line-height: 1; margin-bottom: 8px; }
+    .steps li b { display: block; font-size: 24px; }
+    .steps li span { color: var(--muted); }
+    .note { margin-top: 28px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px 20px; color: var(--muted); }
+    .note b { color: var(--text); }
+    .note code { background: var(--bg); padding: 2px 6px; border-radius: 4px; color: var(--accent); font-size: 15px; user-select: all; }
+    .note + .note { margin-top: 10px; }
+    #dl-other { color: var(--muted); }
+    #dl-other:hover { color: var(--text); }
+
+    footer { border-top: 1px solid var(--line); padding: 28px 0 40px; color: var(--muted); font-size: 15px; display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+
+    @media (max-width: 900px) {
+      .hero { grid-template-columns: 1fr; padding-top: 16px; }
+      .shot .floating { right: -8px; bottom: -32px; }
+      .pill { left: 8px; top: 8px; }
+      .numbers { grid-template-columns: 1fr 1fr; }
+      .numbers div:nth-child(3) { border-left: 0; padding-left: 0; }
+      .numbers div:nth-child(n + 3) { border-top: 1px solid var(--line); }
+      .features, .steps ol { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 520px) {
+      .wrap { padding: 0 16px; }
+      .cta { width: 100%; justify-content: center; }
+      .numbers b { font-size: 40px; }
+    }
+    @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <nav>
+      <a class="logo" href="/"><img src="/icon.png" alt="" />BANDO</a>
+      <a class="nav-dl" href="/download" id="nav-dl">Baixar</a>
+    </nav>
+
+    <section class="hero">
+      <div>
+        <h1>Seu bando.<br />Sua call.<br /><em>Sem peso.</em></h1>
+        <p class="lead">Grupos com canais de texto e voz, chamada e transmissão de tela em 1080p a 60fps, num app que não come o seu PC.</p>
+        <a class="cta" id="dl" href="/download/win">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>
+          <span id="dl-label">Baixar pra Windows</span>
+        </a>
+        <p class="meta" id="dl-meta">Windows 10 e 11 · grátis</p>
+        <p class="meta"><a id="dl-other" href="/download/mac">Usa Mac? Baixar pra macOS</a></p>
+      </div>
+      <div class="shot">
+        <span class="pill">Live 1080p60</span>
+        <img src="/app-chat.png" alt="Tela do Bando com canais de texto, chat e lista de membros" />
+        <img class="floating" src="/app-call.png" alt="Chamada de voz com câmera no Bando" />
+      </div>
+    </section>
+
+    <section class="numbers">
+      <div><b>1080p</b><span>transmissão de tela</span></div>
+      <div><b>60fps</b><span>jogo liso na live</span></div>
+      <div><b>~330MB</b><span>de RAM com o app aberto</span></div>
+      <div><b>0</b><span>anúncio, loja ou assinatura</span></div>
+    </section>
+
+    <section class="features">
+      <div class="feature">
+        <svg viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/></svg>
+        <h3>Bandos</h3>
+        <p>Seu servidor, com #canais de texto e salas de voz. Chama a galera com um código de 8 letras.</p>
+      </div>
+      <div class="feature">
+        <svg viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3"/></svg>
+        <h3>Voz que não corta</h3>
+        <p>Redução de ruído, volume por pessoa, mutar e ensurdecer no atalho. O áudio vai direto de PC pra PC.</p>
+      </div>
+      <div class="feature">
+        <svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4M9 10l3-3 3 3M12 7v6"/></svg>
+        <h3>Live de verdade</h3>
+        <p>Tela ou janela em 720p, 1080p ou 1440p a 60fps, com som do PC. Mostra a resolução e o fps ao vivo.</p>
+      </div>
+      <div class="feature">
+        <svg viewBox="0 0 24 24"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22z"/></svg>
+        <h3>Chat completo</h3>
+        <p>Imagens, vídeos e arquivos de até 25 MB, responder, reagir, editar e apagar. Mensagem direta e ligação 1 a 1.</p>
+      </div>
+      <div class="feature">
+        <svg viewBox="0 0 24 24"><path d="m22 8-6 4 6 4z"/><rect x="2" y="6" width="14" height="12" rx="2"/></svg>
+        <h3>Câmera</h3>
+        <p>Liga a câmera na call e clica em qualquer quadrado pra dar destaque. Tela cheia num clique.</p>
+      </div>
+      <div class="feature">
+        <svg viewBox="0 0 24 24"><path d="M13 2 3 14h9l-1 8 10-12h-9z"/></svg>
+        <h3>Leve</h3>
+        <p>Uma janela só, sem nada pesado por trás. Tem um medidor de RAM e CPU dentro do app pra você conferir.</p>
+      </div>
+    </section>
+
+    <section class="steps">
+      <h2>Em 1 minuto</h2>
+      <ol>
+        <li><b>Baixa e instala</b><span>Dois cliques no Bando-Setup.exe e ele já abre.</span></li>
+        <li><b>Cria a conta</b><span>Usuário e senha, e pronto. Sem e-mail, sem telefone.</span></li>
+        <li><b>Monta o bando</b><span>Cria o seu e manda o código, ou entra no de um amigo pelo "+".</span></li>
+      </ol>
+      <p class="note"><b>O Windows avisou "O Windows protegeu o computador"?</b> É porque o app ainda é novo e não tem certificado pago. Clique em <b>Mais informações</b> → <b>Executar assim mesmo</b>.</p>
+      <p class="note"><b>No Mac apareceu "não é possível abrir"?</b> Arraste o Bando pra Aplicativos, depois clique com o botão direito nele → <b>Abrir</b> → <b>Abrir</b>. Só na primeira vez. Se disser "danificado", abra o Terminal e cole: <code>xattr -cr /Applications/Bando.app</code></p>
+    </section>
+
+    <footer>
+      <span>Bando</span>
+      <span id="ver"></span>
+    </footer>
+  </div>
+  <script>
+    const isMac = /Macintosh|Mac OS X/i.test(navigator.userAgent);
+    const plat = { win: { label: 'Baixar pra Windows', meta: 'Windows 10 e 11', other: 'Usa Mac? Baixar pra macOS' }, mac: { label: 'Baixar pra Mac', meta: 'macOS 11 ou mais novo · Intel e Apple Silicon', other: 'Usa Windows? Baixar pra Windows' } };
+    const mine = isMac ? 'mac' : 'win', other = isMac ? 'win' : 'mac';
+    const $ = (id) => document.getElementById(id);
+    $('dl').href = '/download/' + mine;
+    $('dl-label').textContent = plat[mine].label;
+    $('dl-other').href = '/download/' + other;
+    $('dl-other').textContent = plat[mine].other;
+    $('nav-dl').href = '/download/' + mine;
+    fetch('/download/info').then((r) => r.json()).then((i) => {
+      const f = i.ok && i[mine];
+      if (!f) {
+        $('dl').setAttribute('aria-disabled', 'true');
+        $('dl-label').textContent = (isMac ? 'Mac' : 'Windows') + ': em breve';
+        $('dl-meta').textContent = 'O instalador está sendo publicado.';
+      } else {
+        $('dl-meta').innerHTML = `${plat[mine].meta} · grátis · <b>v${f.version}</b> · ${(f.size / 1048576).toFixed(0)} MB`;
+      }
+      if (!(i.ok && i[other])) $('dl-other').parentElement.hidden = true;
+      if (i.version) $('ver').textContent = 'versão ' + i.version;
+    }).catch(() => {});
+  </script>
+</body>
+</html>

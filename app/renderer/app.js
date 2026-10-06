@@ -1,0 +1,1750 @@
+import { Net } from './net.js';
+import { VoiceEngine, SCREEN_PRESETS } from './rtc.js';
+
+const DEFAULT_SERVER = 'https://bando.ej061222.workers.dev';
+const REACTIONS = ['👍', '❤️', '😂', '🔥', '😮', '😢'];
+const COLORS = ['#C8F25A', '#5AD7F2', '#F2A65A', '#F25AA8', '#9C8CFF', '#5AF2B4', '#F2E35A', '#FF8A80'];
+const MAX_UPLOAD = 25 * 1024 * 1024;
+const MAX_DOM_MESSAGES = 250;
+
+// ---------- small helpers ----------
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const initials = (name) => String(name || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
+const LS = {
+  get(k, d) { try { const v = localStorage.getItem('bando.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('bando.' + k, JSON.stringify(v)); } catch {} },
+  del(k) { try { localStorage.removeItem('bando.' + k); } catch {} },
+};
+const fmtTime = (ts) => new Date(ts).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+const fmtDate = (ts) => {
+  const d = new Date(ts), now = new Date();
+  const y = new Date(now); y.setDate(now.getDate() - 1);
+  if (d.toDateString() === now.toDateString()) return 'Hoje às ' + fmtTime(ts);
+  if (d.toDateString() === y.toDateString()) return 'Ontem às ' + fmtTime(ts);
+  return d.toLocaleDateString('pt-BR') + ' ' + fmtTime(ts);
+};
+const fmtSize = (b) => (b > 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB');
+
+const P = {
+  hash: '<path d="M4 9h16M4 15h16M10 3 8 21M16 3l-2 18"/>',
+  volume: '<path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/>',
+  mic: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3"/>',
+  micOff: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3M2 2l20 20"/>',
+  head: '<path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3"/>',
+  headOff: '<path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3M2 2l20 20"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  screen: '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4M9 10l3-3 3 3M12 7v6"/>',
+  video: '<path d="m22 8-6 4 6 4z"/><rect x="2" y="6" width="14" height="12" rx="2"/>',
+  videoOff: '<path d="m22 8-6 4 6 4z"/><rect x="2" y="6" width="14" height="12" rx="2"/><path d="M2 2l20 20"/>',
+  phone: '<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z"/>',
+  hang: '<path d="M10.7 13.3a16 16 0 0 0 3.4 2.6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2v3a2 2 0 0 1-2.2 2A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9"/><path d="M22 2 2 22"/>',
+  x: '<path d="M18 6 6 18M6 6l12 12"/>',
+  reply: '<path d="M9 17 4 12l5-5"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/>',
+  edit: '<path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z"/>',
+  trash: '<path d="M3 6h18M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>',
+  smile: '<circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01"/>',
+  clip: '<path d="m21.4 11-9.2 9.2a6 6 0 0 1-8.5-8.5l8.6-8.6A4 4 0 1 1 18 8.8l-8.6 8.6a2 2 0 0 1-2.8-2.8l8.5-8.5"/>',
+  send: '<path d="m22 2-7 20-4-9-9-4z"/><path d="M22 2 11 13"/>',
+  users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/>',
+  chat: '<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22z"/>',
+  copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+  out: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
+  max: '<path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M16 21h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>',
+  crown: '<path d="m2 6 4 11h12l4-11-6 5-4-7-4 7z"/>',
+  invite: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6M22 11h-6"/>',
+  down: '<path d="m6 9 6 6 6-6"/>',
+  eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  eyeOff: '<path d="M9.9 4.2A10 10 0 0 1 12 4c6.5 0 10 8 10 8a17 17 0 0 1-2.2 3.2M6.6 6.6A17 17 0 0 0 2 12s3.5 8 10 8a10 10 0 0 0 5.4-1.6M14.1 14.1a3 3 0 1 1-4.2-4.2M2 2l20 20"/>',
+  grid: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
+};
+const icon = (n) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${P[n]}</svg>`;
+
+// ---------- state ----------
+const S = {
+  server: LS.get('server', DEFAULT_SERVER),
+  token: LS.get('token', null),
+  me: null,
+  users: new Map(),
+  online: new Set(),
+  guilds: new Map(),
+  dms: new Map(),
+  voice: {},
+  view: LS.get('view', { g: 'home', c: null }),
+  lastChan: LS.get('lastChan', {}),
+  msgs: new Map(), // channelId -> { list, more, loaded, loading }
+  unread: new Map(), // channelId -> count
+  typing: new Map(), // channelId -> Map(userId -> timeout)
+  reply: null,
+  editing: null,
+  pending: [],
+  focusKey: null,
+  watching: new Set(), // remote screen stream ids I chose to watch
+  seenScreens: new Set(),
+  autoWatch: LS.get('autoWatch', false),
+  ping: null,
+  booted: false,
+  selfPreview: LS.get('selfPreview', true),
+};
+
+const net = new Net(S.server);
+const engine = new VoiceEngine(net);
+Object.assign(engine.settings, LS.get('voice', {}));
+engine.muted = LS.get('muted', false);
+engine.deafened = LS.get('deafened', false);
+const saveVoiceSettings = () => LS.set('voice', engine.settings);
+
+// ---------- render scheduler (batch DOM work into one frame) ----------
+const dirty = new Set();
+let raf = 0;
+function mark(...parts) {
+  parts.forEach((p) => dirty.add(p));
+  if (!raf) raf = requestAnimationFrame(flush);
+}
+function flush() {
+  raf = 0;
+  if (!S.me) return;
+  const d = new Set(dirty); dirty.clear();
+  if (d.has('rail')) renderRail();
+  if (d.has('sidebar')) renderSidebar();
+  if (d.has('voicepanel')) renderVoicePanel();
+  if (d.has('user')) renderUserPanel();
+  if (d.has('main')) renderMain();
+  else if (d.has('stage')) renderStage();
+  if (d.has('members')) renderMembers();
+  if (d.has('typing')) renderTyping();
+  updateSpeaking();
+  updateBadge();
+}
+
+// ---------- sounds (generated, no files) ----------
+let actx = null;
+function tone(freqs, dur = 0.09, gap = 0.07, vol = 0.07) {
+  try {
+    actx ||= new AudioContext();
+    let t = actx.currentTime;
+    for (const f of freqs) {
+      const o = actx.createOscillator(), g = actx.createGain();
+      o.type = 'sine'; o.frequency.value = f;
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(vol, t + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      o.connect(g).connect(actx.destination);
+      o.start(t); o.stop(t + dur + 0.02);
+      t += gap;
+    }
+  } catch {}
+}
+const sound = {
+  join: () => tone([523, 784]),
+  leave: () => tone([784, 523]),
+  other: () => tone([660], 0.08),
+  msg: () => tone([988], 0.07, 0, 0.045),
+  mute: () => tone([392], 0.05, 0, 0.05),
+  unmute: () => tone([587], 0.05, 0, 0.05),
+  ring: () => tone([880, 1175, 880, 1175], 0.14, 0.16, 0.06),
+};
+
+// ---------- toasts, modals, menus ----------
+function toast(text, bad) {
+  const el = document.createElement('div');
+  el.className = 'toast' + (bad ? ' bad' : '');
+  el.textContent = text;
+  $('#toasts').append(el);
+  setTimeout(() => el.remove(), 3200);
+}
+
+let modalStack = [];
+function modal(html, { wide = false, onClose } = {}) {
+  closeMenu();
+  const ov = document.createElement('div');
+  ov.className = 'overlay';
+  ov.innerHTML = `<div class="modal ${wide ? 'wide' : ''}" role="dialog" aria-modal="true">${html}</div>`;
+  const close = () => {
+    ov.remove();
+    modalStack = modalStack.filter((m) => m.ov !== ov);
+    onClose?.();
+  };
+  ov.addEventListener('mousedown', (e) => { if (e.target === ov) close(); });
+  $('#layer').append(ov);
+  modalStack.push({ ov, close });
+  setTimeout(() => $('input:not([type=hidden]):not([type=file]), textarea', ov)?.focus(), 30);
+  return { el: $('.modal', ov), close };
+}
+
+function confirmDialog(title, text, okLabel = 'Confirmar', danger = true) {
+  return new Promise((resolve) => {
+    let done = false;
+    const m = modal(`
+      <div class="modal-head"><h2>${esc(title)}</h2><p>${esc(text)}</p></div>
+      <div class="modal-foot"><button class="btn ghost" data-x>Cancelar</button><button class="btn ${danger ? 'danger' : 'primary'}" data-ok>${esc(okLabel)}</button></div>`,
+    { onClose: () => !done && resolve(false) });
+    $('[data-x]', m.el).onclick = () => m.close();
+    $('[data-ok]', m.el).onclick = () => { done = true; resolve(true); m.close(); };
+  });
+}
+
+let menuEl = null;
+function closeMenu() { menuEl?.remove(); menuEl = null; }
+function menu(x, y, items) {
+  closeMenu();
+  menuEl = document.createElement('div');
+  menuEl.className = 'menu';
+  for (const it of items) {
+    if (it === '-') { menuEl.append(document.createElement('hr')); continue; }
+    if (it.range) {
+      const wrap = document.createElement('div');
+      wrap.className = 'menu-range';
+      wrap.innerHTML = `${esc(it.label)}<input type="range" min="0" max="100" value="${it.value}">`;
+      $('input', wrap).oninput = (e) => it.range(+e.target.value);
+      menuEl.append(wrap);
+      continue;
+    }
+    const b = document.createElement('button');
+    b.className = it.danger ? 'danger' : '';
+    b.innerHTML = (it.icon ? icon(it.icon) : '') + esc(it.label);
+    b.onclick = () => { closeMenu(); it.run(); };
+    menuEl.append(b);
+  }
+  document.body.append(menuEl);
+  const r = menuEl.getBoundingClientRect();
+  menuEl.style.left = Math.min(x, innerWidth - r.width - 8) + 'px';
+  menuEl.style.top = Math.min(y, innerHeight - r.height - 8) + 'px';
+}
+document.addEventListener('mousedown', (e) => { if (menuEl && !menuEl.contains(e.target)) closeMenu(); });
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    if (menuEl) return closeMenu();
+    if ($('.lightbox')) return $('.lightbox').remove();
+    if (modalStack.length) return modalStack[modalStack.length - 1].close();
+    if (S.reply) { S.reply = null; renderComposerExtras(); }
+  }
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod && e.shiftKey && e.key.toLowerCase() === 'm') { e.preventDefault(); toggleMute(); }
+  if (mod && e.shiftKey && e.key.toLowerCase() === 'd') { e.preventDefault(); toggleDeafen(); }
+});
+
+// ---------- users / avatars ----------
+const user = (id) => S.users.get(id) || { id, name: 'Alguém', color: '#5B6270' };
+function avatar(u, { dot = false, sid = null, cls = '' } = {}) {
+  const inner = u?.avatar ? `<img src="${esc(S.server + u.avatar)}" alt="" loading="lazy">` : esc(initials(u?.name));
+  return `<div class="avatar ${cls}" style="background:${u?.avatar ? 'transparent' : esc(u?.color || '#5B6270')}" ${sid ? `data-sid="${esc(sid)}"` : ''}>${inner}${dot ? `<i class="dot ${S.online.has(u.id) ? 'on' : ''}"></i>` : ''}</div>`;
+}
+const dmOther = (dm) => user(dm.members.find((m) => m !== S.me.id) || S.me.id);
+
+function roomLabel(roomId) {
+  if (S.dms.has(roomId)) return { title: dmOther(S.dms.get(roomId)).name, sub: 'Chamada', g: 'home', c: roomId };
+  for (const g of S.guilds.values()) {
+    const ch = g.channels.find((c) => c.id === roomId);
+    if (ch) return { title: ch.name, sub: g.name, g: g.id, c: ch.id };
+  }
+  return { title: 'Call', sub: '', g: 'home', c: null };
+}
+function guildOfChannel(channelId) {
+  for (const g of S.guilds.values()) if (g.channels.some((c) => c.id === channelId)) return g;
+  return null;
+}
+
+// ---------- boot / auth ----------
+function setConn(text, bad) {
+  const el = $('#conn-status');
+  el.textContent = text || '';
+  el.classList.toggle('bad', !!bad);
+}
+
+net.on('connect', async () => {
+  setConn('');
+  if (S.token) {
+    const res = await net.request('auth:token', { token: S.token });
+    if (res.ok) return applyBootstrap(res);
+    S.token = null; LS.del('token');
+  }
+  showAuth();
+});
+net.on('disconnect', () => {
+  setConn('reconectando…', true);
+  if (engine.roomId) {
+    S.rejoin = engine.roomId;
+    engine.leave();
+  }
+});
+setTimeout(() => { if (!net.connected && !S.booted) setConn('conectando ao servidor…', true); }, 1500);
+
+function showAuth() {
+  $('#app').hidden = true;
+  $('#auth').hidden = false;
+  $('#server-url').value = S.server;
+}
+
+let authMode = 'register';
+$$('.auth-tabs button').forEach((b) => (b.onclick = () => {
+  authMode = b.dataset.mode;
+  $$('.auth-tabs button').forEach((x) => x.classList.toggle('on', x === b));
+  $$('[data-only=register]').forEach((x) => (x.hidden = authMode !== 'register'));
+  $('#auth-submit').textContent = authMode === 'register' ? 'Criar conta e entrar' : 'Entrar';
+  $('[name=password]').autocomplete = authMode === 'register' ? 'new-password' : 'current-password';
+  $('#auth-error').textContent = '';
+}));
+
+$('#auth-form').onsubmit = async (e) => {
+  e.preventDefault();
+  const f = new FormData(e.target);
+  const server = String(f.get('server') || '').trim().replace(/\/+$/, '') || DEFAULT_SERVER;
+  if (server !== S.server) {
+    LS.set('server', server);
+    location.reload();
+    return;
+  }
+  const btn = $('#auth-submit');
+  btn.disabled = true;
+  const res = await net.request(authMode === 'register' ? 'auth:register' : 'auth:login', {
+    username: f.get('username'), password: f.get('password'), name: f.get('name'),
+  });
+  btn.disabled = false;
+  if (!res.ok) { $('#auth-error').textContent = res.error || 'Não deu certo'; return; }
+  applyBootstrap(res);
+};
+
+function applyBootstrap(res) {
+  S.me = res.me;
+  if (res.token) { S.token = res.token; LS.set('token', res.token); }
+  S.users = new Map(res.users.map((u) => [u.id, u]));
+  S.online = new Set(res.online);
+  S.guilds = new Map(res.guilds.map((g) => [g.id, g]));
+  S.dms = new Map(res.dms.map((d) => [d.id, d]));
+  S.voice = res.voice || {};
+  S.msgs.clear(); // refetch after reconnect so nothing is missed
+  if (S.view.g !== 'home' && !S.guilds.has(S.view.g)) S.view = { g: 'home', c: null };
+  if (S.view.g === 'home' && S.view.c && !S.dms.has(S.view.c)) S.view.c = null;
+  $('#auth').hidden = true;
+  $('#app').hidden = false;
+  S.booted = true;
+  mark('rail', 'sidebar', 'voicepanel', 'user', 'main', 'members');
+  if (S.rejoin) { const r = S.rejoin; S.rejoin = null; joinVoice(r, { quiet: true }); }
+}
+
+// ---------- server events ----------
+net.on('presence', ({ userId, online }) => {
+  online ? S.online.add(userId) : S.online.delete(userId);
+  mark('members', 'sidebar', 'main');
+});
+net.on('user:update', (u) => {
+  if (!S.users.has(u.id)) return;
+  S.users.set(u.id, u);
+  if (u.id === S.me.id) S.me = u;
+  mark('sidebar', 'members', 'user', 'main');
+});
+net.on('guild:update', (g) => {
+  S.guilds.set(g.id, g);
+  if (S.view.g === g.id && S.view.c && !g.channels.some((c) => c.id === S.view.c)) S.view.c = null, go(g.id);
+  mark('rail', 'sidebar', 'main', 'members');
+});
+net.on('guild:delete', ({ guildId }) => {
+  const g = S.guilds.get(guildId);
+  if (!g) return;
+  if (engine.roomId && g.channels.some((c) => c.id === engine.roomId)) leaveVoice();
+  S.guilds.delete(guildId);
+  if (S.view.g === guildId) go('home');
+  toast(`Você saiu de ${g.name}`);
+  mark('rail', 'sidebar', 'main', 'members');
+});
+net.on('guild:member', ({ guildId, user: u, joined }) => {
+  const g = S.guilds.get(guildId);
+  if (!g || !u) return;
+  S.users.set(u.id, u);
+  if (joined && !g.members.includes(u.id)) g.members.push(u.id);
+  if (!joined) g.members = g.members.filter((m) => m !== u.id);
+  mark('members');
+});
+net.on('dm:new', ({ dm, user: u }) => {
+  S.users.set(u.id, u);
+  S.dms.set(dm.id, dm);
+  mark('sidebar');
+});
+
+net.on('msg:new', (m) => {
+  const st = S.msgs.get(m.channelId);
+  if (st?.loaded && !st.list.some((x) => x.id === m.id)) {
+    st.list.push(m);
+    if (st.list.length > MAX_DOM_MESSAGES) { st.list.splice(0, st.list.length - MAX_DOM_MESSAGES); st.more = true; }
+  }
+  const t = S.typing.get(m.channelId);
+  if (t?.has(m.authorId)) { clearTimeout(t.get(m.authorId)); t.delete(m.authorId); mark('typing'); }
+  const dm = S.dms.get(m.channelId);
+  if (dm) dm.last = m.ts;
+  const viewing = S.view.c === m.channelId;
+  if (viewing) appendMessage(m);
+  if (m.authorId === S.me.id) return mark('sidebar');
+  const focused = document.hasFocus();
+  if (!(viewing && focused)) {
+    S.unread.set(m.channelId, (S.unread.get(m.channelId) || 0) + 1);
+    const author = user(m.authorId);
+    const g = guildOfChannel(m.channelId);
+    const where = dm ? author.name : `${author.name} em #${g?.channels.find((c) => c.id === m.channelId)?.name || ''}`;
+    window.bando.attention(where, m.content || '📎 anexo');
+    if (!viewing || !focused) sound.msg();
+  }
+  mark('rail', 'sidebar');
+});
+net.on('msg:update', (m) => {
+  const st = S.msgs.get(m.channelId);
+  if (!st?.loaded) return;
+  const i = st.list.findIndex((x) => x.id === m.id);
+  if (i < 0) return;
+  st.list[i] = m;
+  if (S.view.c === m.channelId) replaceMessage(m);
+});
+net.on('msg:delete', ({ channelId, messageId }) => {
+  const st = S.msgs.get(channelId);
+  if (!st?.loaded) return;
+  st.list = st.list.filter((x) => x.id !== messageId);
+  if (S.view.c === channelId) renderMessages({ keepScroll: true });
+});
+net.on('typing', ({ channelId, userId }) => {
+  if (!S.typing.has(channelId)) S.typing.set(channelId, new Map());
+  const t = S.typing.get(channelId);
+  clearTimeout(t.get(userId));
+  t.set(userId, setTimeout(() => { t.delete(userId); mark('typing'); }, 4500));
+  mark('typing');
+});
+
+net.on('voice:update', ({ roomId, participants }) => {
+  const before = S.voice[roomId] || [];
+  if (participants.length) S.voice[roomId] = participants; else delete S.voice[roomId];
+  for (const p of participants) engine.bindUser(p.socketId, p.userId);
+  if (roomId === engine.roomId) {
+    const was = new Set(before.map((p) => p.socketId));
+    const now = new Set(participants.map((p) => p.socketId));
+    const joined = participants.some((p) => !was.has(p.socketId) && p.socketId !== net.id);
+    const left = before.some((p) => !now.has(p.socketId) && p.socketId !== net.id);
+    if (joined) sound.join();
+    else if (left) sound.leave();
+    // Friend lives: decide once per stream whether we receive it (opt-in unless auto-watch is on).
+    for (const p of participants) {
+      if (!p.screen || p.socketId === net.id) continue;
+      engine.markScreen(p.screen);
+      if (!S.seenScreens.has(p.screen)) {
+        S.seenScreens.add(p.screen);
+        if (S.autoWatch) S.watching.add(p.screen);
+        if (!S.focusKey || S.focusKey.startsWith('av:')) S.focusKey = 'scr:' + p.socketId;
+      }
+      engine.setWatching(p.screen, S.watching.has(p.screen));
+    }
+  }
+  if (ringing?.roomId === roomId && !participants.length) ringing.stop();
+  mark('sidebar', 'rail', 'stage', 'members');
+  if (S.view.c === roomId || S.dms.has(roomId)) mark('main');
+});
+
+let ringing = null;
+net.on('call:ring', ({ roomId, from }) => {
+  if (engine.roomId === roomId || ringing) return;
+  S.users.set(from.id, from);
+  const timer = setInterval(sound.ring, 1600);
+  sound.ring();
+  window.bando.attention(from.name, 'está te ligando');
+  const m = modal(`
+    <div class="modal-body ring-card">
+      ${avatar(from)}
+      <h2>${esc(from.name)}</h2>
+      <p>está te ligando…</p>
+      <div class="row">
+        <button class="ctl leave" data-no title="Recusar">${icon('hang')}</button>
+        <button class="ctl live" data-yes title="Atender">${icon('phone')}</button>
+      </div>
+    </div>`, { onClose: () => stop() });
+  m.el.classList.add('ring-card');
+  const stop = () => { clearInterval(timer); clearTimeout(auto); if (ringing?.roomId === roomId) ringing = null; m.close(); };
+  const auto = setTimeout(stop, 30000);
+  ringing = { roomId, stop };
+  $('[data-yes]', m.el).onclick = () => { stop(); go('home', roomId); joinVoice(roomId); };
+  $('[data-no]', m.el).onclick = () => { net.emit('call:decline', { roomId }); stop(); };
+});
+net.on('call:declined', ({ userId }) => toast(`${user(userId).name} recusou a chamada`));
+
+engine.addEventListener('change', () => mark('sidebar', 'rail', 'voicepanel', 'user', 'stage'));
+engine.addEventListener('speaking', () => updateSpeaking());
+engine.addEventListener('error', (e) => toast(e.detail, true));
+
+setInterval(async () => {
+  if (!net.connected || !S.me) return;
+  const t0 = performance.now();
+  const r = await net.request('ping');
+  if (r.ok) { S.ping = Math.round(performance.now() - t0); if (engine.roomId) mark('voicepanel'); }
+}, 5000);
+
+window.addEventListener('focus', () => {
+  if (S.view.c && S.unread.has(S.view.c)) { S.unread.delete(S.view.c); mark('rail', 'sidebar'); }
+});
+
+// ---------- navigation ----------
+function go(g, c) {
+  if (g !== 'home') {
+    const guild = S.guilds.get(g);
+    if (!guild) return go('home');
+    if (!c || !guild.channels.some((x) => x.id === c)) {
+      const last = S.lastChan[g];
+      c = guild.channels.some((x) => x.id === last && x.type === 'text') ? last : guild.channels.find((x) => x.type === 'text')?.id || null;
+    }
+    const ch = guild.channels.find((x) => x.id === c);
+    if (ch?.type === 'text') { S.lastChan[g] = c; LS.set('lastChan', S.lastChan); }
+  }
+  if (S.view.c !== c) { S.reply = null; S.editing = null; S.pending = []; }
+  S.view = { g, c: c || null };
+  LS.set('view', S.view);
+  if (c) S.unread.delete(c);
+  mark('rail', 'sidebar', 'main', 'members');
+}
+
+// ---------- rail ----------
+function unreadIn(guild) { return guild.channels.reduce((n, c) => n + (S.unread.get(c.id) || 0), 0); }
+function renderRail() {
+  const dmUnread = [...S.dms.keys()].reduce((n, id) => n + (S.unread.get(id) || 0), 0);
+  let html = `<button class="guild-btn ${S.view.g === 'home' ? 'on' : ''}" data-g="home" title="Conversas">${icon('chat')}${dmUnread ? `<span class="badge">${dmUnread}</span>` : ''}</button><div class="rail-sep"></div>`;
+  for (const g of S.guilds.values()) {
+    const n = unreadIn(g);
+    const inVoice = engine.roomId && g.channels.some((c) => c.id === engine.roomId);
+    html += `<button class="guild-btn ${S.view.g === g.id ? 'on' : ''} ${n ? 'unread' : ''}" data-g="${g.id}" title="${esc(g.name)}">
+      ${g.icon ? `<img src="${esc(S.server + g.icon)}" alt="">` : esc(initials(g.name))}
+      ${inVoice ? `<span class="voice-dot">${icon('volume')}</span>` : ''}
+    </button>`;
+  }
+  html += `<button class="guild-btn add" data-add title="Criar ou entrar num bando">${icon('plus')}</button>`;
+  const rail = $('#rail');
+  rail.innerHTML = html;
+  $$('[data-g]', rail).forEach((b) => {
+    b.onclick = () => go(b.dataset.g, b.dataset.g === 'home' ? S.view.g === 'home' ? S.view.c : null : null);
+    if (b.dataset.g !== 'home') b.oncontextmenu = (e) => { e.preventDefault(); guildMenu(S.guilds.get(b.dataset.g), e.clientX, e.clientY); };
+  });
+  $('[data-add]', rail).onclick = openAddGuild;
+}
+
+function guildMenu(g, x, y) {
+  const owner = g.ownerId === S.me.id;
+  menu(x, y, [
+    { label: 'Convidar pessoas', icon: 'invite', run: () => openInvite(g) },
+    ...(owner ? [{ label: 'Configurações do bando', icon: 'gear', run: () => openGuildSettings(g) }, { label: 'Criar canal', icon: 'plus', run: () => openCreateChannel(g) }] : []),
+    '-',
+    owner
+      ? { label: 'Excluir bando', icon: 'trash', danger: true, run: async () => { if (await confirmDialog('Excluir bando?', `"${g.name}" e todas as mensagens somem pra todo mundo.`, 'Excluir')) net.emit('guild:leave', { guildId: g.id }, () => {}); } }
+      : { label: 'Sair do bando', icon: 'out', danger: true, run: async () => { if (await confirmDialog('Sair do bando?', `Você precisa de um novo convite pra voltar a "${g.name}".`, 'Sair')) net.emit('guild:leave', { guildId: g.id }, () => {}); } },
+  ]);
+}
+
+// ---------- sidebar ----------
+function voiceUsersHTML(roomId) {
+  const list = S.voice[roomId] || [];
+  if (!list.length) return '';
+  return `<div class="voice-users">${list.map((p) => {
+    const u = user(p.userId);
+    const sid = p.socketId === net.id ? 'me' : p.socketId;
+    return `<div class="vu" data-user="${u.id}">${avatar(u, { sid })}<span class="name">${esc(u.name)}</span><span class="flags">
+      ${p.screen ? '<span class="live-tag">AO VIVO</span>' : ''}
+      ${p.video ? icon('video').replace('class="i"', 'class="i" style="color:var(--muted)"') : ''}
+      ${p.deafened ? icon('headOff') : p.muted ? icon('micOff') : ''}
+    </span></div>`;
+  }).join('')}</div>`;
+}
+
+function renderSidebar() {
+  const head = $('#sidebar-head'), body = $('#sidebar-body');
+  if (S.view.g === 'home') {
+    head.innerHTML = `<h2>Conversas</h2>`;
+    const dms = [...S.dms.values()].sort((a, b) => (b.last || b.created) - (a.last || a.created));
+    body.innerHTML = `
+      <button class="chan ${!S.view.c ? 'on' : ''}" data-people>${icon('users')}<span class="name">Pessoas</span></button>
+      <div class="cat"><span class="label">Mensagens diretas</span></div>
+      ${dms.length ? dms.map((d) => {
+        const o = dmOther(d);
+        const n = S.unread.get(d.id);
+        const inCall = (S.voice[d.id] || []).length;
+        return `<button class="chan dm-item ${S.view.c === d.id ? 'on' : ''} ${n ? 'unread' : ''}" data-dm="${d.id}">${avatar(o, { dot: true })}<span class="name">${esc(o.name)}</span>${inCall ? icon('volume') : ''}</button>`;
+      }).join('') : '<p class="muted small" style="padding:0 8px">Clique numa pessoa pra puxar conversa.</p>'}`;
+    $('[data-people]', body).onclick = () => go('home', null);
+    $$('[data-dm]', body).forEach((b) => (b.onclick = () => go('home', b.dataset.dm)));
+    return;
+  }
+  const g = S.guilds.get(S.view.g);
+  if (!g) return;
+  const owner = g.ownerId === S.me.id;
+  head.innerHTML = `<h2 title="${esc(g.name)}">${esc(g.name)}</h2>
+    <div class="row" style="gap:2px">
+      <button class="icon-btn" data-invite title="Convidar">${icon('invite')}</button>
+      <button class="icon-btn" data-gmenu title="Opções">${icon('down')}</button>
+    </div>`;
+  $('[data-invite]', head).onclick = () => openInvite(g);
+  $('[data-gmenu]', head).onclick = (e) => { const r = e.currentTarget.getBoundingClientRect(); guildMenu(g, r.left - 150, r.bottom + 6); };
+
+  const text = g.channels.filter((c) => c.type === 'text');
+  const voice = g.channels.filter((c) => c.type === 'voice');
+  body.innerHTML = `
+    <div class="cat"><span class="label">Canais de texto</span>${owner ? `<button class="icon-btn" data-addc="text" title="Criar canal">${icon('plus')}</button>` : ''}</div>
+    ${text.map((c) => `<button class="chan ${S.view.c === c.id ? 'on' : ''} ${S.unread.get(c.id) ? 'unread' : ''}" data-c="${c.id}">${icon('hash')}<span class="name">${esc(c.name)}</span></button>`).join('')}
+    <div class="cat"><span class="label">Canais de voz</span>${owner ? `<button class="icon-btn" data-addc="voice" title="Criar canal">${icon('plus')}</button>` : ''}</div>
+    ${voice.map((c) => `<button class="chan ${S.view.c === c.id ? 'on' : ''} ${(S.voice[c.id] || []).some((p) => p.screen) ? 'live-room' : ''}" data-v="${c.id}">${icon('volume')}<span class="name">${esc(c.name)}</span></button>${voiceUsersHTML(c.id)}`).join('')}`;
+  $$('[data-c]', body).forEach((b) => {
+    b.onclick = () => go(g.id, b.dataset.c);
+    if (owner) b.oncontextmenu = (e) => { e.preventDefault(); channelMenu(g, b.dataset.c, e); };
+  });
+  $$('[data-v]', body).forEach((b) => {
+    b.onclick = () => { go(g.id, b.dataset.v); if (engine.roomId !== b.dataset.v) joinVoice(b.dataset.v); };
+    if (owner) b.oncontextmenu = (e) => { e.preventDefault(); channelMenu(g, b.dataset.v, e); };
+  });
+  $$('[data-addc]', body).forEach((b) => (b.onclick = () => openCreateChannel(g, b.dataset.addc)));
+  $$('.vu', body).forEach((el) => (el.oncontextmenu = (e) => { e.preventDefault(); memberMenu(el.dataset.user, e.clientX, e.clientY); }));
+}
+
+function channelMenu(g, channelId, e) {
+  const ch = g.channels.find((c) => c.id === channelId);
+  menu(e.clientX, e.clientY, [
+    { label: `Excluir ${ch.type === 'voice' ? 'canal de voz' : '#' + ch.name}`, icon: 'trash', danger: true, run: async () => {
+      if (await confirmDialog('Excluir canal?', `"${ch.name}" ${ch.type === 'text' ? 'e todas as mensagens dele somem.' : 'some da lista.'}`, 'Excluir')) {
+        if (engine.roomId === channelId) leaveVoice();
+        net.emit('channel:delete', { guildId: g.id, channelId }, () => {});
+      }
+    } },
+  ]);
+}
+
+// ---------- voice + user panels ----------
+function renderVoicePanel() {
+  const el = $('#voice-panel');
+  if (!engine.roomId) { el.hidden = true; return; }
+  const r = roomLabel(engine.roomId);
+  el.hidden = false;
+  el.innerHTML = `
+    <div class="vp-top">
+      <div style="min-width:0">
+        <div class="vp-status">Voz conectada ${S.ping != null ? `<small>${S.ping} ms</small>` : ''}</div>
+        <div class="vp-room" data-goto>${esc(r.title)} / ${esc(r.sub)}</div>
+      </div>
+      <button class="icon-btn on" data-leave title="Desconectar">${icon('hang')}</button>
+    </div>
+    <div class="vp-actions">
+      <button class="btn ${engine.cam ? 'active' : ''}" data-cam>${icon(engine.cam ? 'video' : 'videoOff')}Câmera</button>
+      <button class="btn ${engine.screen ? 'active' : ''}" data-screen>${icon('screen')}${engine.screen ? 'Parar' : 'Tela'}</button>
+    </div>`;
+  $('[data-goto]', el).onclick = () => go(r.g, r.c);
+  $('[data-leave]', el).onclick = leaveVoice;
+  $('[data-cam]', el).onclick = toggleCamera;
+  $('[data-screen]', el).onclick = toggleScreen;
+}
+
+function renderUserPanel() {
+  const el = $('#user-panel');
+  el.innerHTML = `
+    ${avatar(S.me, { dot: true, sid: engine.roomId ? 'me' : null })}
+    <div class="who"><b>${esc(S.me.name)}</b><small>@${esc(S.me.username || '')}</small></div>
+    <button class="icon-btn ${engine.muted ? 'on' : ''}" data-mute title="${engine.muted ? 'Desmutar' : 'Mutar'} (Ctrl+Shift+M)">${icon(engine.muted ? 'micOff' : 'mic')}</button>
+    <button class="icon-btn ${engine.deafened ? 'on' : ''}" data-deaf title="${engine.deafened ? 'Voltar a ouvir' : 'Ensurdecer'} (Ctrl+Shift+D)">${icon(engine.deafened ? 'headOff' : 'head')}</button>
+    <button class="icon-btn" data-settings title="Configurações">${icon('gear')}</button>`;
+  $('[data-mute]', el).onclick = toggleMute;
+  $('[data-deaf]', el).onclick = toggleDeafen;
+  $('[data-settings]', el).onclick = () => openSettings();
+}
+
+function toggleMute() {
+  if (engine.roomId && !engine.mic && engine.muted) return toast('Sem microfone nessa call', true);
+  engine.setMuted(!engine.muted);
+  LS.set('muted', engine.muted); LS.set('deafened', engine.deafened);
+  engine.muted ? sound.mute() : sound.unmute();
+  mark('user', 'voicepanel', 'stage');
+}
+function toggleDeafen() {
+  engine.setDeafened(!engine.deafened);
+  LS.set('muted', engine.muted); LS.set('deafened', engine.deafened);
+  engine.deafened ? sound.mute() : sound.unmute();
+  mark('user', 'voicepanel', 'stage');
+}
+
+async function joinVoice(roomId, { quiet } = {}) {
+  if (engine.roomId === roomId) return;
+  try {
+    await engine.join(roomId);
+    if (!quiet) sound.join();
+    S.focusKey = null;
+  } catch (e) {
+    toast(e.message || 'Não deu pra entrar na call', true);
+  }
+  mark('main', 'sidebar', 'voicepanel', 'rail', 'user');
+}
+async function leaveVoice() {
+  if (!engine.roomId) return;
+  await engine.leave();
+  sound.leave();
+  S.focusKey = null;
+  mark('main', 'sidebar', 'voicepanel', 'rail', 'user');
+}
+async function toggleCamera() {
+  try { engine.cam ? engine.stopCamera() : await engine.startCamera(); }
+  catch { toast('Não achei câmera', true); }
+}
+function toggleScreen() { engine.screen ? engine.stopScreen() : openScreenPicker(); }
+
+// ---------- main area ----------
+let mainMode = null; // key describing what's mounted, to avoid tearing down chat on unrelated renders
+function renderMain() {
+  const main = $('#main');
+  const { g, c } = S.view;
+  if (g === 'home' && !c) { mainMode = 'people'; return renderPeople(main); }
+  if (g === 'home') {
+    const dm = S.dms.get(c);
+    if (!dm) return go('home');
+    const other = dmOther(dm);
+    const key = 'dm:' + c + ':' + (engine.roomId === c ? 'call' : '') + ((S.voice[c] || []).length ? 'live' : '');
+    if (mainMode !== key) { mainMode = key; mountChat(main, c, { dm, other }); }
+    else refreshChatHead(c, { dm, other });
+    if (engine.roomId === c) renderStage();
+    return;
+  }
+  const guild = S.guilds.get(g);
+  const ch = guild?.channels.find((x) => x.id === c);
+  if (!ch) {
+    mainMode = 'empty';
+    main.innerHTML = `<div class="home-empty"><h2>Sem canais aqui</h2><p>O dono do bando ainda não criou nenhum canal de texto.</p></div>`;
+    return;
+  }
+  if (ch.type === 'voice') {
+    const key = 'voice:' + c + ':' + (engine.roomId === c ? 'in' : 'out');
+    if (engine.roomId === c) {
+      if (mainMode !== key) { mainMode = key; mountStage(main, ch); }
+      renderStage();
+    } else {
+      mainMode = key;
+      renderLobby(main, guild, ch);
+    }
+    return;
+  }
+  const key = 'text:' + c;
+  if (mainMode !== key) { mainMode = key; mountChat(main, c, { channel: ch, guild }); }
+}
+
+function renderPeople(main) {
+  const ids = new Set();
+  for (const g of S.guilds.values()) g.members.forEach((m) => ids.add(m));
+  for (const d of S.dms.values()) d.members.forEach((m) => ids.add(m));
+  ids.delete(S.me.id);
+  const people = [...ids].map(user).sort((a, b) => (S.online.has(b.id) - S.online.has(a.id)) || a.name.localeCompare(b.name));
+  if (!S.guilds.size) {
+    main.innerHTML = `<div class="home-empty">
+      <h2>Bora montar o bando</h2>
+      <p>Crie um bando pra sua galera ou entre com o código que te mandaram.</p>
+      <div class="home-actions"><button class="btn primary big" data-create>Criar bando</button><button class="btn big" data-join>Tenho um código</button></div>
+    </div>`;
+    $('[data-create]', main).onclick = () => openCreateGuild();
+    $('[data-join]', main).onclick = () => openJoinGuild();
+    return;
+  }
+  const on = people.filter((u) => S.online.has(u.id));
+  const row = (u) => `<div class="person">${avatar(u, { dot: true })}<div class="who"><b>${esc(u.name)}</b><small>${S.online.has(u.id) ? (u.status ? esc(u.status) : 'Online') : 'Offline'} · @${esc(u.username || '')}</small></div>
+    <button class="icon-btn" data-msg="${u.id}" title="Mensagem">${icon('chat')}</button><button class="icon-btn" data-call="${u.id}" title="Ligar">${icon('phone')}</button></div>`;
+  main.innerHTML = `
+    <header class="main-head"><h3>${icon('users')}Pessoas</h3><span class="sub">${on.length} online</span></header>
+    <div class="people">
+      ${people.length ? `<span class="label">Online — ${on.length}</span>${on.map(row).join('')}
+      <h4 class="label">Todos — ${people.length}</h4>${people.filter((u) => !S.online.has(u.id)).map(row).join('')}` : '<p class="muted">Ainda não tem ninguém nos seus bandos. Manda o convite pra galera.</p>'}
+    </div>`;
+  $$('[data-msg]', main).forEach((b) => (b.onclick = () => openDM(b.dataset.msg)));
+  $$('[data-call]', main).forEach((b) => (b.onclick = () => openDM(b.dataset.call, true)));
+}
+
+async function openDM(userId, call) {
+  const res = await net.request('dm:open', { userId });
+  if (!res.ok) return toast(res.error, true);
+  S.dms.set(res.dm.id, res.dm);
+  go('home', res.dm.id);
+  if (call) joinVoice(res.dm.id);
+}
+
+function renderLobby(main, guild, ch) {
+  const list = S.voice[ch.id] || [];
+  main.innerHTML = `
+    <header class="main-head"><h3>${icon('volume')}${esc(ch.name)}</h3></header>
+    <div class="lobby"><div>
+      ${list.length ? `<div class="faces">${list.map((p) => avatar(user(p.userId))).join('')}</div>` : ''}
+      <h2>${esc(ch.name)}</h2>
+      <p>${list.length ? `${list.map((p) => esc(user(p.userId).name)).join(', ')} ${list.length > 1 ? 'estão' : 'está'} aqui` : 'Ninguém na call ainda'}</p>
+      <button class="btn primary big" data-join>${icon('phone')}Entrar na call</button>
+    </div></div>`;
+  $('[data-join]', main).onclick = () => joinVoice(ch.id);
+}
+
+// ---------- chat ----------
+function chatHeadHTML(channelId, ctx) {
+  if (ctx.dm) {
+    const inCall = (S.voice[channelId] || []).length;
+    const joined = engine.roomId === channelId;
+    return `${avatar(ctx.other, { dot: true })}<h3>${esc(ctx.other.name)}</h3><span class="sub">${S.online.has(ctx.other.id) ? 'online' : 'offline'}</span><span class="spacer"></span>
+      ${joined ? '' : `<button class="btn ${inCall ? 'primary' : ''}" data-call>${icon('phone')}${inCall ? 'Entrar na chamada' : 'Ligar'}</button>`}`;
+  }
+  return `<h3>${icon('hash')}${esc(ctx.channel.name)}</h3><span class="sub">${esc(ctx.guild.name)}</span>`;
+}
+function refreshChatHead(channelId, ctx) {
+  const head = $('#main .main-head');
+  if (!head) return;
+  head.innerHTML = chatHeadHTML(channelId, ctx);
+  const b = $('[data-call]', head);
+  if (b) b.onclick = () => joinVoice(channelId);
+}
+
+function mountChat(main, channelId, ctx) {
+  const callHere = ctx.dm && engine.roomId === channelId;
+  main.innerHTML = `
+    <header class="main-head"></header>
+    ${callHere ? '<div class="stage in-dm" id="stage"><div class="stage-grid"></div><div class="stage-controls"></div></div>' : ''}
+    <div class="messages" id="messages"></div>
+    <div class="composer-wrap">
+      <div id="composer-extras"></div>
+      <div class="composer">
+        <button class="icon-btn" data-attach title="Anexar arquivo">${icon('clip')}</button>
+        <textarea id="composer" rows="1" placeholder="Mensagem ${ctx.dm ? 'para ' + esc(ctx.other.name) : 'em #' + esc(ctx.channel.name)}"></textarea>
+        <button class="icon-btn" data-send title="Enviar">${icon('send')}</button>
+      </div>
+    </div>
+    <div class="typing" id="typing"></div>
+    <input type="file" id="file-input" multiple hidden>`;
+  refreshChatHead(channelId, ctx);
+  if (callHere) setupStageControls();
+
+  const ta = $('#composer');
+  const grow = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, innerHeight * 0.4) + 'px'; };
+  let lastTyping = 0;
+  ta.addEventListener('input', () => {
+    grow();
+    if (ta.value && Date.now() - lastTyping > 3000) { lastTyping = Date.now(); net.emit('typing', { channelId }); }
+  });
+  ta.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(channelId); }
+    if (e.key === 'ArrowUp' && !ta.value) {
+      const mine = (S.msgs.get(channelId)?.list || []).filter((m) => m.authorId === S.me.id).pop();
+      if (mine) { e.preventDefault(); startEdit(mine); }
+    }
+  });
+  ta.addEventListener('paste', (e) => {
+    const files = [...(e.clipboardData?.files || [])];
+    if (files.length) { e.preventDefault(); addFiles(files); }
+  });
+  $('[data-send]', main).onclick = () => sendMessage(channelId);
+  $('[data-attach]', main).onclick = () => $('#file-input').click();
+  $('#file-input').onchange = (e) => { addFiles([...e.target.files]); e.target.value = ''; };
+
+  let dragDepth = 0;
+  main.ondragenter = (e) => { if (!e.dataTransfer?.types.includes('Files')) return; dragDepth++; if (!$('.drop-hint', main)) main.insertAdjacentHTML('beforeend', '<div class="drop-hint">Solta pra enviar</div>'); };
+  main.ondragleave = () => { if (--dragDepth <= 0) { dragDepth = 0; $('.drop-hint', main)?.remove(); } };
+  main.ondragover = (e) => e.preventDefault();
+  main.ondrop = (e) => { e.preventDefault(); dragDepth = 0; $('.drop-hint', main)?.remove(); addFiles([...(e.dataTransfer?.files || [])]); };
+
+  $('#messages').addEventListener('scroll', (e) => {
+    if (e.target.scrollTop < 80) loadOlder(channelId);
+  });
+
+  renderComposerExtras();
+  renderTyping();
+  const st = S.msgs.get(channelId);
+  if (st?.loaded) renderMessages();
+  else loadHistory(channelId);
+  ta.focus();
+}
+
+async function loadHistory(channelId) {
+  S.msgs.set(channelId, { list: [], more: false, loaded: false, loading: true });
+  $('#messages').innerHTML = '';
+  const res = await net.request('msg:history', { channelId });
+  if (!res.ok) return;
+  S.msgs.set(channelId, { list: res.messages, more: res.more, loaded: true });
+  if (S.view.c === channelId) renderMessages();
+}
+
+async function loadOlder(channelId) {
+  const st = S.msgs.get(channelId);
+  if (!st?.loaded || !st.more || st.loading || !st.list.length) return;
+  st.loading = true;
+  const res = await net.request('msg:history', { channelId, before: st.list[0].ts });
+  st.loading = false;
+  if (!res.ok) return;
+  st.list = [...res.messages, ...st.list];
+  st.more = res.more;
+  if (S.view.c === channelId) renderMessages({ keepBottomOffset: true });
+}
+
+const isFirst = (m, prev) => !prev || prev.authorId !== m.authorId || m.ts - prev.ts > 5 * 60 * 1000 || !!m.replyTo;
+
+function fmt(text) {
+  const keep = [];
+  const stash = (h) => `\u0000${keep.push(h) - 1}\u0000`;
+  let s = esc(text);
+  s = s.replace(/```(?:[a-z]+\n)?([\s\S]*?)```/g, (_, c) => stash(`<pre>${c.replace(/^\n/, '')}</pre>`));
+  s = s.replace(/`([^`\n]+)`/g, (_, c) => stash(`<code>${c}</code>`));
+  s = s.replace(/(https?:\/\/[^\s<]+[^\s<.,;:!?)\]'"])/g, (u) => stash(`<a href="${u}" target="_blank">${u}</a>`));
+  s = s.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/__(.+?)__/g, '<u>$1</u>').replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<i>$2</i>').replace(/~~(.+?)~~/g, '<s>$1</s>');
+  s = s.replace(/@([a-z0-9_.]{3,20})/gi, (all, name) => [...S.users.values()].some((u) => u.username === name.toLowerCase()) ? `<b style="color:var(--accent)">${all}</b>` : all);
+  return s.replace(/\u0000(\d+)\u0000/g, (_, i) => keep[+i]);
+}
+
+function attachmentsHTML(list) {
+  if (!list?.length) return '';
+  return `<div class="attachments">${list.map((a) => {
+    const url = esc(S.server + a.url);
+    if (a.type.startsWith('image/')) return `<img src="${url}" alt="${esc(a.name)}" loading="lazy" data-zoom>`;
+    if (a.type.startsWith('video/')) return `<video src="${url}" controls preload="metadata"></video>`;
+    if (a.type.startsWith('audio/')) return `<audio src="${url}" controls preload="none"></audio>`;
+    return `<a class="file-chip" href="${url}" target="_blank" download>${icon('clip')}<span>${esc(a.name)}<br><small>${fmtSize(a.size)}</small></span></a>`;
+  }).join('')}</div>`;
+}
+
+function messageHTML(m, prev) {
+  const u = user(m.authorId);
+  const first = isFirst(m, prev);
+  const mine = m.authorId === S.me.id;
+  const g = guildOfChannel(m.channelId);
+  const canDelete = mine || g?.ownerId === S.me.id;
+  const mention = S.me.username && new RegExp(`@${S.me.username.replace(/\./g, '\\.')}\\b`, 'i').test(m.content);
+  let ref = '';
+  if (m.replyTo) {
+    const r = S.msgs.get(m.channelId)?.list.find((x) => x.id === m.replyTo);
+    ref = `<div class="reply-ref" data-jump="${m.replyTo}">${r ? `<b>${esc(user(r.authorId).name)}</b> ${esc((r.content || '📎 anexo').slice(0, 120))}` : 'mensagem original'}</div>`;
+  }
+  const reactions = Object.entries(m.reactions || {});
+  return `<div class="msg ${first ? 'first' : ''} ${mention ? 'mention' : ''}" data-id="${m.id}">
+    ${ref}
+    ${first ? avatar(u) : `<span class="gutter">${fmtTime(m.ts)}</span>`}
+    <div>
+      ${first ? `<div class="meta"><b style="color:${esc(u.color)}" data-user="${u.id}">${esc(u.name)}</b><time>${fmtDate(m.ts)}</time></div>` : ''}
+      <div class="body">${fmt(m.content)}${m.edited ? '<span class="edited">(editada)</span>' : ''}</div>
+      ${attachmentsHTML(m.attachments)}
+      ${reactions.length ? `<div class="reactions">${reactions.map(([e, ids]) => `<button class="reaction ${ids.includes(S.me.id) ? 'mine' : ''}" data-react="${e}" title="${esc(ids.map((i) => user(i).name).join(', '))}">${e} ${ids.length}</button>`).join('')}</div>` : ''}
+    </div>
+    <div class="msg-tools">
+      <button data-tool="react" title="Reagir">${icon('smile')}</button>
+      <button data-tool="reply" title="Responder">${icon('reply')}</button>
+      ${mine ? `<button data-tool="edit" title="Editar">${icon('edit')}</button>` : ''}
+      ${canDelete ? `<button data-tool="delete" title="Apagar (Shift = sem confirmar)">${icon('trash')}</button>` : ''}
+    </div>
+  </div>`;
+}
+
+function emptyChatHTML() {
+  const { c } = S.view;
+  const dm = S.dms.get(c);
+  if (dm) {
+    const o = dmOther(dm);
+    return `<div class="messages-empty">${avatar(o)}<h2 style="margin-top:12px">${esc(o.name)}</h2><p>Começo da conversa com @${esc(o.username || '')}.</p></div>`;
+  }
+  const ch = S.guilds.get(S.view.g)?.channels.find((x) => x.id === c);
+  return `<div class="messages-empty"><div class="big-icon">${icon('hash')}</div><h2>#${esc(ch?.name || '')} começa aqui</h2><p>Manda a primeira mensagem.</p></div>`;
+}
+
+function renderMessages({ keepScroll, keepBottomOffset } = {}) {
+  const box = $('#messages');
+  if (!box) return;
+  const st = S.msgs.get(S.view.c);
+  if (!st?.loaded) return;
+  const fromBottom = box.scrollHeight - box.scrollTop;
+  const top = box.scrollTop;
+  let html = st.more ? '' : emptyChatHTML();
+  st.list.forEach((m, i) => { html += messageHTML(m, st.list[i - 1]); });
+  box.innerHTML = html;
+  bindMessages(box);
+  if (keepBottomOffset) box.scrollTop = box.scrollHeight - fromBottom;
+  else if (keepScroll) box.scrollTop = top;
+  else box.scrollTop = box.scrollHeight;
+  // Images load after layout; keep pinned to bottom when we were there.
+  if (!keepScroll && !keepBottomOffset) $$('img', box).forEach((img) => img.addEventListener('load', () => { if (box.scrollHeight - box.scrollTop - box.clientHeight < 400) box.scrollTop = box.scrollHeight; }, { once: true }));
+}
+
+function appendMessage(m) {
+  const box = $('#messages');
+  if (!box) return;
+  const st = S.msgs.get(m.channelId);
+  if (!st?.loaded) return;
+  const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
+  const i = st.list.findIndex((x) => x.id === m.id);
+  if ($(`[data-id="${m.id}"]`, box)) return;
+  if (st.list.length >= MAX_DOM_MESSAGES) return renderMessages();
+  box.insertAdjacentHTML('beforeend', messageHTML(m, st.list[i - 1]));
+  bindMessages(box.lastElementChild.parentElement === box ? box : box, box.lastElementChild);
+  if (nearBottom || m.authorId === S.me.id) {
+    box.scrollTop = box.scrollHeight;
+    $$('img', box.lastElementChild).forEach((img) => img.addEventListener('load', () => (box.scrollTop = box.scrollHeight), { once: true }));
+  }
+}
+
+function replaceMessage(m) {
+  const el = $(`#messages [data-id="${m.id}"]`);
+  if (!el) return;
+  const st = S.msgs.get(m.channelId);
+  const i = st.list.findIndex((x) => x.id === m.id);
+  el.outerHTML = messageHTML(m, st.list[i - 1]);
+  bindMessages($('#messages'), $(`#messages [data-id="${m.id}"]`));
+}
+
+function bindMessages(box, only) {
+  const els = only ? [only] : $$('.msg', box);
+  for (const el of els) {
+    const id = el.dataset.id;
+    const find = () => S.msgs.get(S.view.c)?.list.find((x) => x.id === id);
+    $$('[data-tool]', el).forEach((b) => (b.onclick = (e) => {
+      const m = find();
+      if (!m) return;
+      const tool = b.dataset.tool;
+      if (tool === 'reply') { S.reply = m; renderComposerExtras(); $('#composer')?.focus(); }
+      if (tool === 'edit') startEdit(m);
+      if (tool === 'react') {
+        const r = b.getBoundingClientRect();
+        menu(r.left - 160, r.bottom + 4, REACTIONS.map((emo) => ({ label: emo, run: () => net.emit('msg:react', { messageId: m.id, emoji: emo }, () => {}) })));
+        menuEl.style.display = 'flex';
+        $$('button', menuEl).forEach((x) => (x.style.cssText = 'width:40px;justify-content:center;font-size:20px;padding:0'));
+      }
+      if (tool === 'delete') deleteMessage(m, e.shiftKey);
+    }));
+    $$('[data-react]', el).forEach((b) => (b.onclick = () => net.emit('msg:react', { messageId: id, emoji: b.dataset.react }, () => {})));
+    $$('[data-zoom]', el).forEach((img) => (img.onclick = () => {
+      const lb = document.createElement('div');
+      lb.className = 'lightbox';
+      lb.innerHTML = `<img src="${esc(img.src)}" alt="">`;
+      lb.onclick = () => lb.remove();
+      document.body.append(lb);
+    }));
+    $$('[data-user]', el).forEach((n) => (n.onclick = (e) => memberMenu(n.dataset.user, e.clientX, e.clientY)));
+    $$('.avatar', el).forEach((n) => (n.onclick = (e) => memberMenu(find()?.authorId, e.clientX, e.clientY)));
+    const jump = $('[data-jump]', el);
+    if (jump) jump.onclick = () => {
+      const target = $(`#messages [data-id="${jump.dataset.jump}"]`);
+      if (!target) return;
+      target.scrollIntoView({ block: 'center' });
+      target.classList.add('flash');
+      setTimeout(() => target.classList.remove('flash'), 1200);
+    };
+  }
+}
+
+async function deleteMessage(m, skipConfirm) {
+  if (!skipConfirm && !(await confirmDialog('Apagar mensagem?', (m.content || 'Anexo').slice(0, 140), 'Apagar'))) return;
+  const r = await net.request('msg:delete', { messageId: m.id });
+  if (!r.ok) toast(r.error || 'Não deu', true);
+}
+
+function startEdit(m) {
+  const el = $(`#messages [data-id="${m.id}"]`);
+  if (!el) return;
+  const body = $('.body', el);
+  body.outerHTML = `<div class="edit-box"><textarea>${esc(m.content)}</textarea><small>Enter salva · Esc cancela</small></div>`;
+  const ta = $('.edit-box textarea', el);
+  ta.style.height = ta.scrollHeight + 'px';
+  ta.focus();
+  ta.setSelectionRange(ta.value.length, ta.value.length);
+  ta.onkeydown = async (e) => {
+    if (e.key === 'Escape') { e.stopPropagation(); replaceMessage(m); $('#composer')?.focus(); }
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      const content = ta.value.trim();
+      if (!content && !m.attachments?.length) return deleteMessage(m);
+      if (content !== m.content) await net.request('msg:edit', { messageId: m.id, content });
+      else replaceMessage(m);
+      $('#composer')?.focus();
+    }
+  };
+}
+
+function renderComposerExtras() {
+  const box = $('#composer-extras');
+  if (!box) return;
+  let html = '';
+  if (S.reply) html += `<div class="reply-bar">Respondendo <b>${esc(user(S.reply.authorId).name)}</b><button class="icon-btn" data-x>${icon('x')}</button></div>`;
+  if (S.pending.length) {
+    html += `<div class="pending">${S.pending.map((p) => `<div class="pf ${p.status === 'loading' ? 'loading' : ''}" data-p="${p.id}">
+      ${p.preview ? `<img src="${p.preview}" alt="">` : esc(p.name)}<button class="x" data-rm="${p.id}">${icon('x')}</button></div>`).join('')}</div>`;
+  }
+  box.innerHTML = html;
+  const x = $('[data-x]', box);
+  if (x) x.onclick = () => { S.reply = null; renderComposerExtras(); };
+  $$('[data-rm]', box).forEach((b) => (b.onclick = () => { S.pending = S.pending.filter((p) => p.id !== b.dataset.rm); renderComposerExtras(); }));
+}
+
+async function uploadFile(file) {
+  const r = await fetch(S.server + '/upload', {
+    method: 'POST',
+    headers: { 'x-token': S.token, 'x-filename': encodeURIComponent(file.name || 'colado.png'), 'content-type': file.type || 'application/octet-stream' },
+    body: file,
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.ok) throw new Error(j.error || 'Falha no envio');
+  return j;
+}
+
+function addFiles(files) {
+  for (const f of files.slice(0, 10)) {
+    if (f.size > MAX_UPLOAD) { toast(`${f.name} passa de 25 MB`, true); continue; }
+    const p = { id: Math.random().toString(36).slice(2), name: f.name || 'imagem colada', status: 'loading', preview: f.type.startsWith('image/') ? URL.createObjectURL(f) : null };
+    S.pending.push(p);
+    uploadFile(f).then((res) => { p.status = 'done'; p.res = res; renderComposerExtras(); })
+      .catch((e) => { S.pending = S.pending.filter((x) => x !== p); toast(e.message, true); renderComposerExtras(); });
+  }
+  renderComposerExtras();
+}
+
+async function sendMessage(channelId) {
+  const ta = $('#composer');
+  const content = ta.value.trim();
+  if (S.pending.some((p) => p.status === 'loading')) return toast('Espera o anexo terminar de subir');
+  const attachments = S.pending.filter((p) => p.status === 'done').map((p) => p.res);
+  if (!content && !attachments.length) return;
+  const replyTo = S.reply?.id;
+  ta.value = ''; ta.style.height = 'auto';
+  S.pending.forEach((p) => p.preview && URL.revokeObjectURL(p.preview));
+  S.pending = []; S.reply = null;
+  renderComposerExtras();
+  const r = await net.request('msg:send', { channelId, content, attachments, replyTo });
+  if (!r.ok) { toast(r.error || 'Não enviou', true); ta.value = content; }
+}
+
+function renderTyping() {
+  const el = $('#typing');
+  if (!el) return;
+  const t = S.typing.get(S.view.c);
+  const names = t ? [...t.keys()].filter((id) => id !== S.me.id).map((id) => esc(user(id).name)) : [];
+  el.innerHTML = !names.length ? '' : names.length === 1 ? `<b>${names[0]}</b> está digitando…` : names.length < 4 ? `<b>${names.join(', ')}</b> estão digitando…` : 'Várias pessoas digitando…';
+}
+
+// ---------- call stage ----------
+function mountStage(main, ch) {
+  main.innerHTML = `
+    <header class="main-head"><h3>${icon('volume')}${esc(ch.name)}</h3><span class="spacer"></span>
+      <button class="icon-btn" data-full title="Tela cheia">${icon('max')}</button></header>
+    <div class="stage" id="stage"><div class="stage-grid"></div><div class="stage-controls"></div></div>`;
+  $('[data-full]', main).onclick = () => $('#stage').requestFullscreen?.();
+  setupStageControls();
+}
+
+function setupStageControls() {
+  const stage = $('#stage');
+  if (!stage) return;
+  new ResizeObserver(() => layoutStage()).observe(stage);
+}
+
+const tileEls = new Map(); // key -> element (reused so <video> doesn't flicker)
+function stageTiles() {
+  const roomId = engine.roomId;
+  const list = [...(S.voice[roomId] || [])];
+  if (!list.some((p) => p.socketId === net.id)) list.unshift({ socketId: net.id, userId: S.me.id, muted: engine.muted, deafened: engine.deafened, video: engine.cam?.id, screen: engine.screen?.id });
+  const tiles = [];
+  for (const p of list) {
+    const isMe = p.socketId === net.id;
+    const u = isMe ? S.me : user(p.userId);
+    const flags = { muted: isMe ? engine.muted : p.muted, deafened: isMe ? engine.deafened : p.deafened };
+    if (p.screen || (isMe && engine.screen)) {
+      const stream = isMe ? engine.screen : engine.remoteStream(p.socketId, p.screen);
+      if (isMe && !S.selfPreview) tiles.push({ key: 'scr:' + p.socketId, kind: 'screen-hidden', sid: p.socketId, isMe, u, flags });
+      else if (!isMe && !S.watching.has(p.screen)) tiles.push({ key: 'scr:' + p.socketId, kind: 'screen-off', sid: p.socketId, isMe, u, streamId: p.screen, flags });
+      else tiles.push({ key: 'scr:' + p.socketId, kind: 'screen', sid: p.socketId, isMe, u, stream, streamId: p.screen, flags });
+    }
+    const camStream = isMe ? engine.cam : p.video ? engine.remoteStream(p.socketId, p.video) : null;
+    if (camStream) tiles.push({ key: 'cam:' + p.socketId, kind: 'cam', sid: p.socketId, isMe, u, stream: camStream, flags });
+    else tiles.push({ key: 'av:' + p.socketId, kind: 'avatar', sid: p.socketId, isMe, u, flags });
+  }
+  return tiles;
+}
+
+function tileAction(act, t, e) {
+  if (act === 'fs') return (tileEls.get(t.key)?.querySelector('video') || tileEls.get(t.key))?.requestFullscreen?.();
+  if (act === 'watch' || act === 'unwatch') {
+    const on = act === 'watch';
+    on ? S.watching.add(t.streamId) : S.watching.delete(t.streamId);
+    engine.setWatching(t.streamId, on);
+    if (on) S.focusKey = t.key;
+    return renderStage();
+  }
+  if (act === 'svol') {
+    const v = Math.round((engine.settings.streamVolumes?.[t.u.id] ?? 1) * 100);
+    return menu(e.clientX - 120, e.clientY - 70, [{ label: `Som da live de ${t.u.name}`, value: v, range: (x) => { engine.setStreamVolume(t.u.id, x / 100); saveVoiceSettings(); } }]);
+  }
+  if (act === 'uvol') {
+    const v = Math.round((engine.settings.volumes[t.u.id] ?? 1) * 100);
+    return menu(e.clientX - 120, e.clientY - 70, [{ label: `Voz de ${t.u.name}`, value: v, range: (x) => { engine.setUserVolume(t.u.id, x / 100); saveVoiceSettings(); } }]);
+  }
+}
+
+function renderStage() {
+  const stage = $('#stage');
+  if (!stage || !engine.roomId) return;
+  const grid = $('.stage-grid', stage);
+  const tiles = stageTiles();
+  if (S.focusKey && !tiles.some((t) => t.key === S.focusKey)) S.focusKey = null;
+  const keys = new Set(tiles.map((t) => t.key));
+  for (const [k, el] of tileEls) if (!keys.has(k) || !el.isConnected) { if (!keys.has(k)) el.remove(); tileEls.delete(k); }
+
+  let row = $('.focus-row', grid);
+  if (S.focusKey) { if (!row) { row = document.createElement('div'); row.className = 'focus-row'; } }
+  stage.classList.toggle('focus', !!S.focusKey);
+
+  const ordered = S.focusKey ? [tiles.find((t) => t.key === S.focusKey), ...tiles.filter((t) => t.key !== S.focusKey)] : tiles;
+  ordered.forEach((t, i) => {
+    let el = tileEls.get(t.key);
+    if (!el) {
+      el = document.createElement('div');
+      el.dataset.key = t.key;
+      el.innerHTML = `<div class="tile-body"></div><span class="tag"></span><div class="tile-actions"></div>`;
+      el.onclick = (e) => {
+        const cur = el._tile;
+        const act = e.target.closest('[data-act]')?.dataset.act;
+        if (act) return tileAction(act, cur, e);
+        S.focusKey = S.focusKey === cur.key ? null : cur.key;
+        renderStage();
+      };
+      el.oncontextmenu = (e) => { e.preventDefault(); memberMenu(el._tile.u.id, e.clientX, e.clientY); };
+      tileEls.set(t.key, el);
+    }
+    el._tile = t;
+    const acts = [];
+    if (!t.isMe && t.kind === 'screen') acts.push(['svol', 'volume', 'Volume da live'], ['unwatch', 'eyeOff', 'Parar de assistir']);
+    if (!t.isMe && (t.kind === 'avatar' || t.kind === 'cam')) acts.push(['uvol', 'volume', `Volume de ${t.u.name}`]);
+    if (t.kind === 'screen' || t.kind === 'cam') acts.push(['fs', 'max', 'Tela cheia']);
+    const actsHTML = acts.map(([a, i, title]) => `<button data-act="${a}" title="${esc(title)}">${icon(i)}</button>`).join('');
+    const actsBox = $('.tile-actions', el);
+    if (actsBox.dataset.sig !== actsHTML) { actsBox.innerHTML = actsHTML; actsBox.dataset.sig = actsHTML; }
+    el.className = `tile ${t.kind === 'cam' ? 'cam' : ''} ${t.isMe && t.kind === 'cam' ? 'self-cam' : ''}`;
+    el.dataset.sid = t.kind === 'avatar' || t.kind === 'cam' ? (t.isMe ? 'me' : t.sid) : '';
+    const body = $('.tile-body', el);
+    body.style.cssText = 'width:100%;height:100%;display:grid;place-items:center';
+    if (t.kind === 'avatar') {
+      if (body.dataset.kind !== 'avatar' || body.dataset.u !== t.u.id + (t.u.avatar || '') + t.u.color) {
+        body.innerHTML = avatar(t.u, { sid: t.isMe ? 'me' : t.sid });
+        body.dataset.kind = 'avatar'; body.dataset.u = t.u.id + (t.u.avatar || '') + t.u.color;
+      }
+    } else if (t.kind === 'screen-off') {
+      if (body.dataset.kind !== 'off') {
+        body.innerHTML = `<div class="watch-card">${avatar(t.u)}<b>${esc(t.u.name)} está ao vivo</b><button class="btn primary" data-act="watch">${icon('eye')}Assistir</button></div>`;
+        body.dataset.kind = 'off';
+      }
+    } else if (t.kind === 'screen-hidden') {
+      body.innerHTML = `<div style="text-align:center"><span class="live-tag">AO VIVO</span><p class="muted" style="margin:8px 0 0">Prévia da sua tela desligada<br><small>(economiza GPU)</small></p></div>`;
+      body.dataset.kind = 'hidden';
+    } else {
+      let v = $('video', body);
+      if (!v || body.dataset.kind !== t.kind) {
+        body.innerHTML = `<video autoplay playsinline muted></video>${t.kind === 'screen' ? '<span class="live-tag">AO VIVO</span><span class="stats"></span>' : ''}`;
+        body.dataset.kind = t.kind;
+        v = $('video', body);
+      }
+      if (v.srcObject !== t.stream) v.srcObject = t.stream || null;
+    }
+    const isScr = t.kind.startsWith('screen');
+    $('.tag', el).innerHTML = `${esc(t.isMe ? 'Você' : t.u.name)}${isScr ? ' · tela' : ''}${!isScr ? (t.flags.deafened ? icon('headOff') : t.flags.muted ? icon('micOff') : '') : ''}`;
+    $('.tag', el).hidden = t.kind === 'screen-off';
+    el.dataset.stats = t.kind === 'screen' ? (t.isMe ? 'me' : `${t.sid}|${t.streamId}`) : '';
+  });
+  // Place tiles only when the order actually changed: moving a <video> pauses it.
+  const els = ordered.map((t) => tileEls.get(t.key));
+  const wantGrid = S.focusKey ? [els[0], row] : els;
+  const wantRow = S.focusKey ? els.slice(1) : [];
+  const same = (parent, want) => parent && parent.children.length === want.length && want.every((el, i) => parent.children[i] === el);
+  if (!same(grid, wantGrid)) grid.replaceChildren(...wantGrid);
+  if (row && S.focusKey && !same(row, wantRow)) row.replaceChildren(...wantRow);
+  if (row) row.hidden = !wantRow.length;
+  for (const v of $$('video', grid)) if (v.paused && v.srcObject) v.play().catch(() => {});
+
+  const ctl = $('.stage-controls', stage);
+  ctl.innerHTML = `
+    <button class="ctl ${engine.muted ? 'off' : ''}" data-a="mute" title="Microfone">${icon(engine.muted ? 'micOff' : 'mic')}</button>
+    <button class="ctl ${engine.deafened ? 'off' : ''}" data-a="deaf" title="Áudio">${icon(engine.deafened ? 'headOff' : 'head')}</button>
+    <button class="ctl ${engine.cam ? 'on' : ''}" data-a="cam" title="Câmera">${icon(engine.cam ? 'video' : 'videoOff')}</button>
+    <button class="ctl ${engine.screen ? 'live' : ''}" data-a="screen" title="${engine.screen ? 'Parar transmissão' : 'Transmitir tela'}">${icon('screen')}</button>
+    <button class="ctl leave" data-a="leave" title="Sair da call">${icon('hang')}</button>`;
+  const acts = { mute: toggleMute, deaf: toggleDeafen, cam: toggleCamera, screen: toggleScreen, leave: leaveVoice };
+  $$('[data-a]', ctl).forEach((b) => (b.onclick = acts[b.dataset.a]));
+  layoutStage();
+  updateSpeaking();
+}
+
+function layoutStage() {
+  const stage = $('#stage');
+  if (!stage) return;
+  const grid = $('.stage-grid', stage);
+  const tiles = $$(':scope > .tile', grid);
+  const W = grid.clientWidth - 28, H = grid.clientHeight - 28;
+  if (W <= 0 || H <= 0 || !tiles.length) return;
+  if (S.focusKey) {
+    const rowH = $('.focus-row', grid)?.children.length ? 122 : 0;
+    const mh = H - rowH, mw = Math.min(W, mh * 16 / 9);
+    grid.style.gridTemplateColumns = `${Math.floor(mw)}px`;
+    tiles[0].style.width = Math.floor(mw) + 'px';
+    return;
+  }
+  const n = tiles.length;
+  let best = { w: 0, cols: 1 };
+  for (let cols = 1; cols <= n; cols++) {
+    const rows = Math.ceil(n / cols);
+    const w = Math.min((W - (cols - 1) * 10) / cols, ((H - (rows - 1) * 10) / rows) * 16 / 9);
+    if (w > best.w) best = { w, cols };
+  }
+  grid.style.gridTemplateColumns = `repeat(${best.cols}, ${Math.floor(best.w)}px)`;
+  tiles.forEach((t) => (t.style.width = ''));
+}
+
+// Live quality readout on screen-share tiles (1s cadence, only while visible).
+setInterval(async () => {
+  if (!engine.roomId) return;
+  for (const el of $$('#stage .tile[data-stats]')) {
+    const out = $('.stats', el);
+    if (!out || !el.dataset.stats) continue;
+    if (el.dataset.stats === 'me') {
+      const s = await engine.outboundStats();
+      if (!s) continue;
+      const hw = /MediaFoundation|NVENC|Nv|AMF|QSV|External|Hardware/i.test(s.encoder) ? 'GPU' : s.encoder ? 'CPU' : '';
+      out.textContent = `${s.width || '?'}×${s.height || '?'} · ${s.fps || 0}fps${hw ? ' · ' + hw : ''}${s.limited && s.limited !== 'none' ? ' · limitado: ' + ({ bandwidth: 'internet', cpu: 'CPU' }[s.limited] || s.limited) : ''}`;
+    } else {
+      const [sid, streamId] = el.dataset.stats.split('|');
+      const s = await engine.inboundStats(sid, streamId);
+      if (s) out.textContent = `${s.width || '?'}×${s.height || '?'} · ${s.fps}fps · ${s.mbps} Mbps${s.codec ? ' · ' + s.codec : ''}`;
+    }
+  }
+}, 1000);
+
+function updateSpeaking() {
+  for (const el of $$('[data-sid]')) {
+    const sid = el.dataset.sid;
+    if (!sid) { el.classList.remove('speaking'); continue; }
+    el.classList.toggle('speaking', engine.roomId ? engine.speaking.has(sid === net.id ? 'me' : sid) : false);
+  }
+}
+
+function updateBadge() {
+  let n = 0;
+  for (const v of S.unread.values()) n += v;
+  window.bando.badge(n);
+}
+
+// ---------- members ----------
+function renderMembers() {
+  const el = $('#members');
+  if (S.view.g === 'home') { el.hidden = true; return; }
+  const g = S.guilds.get(S.view.g);
+  if (!g) { el.hidden = true; return; }
+  el.hidden = false;
+  const members = g.members.map(user).sort((a, b) => a.name.localeCompare(b.name));
+  const on = members.filter((u) => S.online.has(u.id));
+  const off = members.filter((u) => !S.online.has(u.id));
+  const row = (u) => `<button class="member ${S.online.has(u.id) ? '' : 'off'}" data-m="${u.id}">${avatar(u, { dot: true })}
+    <span class="who"><b>${esc(u.name)}${u.id === g.ownerId ? icon('crown').replace('class="i"', 'class="i crown"') : ''}</b>${u.status ? `<small>${esc(u.status)}</small>` : ''}</span></button>`;
+  el.innerHTML = `<span class="label">Online — ${on.length}</span>${on.map(row).join('')}${off.length ? `<span class="label">Offline — ${off.length}</span>${off.map(row).join('')}` : ''}`;
+  $$('[data-m]', el).forEach((b) => {
+    b.onclick = (e) => memberMenu(b.dataset.m, e.clientX, e.clientY);
+    b.oncontextmenu = (e) => { e.preventDefault(); memberMenu(b.dataset.m, e.clientX, e.clientY); };
+  });
+}
+
+function memberMenu(userId, x, y) {
+  if (!userId) return;
+  if (userId === S.me.id) return menu(x, y, [{ label: 'Editar perfil', icon: 'gear', run: () => openSettings('conta') }]);
+  const u = user(userId);
+  const g = S.view.g !== 'home' ? S.guilds.get(S.view.g) : null;
+  const inMyCall = engine.roomId && (S.voice[engine.roomId] || []).some((p) => p.userId === userId);
+  const items = [
+    { label: `Mensagem pra ${u.name}`, icon: 'chat', run: () => openDM(userId) },
+    { label: 'Ligar', icon: 'phone', run: () => openDM(userId, true) },
+  ];
+  if (inMyCall) {
+    const vol = Math.round((engine.settings.volumes[userId] ?? 1) * 100);
+    items.push('-', { label: `Voz de ${u.name}`, value: vol, range: (v) => { engine.setUserVolume(userId, v / 100); saveVoiceSettings(); } });
+    if ((S.voice[engine.roomId] || []).some((p) => p.userId === userId && p.screen)) {
+      const sv = Math.round((engine.settings.streamVolumes?.[userId] ?? 1) * 100);
+      items.push({ label: `Som da live de ${u.name}`, value: sv, range: (v) => { engine.setStreamVolume(userId, v / 100); saveVoiceSettings(); } });
+    }
+  }
+  if (g && g.ownerId === S.me.id && g.members.includes(userId)) {
+    items.push('-', { label: `Expulsar ${u.name}`, icon: 'out', danger: true, run: async () => {
+      if (await confirmDialog('Expulsar?', `${u.name} sai de "${g.name}" e só volta com convite.`, 'Expulsar')) net.emit('guild:kick', { guildId: g.id, userId }, () => {});
+    } });
+  }
+  menu(x, y, items);
+}
+
+// ---------- modals: guilds & channels ----------
+function openAddGuild() {
+  const m = modal(`
+    <div class="modal-head"><h2>Novo bando</h2><p>Um bando é o servidor da sua galera: canais de texto e de voz.</p></div>
+    <div class="modal-body"><div class="choice-cards">
+      <button class="choice" data-create>${icon('plus')}<b>Criar meu bando</b><small>Você vira o dono e chama a galera.</small></button>
+      <button class="choice" data-join>${icon('invite')}<b>Entrar num bando</b><small>Cole o código que te mandaram.</small></button>
+    </div></div>`);
+  $('[data-create]', m.el).onclick = () => { m.close(); openCreateGuild(); };
+  $('[data-join]', m.el).onclick = () => { m.close(); openJoinGuild(); };
+}
+
+function openCreateGuild() {
+  const m = modal(`
+    <form>
+      <div class="modal-head"><h2>Criar bando</h2><p>Já vem com #geral, #memes e duas salas de voz.</p></div>
+      <div class="modal-body">
+        <label class="field"><span>Nome do bando</span><input name="name" maxlength="40" placeholder="Ex.: Os Brabos" required value="${esc(S.me.name)}'s bando"></label>
+        <p class="form-error"></p>
+      </div>
+      <div class="modal-foot"><button type="button" class="btn ghost" data-x>Voltar</button><button class="btn primary">Criar</button></div>
+    </form>`);
+  $('[data-x]', m.el).onclick = () => { m.close(); openAddGuild(); };
+  $('form', m.el).onsubmit = async (e) => {
+    e.preventDefault();
+    const res = await net.request('guild:create', { name: new FormData(e.target).get('name') });
+    if (!res.ok) return ($('.form-error', m.el).textContent = res.error);
+    S.guilds.set(res.guild.id, res.guild);
+    m.close();
+    go(res.guild.id);
+    openInvite(res.guild);
+  };
+}
+
+function openJoinGuild() {
+  const m = modal(`
+    <form>
+      <div class="modal-head"><h2>Entrar num bando</h2><p>O código tem 8 letras e números, tipo <b>A1B2C3D4</b>.</p></div>
+      <div class="modal-body">
+        <label class="field"><span>Código de convite</span><input name="code" maxlength="60" placeholder="A1B2C3D4" required style="text-transform:uppercase;letter-spacing:0.1em"></label>
+        <p class="form-error"></p>
+      </div>
+      <div class="modal-foot"><button type="button" class="btn ghost" data-x>Voltar</button><button class="btn primary">Entrar</button></div>
+    </form>`);
+  $('[data-x]', m.el).onclick = () => { m.close(); openAddGuild(); };
+  $('form', m.el).onsubmit = async (e) => {
+    e.preventDefault();
+    const res = await net.request('guild:join', { code: new FormData(e.target).get('code') });
+    if (!res.ok) return ($('.form-error', m.el).textContent = res.error);
+    res.users.forEach((u) => S.users.set(u.id, u));
+    S.guilds.set(res.guild.id, res.guild);
+    m.close();
+    go(res.guild.id);
+    toast(`Bem-vindo a ${res.guild.name}`);
+  };
+}
+
+function openInvite(g) {
+  const owner = g.ownerId === S.me.id;
+  const m = modal(`
+    <div class="modal-head"><h2>Chamar a galera</h2><p>Manda esse código. Quem tiver o Bando entra em "+" → "Entrar num bando".</p></div>
+    <div class="modal-body">
+      <div class="invite-code"><code>${esc(g.invite)}</code><button class="btn primary" data-copy>${icon('copy')}Copiar</button></div>
+      <button class="btn ghost" data-copy-msg style="align-self:flex-start">${icon('copy')}Copiar convite com link de download</button>
+      ${owner ? '<button class="btn ghost small" data-reset style="align-self:flex-start">Gerar código novo (o antigo para de funcionar)</button>' : ''}
+    </div>`);
+  $('[data-copy]', m.el).onclick = () => { navigator.clipboard.writeText(g.invite); toast('Código copiado'); };
+  $('[data-copy-msg]', m.el).onclick = () => {
+    navigator.clipboard.writeText(`Bora pro Bando "${g.name}"!\n1. Baixa: ${S.server}\n2. Cria a conta\n3. "+" → Entrar num bando → código ${g.invite}`);
+    toast('Convite copiado');
+  };
+  const reset = $('[data-reset]', m.el);
+  if (reset) reset.onclick = async () => {
+    const r = await net.request('guild:invite:reset', { guildId: g.id });
+    if (r.ok) { g.invite = r.invite; $('code', m.el).textContent = r.invite; toast('Código novo gerado'); }
+  };
+}
+
+function openCreateChannel(g, type = 'text') {
+  const m = modal(`
+    <form>
+      <div class="modal-head"><h2>Criar canal</h2></div>
+      <div class="modal-body">
+        <div class="seg"><button type="button" data-t="text">${icon('hash')} Texto</button><button type="button" data-t="voice">${icon('volume')} Voz</button></div>
+        <label class="field"><span>Nome</span><input name="name" maxlength="40" required placeholder="novo-canal"></label>
+        <p class="form-error"></p>
+      </div>
+      <div class="modal-foot"><button type="button" class="btn ghost" data-x>Cancelar</button><button class="btn primary">Criar</button></div>
+    </form>`);
+  const setType = (t) => { type = t; $$('[data-t]', m.el).forEach((b) => b.classList.toggle('on', b.dataset.t === t)); $('[name=name]', m.el).placeholder = t === 'text' ? 'novo-canal' : 'Sala nova'; };
+  $$('[data-t]', m.el).forEach((b) => (b.onclick = () => setType(b.dataset.t)));
+  setType(type);
+  $('[data-x]', m.el).onclick = () => m.close();
+  $('form', m.el).onsubmit = async (e) => {
+    e.preventDefault();
+    const res = await net.request('channel:create', { guildId: g.id, name: new FormData(e.target).get('name'), type });
+    if (!res.ok) return ($('.form-error', m.el).textContent = res.error);
+    m.close();
+    if (type === 'text') go(g.id, res.channel.id);
+  };
+}
+
+function pickImage() {
+  return new Promise((resolve) => {
+    const inp = document.createElement('input');
+    inp.type = 'file'; inp.accept = 'image/*';
+    inp.onchange = () => resolve(inp.files[0] || null);
+    inp.click();
+  });
+}
+
+function openGuildSettings(g) {
+  const m = modal(`
+    <form>
+      <div class="modal-head"><h2>Configurações do bando</h2></div>
+      <div class="modal-body">
+        <div class="row">
+          <button type="button" class="guild-btn" data-icon style="width:72px;height:72px">${g.icon ? `<img src="${esc(S.server + g.icon)}" alt="">` : esc(initials(g.name))}</button>
+          <div class="muted small">Clique no ícone pra trocar a imagem.</div>
+        </div>
+        <label class="field"><span>Nome</span><input name="name" maxlength="40" value="${esc(g.name)}"></label>
+        <div class="field"><span>Convite</span><div class="invite-code"><code>${esc(g.invite)}</code></div></div>
+      </div>
+      <div class="modal-foot"><button type="button" class="btn danger" data-del style="margin-right:auto">Excluir bando</button><button type="button" class="btn ghost" data-x>Cancelar</button><button class="btn primary">Salvar</button></div>
+    </form>`);
+  let iconUrl;
+  $('[data-icon]', m.el).onclick = async () => {
+    const f = await pickImage();
+    if (!f) return;
+    try { iconUrl = (await uploadFile(f)).url; $('[data-icon]', m.el).innerHTML = `<img src="${esc(S.server + iconUrl)}" alt="">`; }
+    catch (e) { toast(e.message, true); }
+  };
+  $('[data-x]', m.el).onclick = () => m.close();
+  $('[data-del]', m.el).onclick = async () => {
+    if (await confirmDialog('Excluir bando?', `"${g.name}" e todas as mensagens somem pra todo mundo.`, 'Excluir')) { m.close(); net.emit('guild:leave', { guildId: g.id }, () => {}); }
+  };
+  $('form', m.el).onsubmit = async (e) => {
+    e.preventDefault();
+    const payload = { guildId: g.id, name: new FormData(e.target).get('name') };
+    if (iconUrl) payload.icon = iconUrl;
+    const r = await net.request('guild:update', payload);
+    if (!r.ok) return toast(r.error, true);
+    m.close();
+  };
+}
+
+// ---------- screen picker ----------
+async function openScreenPicker() {
+  if (!engine.roomId) return;
+  let sources = [];
+  try { sources = await window.bando.screenSources(); } catch { return toast('Não consegui listar as telas', true); }
+  let kind = 'screen';
+  let chosen = sources.find((s) => s.kind === 'screen')?.id;
+  let preset = LS.get('preset', '1080p60');
+  let audio = LS.get('shareAudio', false);
+  const m = modal(`
+    <div class="modal-head"><h2>Transmitir</h2><p>Escolhe o que mostrar pra galera.</p></div>
+    <div class="modal-body">
+      <div class="seg"><button data-k="screen">Telas</button><button data-k="window">Janelas</button></div>
+      <div class="picker-grid"></div>
+      <span class="label">Qualidade</span>
+      <div class="presets">${Object.entries(SCREEN_PRESETS).map(([k, p]) => `<button class="preset" data-p="${k}"><b>${p.label}</b><small>${p.hint}</small></button>`).join('')}</div>
+      ${window.bando.platform === 'win32' ? `<div class="row between"><div><b>Som do PC</b><br><small class="muted">Transmite o áudio do Windows junto. Quem tá na call pode se ouvir com atraso.</small></div><button class="toggle" data-audio aria-label="Som do PC"></button></div>` : ''}
+    </div>
+    <div class="modal-foot"><button class="btn ghost" data-x>Cancelar</button><button class="btn primary" data-go>${icon('screen')}Transmitir</button></div>`, { wide: true });
+  const grid = $('.picker-grid', m.el);
+  const draw = () => {
+    $$('[data-k]', m.el).forEach((b) => b.classList.toggle('on', b.dataset.k === kind));
+    const list = sources.filter((s) => s.kind === kind);
+    grid.innerHTML = list.length ? list.map((s) => `<button class="src ${s.id === chosen ? 'on' : ''}" data-s="${esc(s.id)}">
+      <div class="thumb">${s.thumb ? `<img src="${s.thumb}" alt="">` : ''}</div>
+      <span class="nm">${s.icon ? `<img src="${s.icon}" alt="">` : ''}${esc(s.name)}</span></button>`).join('') : '<p class="muted">Nada aqui.</p>';
+    $$('[data-s]', grid).forEach((b) => (b.onclick = () => { chosen = b.dataset.s; draw(); }));
+    $$('[data-p]', m.el).forEach((b) => b.classList.toggle('on', b.dataset.p === preset));
+    $('[data-audio]', m.el)?.classList.toggle('on', audio);
+  };
+  $$('[data-k]', m.el).forEach((b) => (b.onclick = () => { kind = b.dataset.k; if (!sources.some((s) => s.id === chosen && s.kind === kind)) chosen = sources.find((s) => s.kind === kind)?.id; draw(); }));
+  $$('[data-p]', m.el).forEach((b) => (b.onclick = () => { preset = b.dataset.p; draw(); }));
+  const a = $('[data-audio]', m.el);
+  if (a) a.onclick = () => { audio = !audio; draw(); };
+  $('[data-x]', m.el).onclick = () => m.close();
+  $('[data-go]', m.el).onclick = async () => {
+    if (!chosen) return toast('Escolhe uma tela ou janela');
+    LS.set('preset', preset); LS.set('shareAudio', audio);
+    m.close();
+    try { await engine.startScreen(preset, chosen, audio); sound.join(); }
+    catch (e) { console.error(e); toast('Não deu pra transmitir: ' + (e.message || e.name), true); }
+  };
+  draw();
+}
+
+// ---------- settings ----------
+function openSettings(tab = 'conta') {
+  let stopTab = null;
+  const m = modal(`<div class="settings">
+      <nav>
+        <button data-tab="conta">Minha conta</button>
+        <button data-tab="voz">Voz e vídeo</button>
+        <button data-tab="desempenho">Desempenho</button>
+        <button class="danger" data-logout>Sair da conta</button>
+      </nav>
+      <section id="settings-body"></section>
+    </div>`, { wide: true, onClose: () => stopTab?.() });
+  const body = $('#settings-body', m.el);
+  const show = (t) => {
+    stopTab?.(); stopTab = null;
+    $$('[data-tab]', m.el).forEach((b) => b.classList.toggle('on', b.dataset.tab === t));
+    stopTab = ({ conta: tabAccount, voz: tabVoice, desempenho: tabPerf })[t](body);
+  };
+  $$('[data-tab]', m.el).forEach((b) => (b.onclick = () => show(b.dataset.tab)));
+  $('[data-logout]', m.el).onclick = async () => {
+    if (!(await confirmDialog('Sair da conta?', 'Você volta pra tela de entrada.', 'Sair'))) return;
+    await leaveVoice();
+    net.emit('auth:logout', { token: S.token }, () => {});
+    LS.del('token');
+    location.reload();
+  };
+  show(tab);
+}
+
+function tabAccount(body) {
+  let color = S.me.color, avatarUrl;
+  body.innerHTML = `
+    <h2>Minha conta</h2>
+    <div class="row">
+      <button class="avatar" data-av style="width:80px;height:80px;font-size:32px;background:${S.me.avatar ? 'transparent' : esc(color)}">${S.me.avatar ? `<img src="${esc(S.server + S.me.avatar)}" alt="">` : esc(initials(S.me.name))}</button>
+      <div><b style="font-size:22px">${esc(S.me.name)}</b><br><span class="muted">@${esc(S.me.username || '')}</span><br><small class="muted">Clique na foto pra trocar</small></div>
+    </div>
+    <label class="field"><span>Nome de exibição</span><input data-name maxlength="32" value="${esc(S.me.name)}"></label>
+    <label class="field"><span>Status</span><input data-status maxlength="80" placeholder="Jogando, estudando, dormindo…" value="${esc(S.me.status || '')}"></label>
+    <div class="field"><span>Cor</span><div class="colors">${COLORS.map((c) => `<button data-color="${c}" style="background:${c}" class="${c === color ? 'on' : ''}"></button>`).join('')}</div></div>
+    <div class="row">${S.me.avatar ? '<button class="btn ghost" data-rmav>Remover foto</button>' : ''}<button class="btn primary" data-save>Salvar</button></div>
+    <hr style="border:0;border-top:1px solid var(--line);width:100%">
+    <span class="label">Trocar senha</span>
+    <div class="row"><input class="input" type="password" data-cur placeholder="Senha atual" style="flex:1"><input class="input" type="password" data-next placeholder="Senha nova" style="flex:1"><button class="btn" data-pw>Trocar</button></div>`;
+  $$('[data-color]', body).forEach((b) => (b.onclick = () => {
+    color = b.dataset.color;
+    $$('[data-color]', body).forEach((x) => x.classList.toggle('on', x === b));
+    if (!S.me.avatar && !avatarUrl) $('[data-av]', body).style.background = color;
+  }));
+  $('[data-av]', body).onclick = async () => {
+    const f = await pickImage();
+    if (!f) return;
+    try { avatarUrl = (await uploadFile(f)).url; const b = $('[data-av]', body); b.style.background = 'transparent'; b.innerHTML = `<img src="${esc(S.server + avatarUrl)}" alt="">`; }
+    catch (e) { toast(e.message, true); }
+  };
+  const rm = $('[data-rmav]', body);
+  if (rm) rm.onclick = async () => { await net.request('profile:update', { avatar: null }); toast('Foto removida'); tabAccount(body); };
+  $('[data-save]', body).onclick = async () => {
+    const payload = { name: $('[data-name]', body).value, status: $('[data-status]', body).value, color };
+    if (avatarUrl) payload.avatar = avatarUrl;
+    const r = await net.request('profile:update', payload);
+    if (r.ok) { S.me = r.me; S.users.set(r.me.id, r.me); toast('Perfil salvo'); mark('user', 'members', 'sidebar'); }
+  };
+  $('[data-pw]', body).onclick = async () => {
+    const r = await net.request('auth:password', { current: $('[data-cur]', body).value, next: $('[data-next]', body).value });
+    toast(r.ok ? 'Senha trocada' : r.error, !r.ok);
+    if (r.ok) { $('[data-cur]', body).value = ''; $('[data-next]', body).value = ''; }
+  };
+}
+
+function tabVoice(body) {
+  let testStream = null, timer = null;
+  const s = engine.settings;
+  const render = async () => {
+    let devices = [];
+    try { devices = await navigator.mediaDevices.enumerateDevices(); } catch {}
+    const ins = devices.filter((d) => d.kind === 'audioinput');
+    const outs = devices.filter((d) => d.kind === 'audiooutput');
+    const opt = (list, cur) => `<option value="">Padrão do Windows</option>${list.filter((d) => d.deviceId !== 'default' && d.deviceId !== 'communications').map((d) => `<option value="${esc(d.deviceId)}" ${d.deviceId === cur ? 'selected' : ''}>${esc(d.label || 'Dispositivo')}</option>`).join('')}`;
+    body.innerHTML = `
+      <h2>Voz e vídeo</h2>
+      <label class="field"><span>Microfone</span><select data-in>${opt(ins, s.inputId)}</select></label>
+      <div class="field"><span>Teste do microfone</span><div class="row"><button class="btn" data-test>Testar</button><div class="meter" style="flex:1"><i></i></div></div></div>
+      <label class="field"><span>Saída de áudio</span><select data-out>${opt(outs, s.outputId)}</select></label>
+      <div class="field"><span>Redução de ruído</span>
+        <div class="seg" data-noise>
+          <button data-n="ai" class="${s.noise === 'ai' || s.noise === true ? 'on' : ''}">IA (recomendado)</button>
+          <button data-n="browser" class="${s.noise === 'browser' ? 'on' : ''}">Simples</button>
+          <button data-n="off" class="${s.noise === 'off' || s.noise === false ? 'on' : ''}">Desligado</button>
+        </div>
+        <small class="muted">IA corta ventilador, teclado, cachorro e barulho de rua. Roda no seu PC.</small>
+      </div>
+      <div class="row between"><div><b>Só transmitir quando eu falar</b><br><small class="muted">Portão de voz: respiração e ruído baixo não saem.</small></div><button class="toggle ${s.gate !== false ? 'on' : ''}" data-gate aria-label="Portão de voz"></button></div>
+      <label class="field" data-gate-row ${s.gate === false ? 'hidden' : ''}><span>Sensibilidade do portão: <b data-gate-val>${s.gateDb ?? -50} dB</b></span>
+        <input type="range" min="-70" max="-25" step="1" value="${s.gateDb ?? -50}" data-gate-db style="accent-color:var(--accent)">
+        <small class="muted">Mais pra esquerda = pega voz baixa. Mais pra direita = corta mais barulho. Use o Testar pra achar o ponto.</small>
+      </label>
+      <div class="row between"><div><b>Abrir lives sozinho</b><br><small class="muted">Desligado: a live de um amigo só chega até você quando você clica em Assistir.</small></div><button class="toggle ${S.autoWatch ? 'on' : ''}" data-autowatch aria-label="Abrir lives sozinho"></button></div>
+      <div><span class="label">Atalhos</span><p class="muted" style="margin:6px 0 0">${window.bando.platform === 'darwin' ? '⌘' : 'Ctrl'}+Shift+M muta · ${window.bando.platform === 'darwin' ? '⌘' : 'Ctrl'}+Shift+D ensurdece</p></div>`;
+    $('[data-in]', body).onchange = async (e) => { await engine.setInput(e.target.value); saveVoiceSettings(); if (testStream) startTest(); };
+    $('[data-out]', body).onchange = (e) => { engine.setOutput(e.target.value); saveVoiceSettings(); };
+    const applyMic = async () => { saveVoiceSettings(); if (engine.roomId) await engine.reloadMic(); if (testStream) startTest(); };
+    $$('[data-n]', body).forEach((b) => (b.onclick = () => { s.noise = b.dataset.n; $$('[data-n]', body).forEach((x) => x.classList.toggle('on', x === b)); applyMic(); }));
+    $('[data-gate]', body).onclick = (e) => { s.gate = s.gate === false; e.currentTarget.classList.toggle('on', s.gate); $('[data-gate-row]', body).hidden = !s.gate; applyMic(); };
+    $('[data-gate-db]', body).oninput = (e) => { $('[data-gate-val]', body).textContent = e.target.value + ' dB'; };
+    $('[data-gate-db]', body).onchange = (e) => { s.gateDb = +e.target.value; applyMic(); };
+    $('[data-test]', body).onclick = () => (testStream ? stopTest() : startTest());
+    $('[data-autowatch]', body).onclick = (e) => { S.autoWatch = !S.autoWatch; LS.set('autoWatch', S.autoWatch); e.currentTarget.classList.toggle('on', S.autoWatch); };
+  };
+  const startTest = async () => {
+    stopTest();
+    try {
+      testStream = await engine.testMic();
+      const ctx = new AudioContext();
+      const an = ctx.createAnalyser(); an.fftSize = 512;
+      ctx.createMediaStreamSource(testStream).connect(an);
+      const buf = new Uint8Array(512);
+      timer = setInterval(() => {
+        an.getByteTimeDomainData(buf);
+        let sum = 0; for (const v of buf) sum += ((v - 128) / 128) ** 2;
+        const bar = $('.meter i', body);
+        if (bar) bar.style.width = Math.min(100, Math.sqrt(sum / 512) * 400) + '%';
+      }, 60);
+      testStream.ctx = ctx;
+      const b = $('[data-test]', body); if (b) b.textContent = 'Parar';
+      render.labelsLoaded || (render.labelsLoaded = true, render().then(() => { const bb = $('[data-test]', body); if (bb) bb.textContent = 'Parar'; }));
+    } catch { toast('Sem acesso ao microfone', true); }
+  };
+  const stopTest = () => {
+    clearInterval(timer);
+    testStream?.release ? testStream.release() : testStream?.getTracks().forEach((t) => t.stop());
+    testStream?.ctx?.close();
+    testStream = null;
+    const b = $('[data-test]', body); if (b) b.textContent = 'Testar';
+    const bar = $('.meter i', body); if (bar) bar.style.width = '0';
+  };
+  render();
+  return stopTest;
+}
+
+function tabPerf(body) {
+  body.innerHTML = `
+    <h2>Desempenho</h2>
+    <div class="perf-grid">
+      <div class="perf-card"><b data-ram>…</b><small>MB de RAM (app inteiro)</small></div>
+      <div class="perf-card"><b data-cpu>…</b><small>% de CPU agora</small></div>
+      <div class="perf-card"><b data-proc>…</b><small>processos</small></div>
+    </div>
+    <div class="row between"><div><b>Prévia da minha tela</b><br><small class="muted">Desligar economiza GPU enquanto você transmite.</small></div><button class="toggle ${S.selfPreview ? 'on' : ''}" data-prev aria-label="Prévia da minha tela"></button></div>
+    <ul class="tips">
+      <li><b>Live em H.264</b> pela placa de vídeo quando ela tem encoder: a CPU fica livre pro jogo.</li>
+      <li><b>1080p a 60fps</b> a 8 Mbps por pessoa assistindo. Se o selo da live mostrar "limitado: internet", baixe pra 720p60.</li>
+      <li>Em call, cada pessoa que assiste puxa um envio seu: até ~5 pessoas vai liso numa internet de 50 Mbps de upload.</li>
+      <li>Sem React, sem anúncio, sem loja: o app é HTML puro numa janela só.</li>
+    </ul>`;
+  $('[data-prev]', body).onclick = (e) => {
+    S.selfPreview = !S.selfPreview;
+    LS.set('selfPreview', S.selfPreview);
+    e.currentTarget.classList.toggle('on', S.selfPreview);
+    tileEls.forEach((el, k) => k.startsWith('scr:' + net.id) && (el.remove(), tileEls.delete(k)));
+    mark('stage');
+  };
+  const tick = async () => {
+    const r = await window.bando.metrics();
+    const set = (k, v) => { const el = $(`[data-${k}]`, body); if (el) el.textContent = v; };
+    set('ram', r.ramMB); set('cpu', r.cpu); set('proc', r.processes);
+  };
+  tick();
+  const t = setInterval(tick, 1500);
+  return () => clearInterval(t);
+}
+
+window.__bando = { engine, S };
+document.body.classList.add('os-' + window.bando.platform);
+if (window.bando.platform === 'darwin') {
+  for (const el of document.querySelectorAll('[title*="Ctrl+"]')) el.title = el.title.replace(/Ctrl\+/g, '⌘');
+}
+
+// ---------- update check (installer lives on the server's /download) ----------
+const newer = (a, b) => {
+  const pa = String(a).split('.').map(Number), pb = String(b).split('.').map(Number);
+  for (let i = 0; i < 3; i++) if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0);
+  return false;
+};
+async function checkUpdate() {
+  try {
+    const info = await (await fetch(S.server + '/download/info')).json();
+    if (!info.ok || !newer(info.version, window.bando.version)) return;
+    const el = $('#conn-status');
+    el.innerHTML = `<a href="${esc(S.server)}" target="_blank" style="color:var(--accent);-webkit-app-region:no-drag">Versão ${esc(info.version)} disponível · baixar</a>`;
+  } catch {}
+}
+setTimeout(checkUpdate, 4000);
+setInterval(checkUpdate, 6 * 60 * 60 * 1000);
+// show profile tag in title for test instances
+if (window.bando.profile) document.title = `Bando · perfil ${window.bando.profile}`;

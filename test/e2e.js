@@ -1,0 +1,145 @@
+// Dev-only smoke run: two windows (separate sessions) register, create/join a bando, chat,
+// join voice with fake devices, turn on camera, and save screenshots. Run: npx electron test/e2e.js <outDir>
+const { app, BrowserWindow, session, desktopCapturer, ipcMain } = require('electron');
+const path = require('path');
+const fs = require('fs');
+
+const out = process.argv.find((a) => a.startsWith('--out='))?.slice(6) || path.join(__dirname, 'shots');
+fs.mkdirSync(out, { recursive: true });
+app.commandLine.appendSwitch('use-fake-device-for-media-stream');
+app.commandLine.appendSwitch('use-fake-ui-for-media-stream');
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+app.commandLine.appendSwitch('mute-audio');
+if (process.env.FEAT) app.commandLine.appendSwitch('enable-features', process.env.FEAT);
+if (process.env.NOFEAT) app.commandLine.appendSwitch('disable-features', process.env.NOFEAT);
+
+ipcMain.handle('screen:sources', async () => {
+  const s = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 320, height: 180 } });
+  return s.map((x) => ({ id: x.id, name: x.name, kind: x.id.startsWith('screen') ? 'screen' : 'window', thumb: x.thumbnail.toDataURL(), icon: null }));
+});
+let pending = null;
+ipcMain.handle('screen:select', (_, sel) => { pending = sel; });
+ipcMain.handle('app:metrics', () => {
+  const m = app.getAppMetrics();
+  return { ramMB: Math.round(m.reduce((a, x) => a + x.memory.workingSetSize, 0) / 1024), cpu: Math.round(m.reduce((a, x) => a + x.cpu.percentCPUUsage, 0) * 10) / 10, processes: m.length };
+});
+ipcMain.on('app:attention', () => {});
+ipcMain.handle('asset:read', async (_, name) => { const b = fs.readFileSync(path.join(__dirname, '..', 'app', 'renderer', 'vendor', 'noise', name)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); });
+ipcMain.on('app:badge', () => {});
+
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+function mk(name, x) {
+  const ses = session.fromPartition('e2e-' + name + Date.now());
+  ses.setPermissionRequestHandler((_, __, cb) => cb(true));
+  ses.setDisplayMediaRequestHandler(async (_, cb) => {
+    const s = await desktopCapturer.getSources({ types: ['screen'] });
+    cb({ video: s.find((x) => x.id === pending?.id) || s[0] });
+  });
+  const w = new BrowserWindow({
+    x, y: 20, width: 1280, height: 780, show: true, backgroundColor: '#0E0F12',
+    webPreferences: { session: ses, preload: path.join(__dirname, '..', 'app', 'preload.js'), contextIsolation: true, sandbox: true, backgroundThrottling: false },
+  });
+  w.loadFile(path.join(__dirname, '..', 'app', 'renderer', 'index.html'));
+  w.webContents.on('console-message', (_e, level, msg) => { if (level >= 2) console.log(`[${name}]`, msg); });
+  return w;
+}
+const js = (w, code) => w.webContents.executeJavaScript(`(async () => { ${code} })()`);
+async function shot(w, file) {
+  await wait(400);
+  const img = await w.webContents.capturePage();
+  fs.writeFileSync(path.join(out, file), img.toPNG());
+  console.log('shot', file);
+}
+const type = (sel, val) => `{ const el = document.querySelector(${JSON.stringify(sel)}); el.value = ${JSON.stringify(val)}; el.dispatchEvent(new Event('input', { bubbles: true })); }`;
+const click = (sel) => `document.querySelector(${JSON.stringify(sel)}).click();`;
+
+app.whenReady().then(async () => {
+  const sfx = Date.now().toString(36).slice(-5);
+  const A = mk('A', 0), B = mk('B', 640);
+  await wait(2500);
+  await shot(A, '01-auth.png');
+
+  for (const [w, u, n] of [[A, 'ana_' + sfx, 'Ana'], [B, 'beto_' + sfx, 'Beto']]) {
+    await js(w, `${type('[name=name]', n)} ${type('[name=username]', u)} ${type('[name=password]', 'senha123')} document.querySelector('#auth-form').requestSubmit();`);
+  }
+  await wait(2500);
+  await shot(A, '02-home-empty.png');
+
+  await js(A, `${click('[data-create]')}`);
+  await wait(400);
+  await js(A, `${type('.modal [name=name]', 'Os Brabos')} document.querySelector('.modal form').requestSubmit();`);
+  await wait(1500);
+  await shot(A, '03-invite.png');
+  const code = await js(A, `return document.querySelector('.invite-code code').textContent`);
+  await js(A, `document.querySelector('.overlay').dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))`);
+
+  await js(B, `${click('[data-join]')}`);
+  await wait(400);
+  await js(B, `${type('.modal [name=code]', code)} document.querySelector('.modal form').requestSubmit();`);
+  await wait(1500);
+
+  await js(A, `${type('#composer', 'Fala galera! **Bem-vindos** ao bando 🔥 olha isso: https://example.com')} document.querySelector('[data-send]').click();`);
+  await wait(600);
+  await js(B, `${type('#composer', 'Chegueeei. Bora jogar hoje?')} document.querySelector('[data-send]').click();`);
+  await wait(600);
+  await js(A, `${type('#composer', 'Bora! Entra na Resenha que vou abrir a live')} document.querySelector('[data-send]').click();`);
+  await wait(500);
+  await js(B, `${type('#composer', 'digitando...')} `);
+  await wait(800);
+  await shot(A, '04-chat.png');
+
+  // voice: both join "Resenha"
+  await js(A, `[...document.querySelectorAll('[data-v]')][0].click();`);
+  await wait(2500);
+  await js(B, `[...document.querySelectorAll('[data-v]')][0].click();`);
+  await wait(5000);
+  await shot(A, '05-call-avatars.png');
+  console.log('mic chain:', JSON.stringify(await js(A, `const e = window.__bando.engine; return { processed: !!e.mic?.release && e.mic.getAudioTracks()[0]?.label === '', wasmKB: Math.round((e.rnnoiseWasm?.byteLength || 0) / 1024), ctx: e.procCtx?.state, rate: e.procCtx?.sampleRate, noise: e.settings.noise, gate: e.settings.gate }`)));
+
+  await js(B, `${click('[data-cam]')}`);
+  await wait(4000);
+  await shot(A, '06-call-camera.png');
+
+  // screen share from A at 1080p60
+  await js(A, `${click('[data-screen]')}`);
+  await wait(1500);
+  await shot(A, '07-picker.png');
+  await js(A, `document.querySelector('[data-p="${process.env.PRESET || '1080p60'}"]').click(); document.querySelector('[data-go]').click();`);
+  await wait(5000);
+  await shot(B, '08a-viewer-card.png');
+  const outBefore = await js(A, `let n=0; for (const p of window.__bando.engine.peers.values()) { const st = await p.pc.getStats(); st.forEach(s => { if (s.type==='outbound-rtp' && s.kind==='video' && s.frameWidth >= 1280) n += s.framesEncoded || 0; }); } return n;`);
+  await js(B, `document.querySelector('[data-act="watch"]').click()`);
+  await wait(8000);
+  await shot(B, '08-viewer-live.png');
+  const outAfter = await js(A, `let n=0; for (const p of window.__bando.engine.peers.values()) { const st = await p.pc.getStats(); st.forEach(s => { if (s.type==='outbound-rtp' && s.kind==='video' && s.frameWidth >= 1280) n += s.framesEncoded || 0; }); } return n;`);
+  console.log('screen frames encoded before watch:', outBefore, 'after watch:', outAfter);
+  await shot(A, '09-sharer.png');
+  const stats = await js(B, `return [...document.querySelectorAll('.stats')].map(e => e.textContent)`);
+  console.log('viewer stats:', JSON.stringify(stats));
+  const myStats = await js(A, `return [...document.querySelectorAll('.stats')].map(e => e.textContent)`);
+  console.log('sharer stats:', JSON.stringify(myStats));
+  const encs = `const out=[]; for (const p of window.__bando.engine.peers.values()) { const st = await p.pc.getStats(); st.forEach(s => { if (s.type==='outbound-rtp' && s.kind==='video') out.push(s.encoderImplementation + ' ' + s.frameWidth + 'x' + s.frameHeight + '@' + s.framesPerSecond + ' ' + (s.powerEfficientEncoder ? 'HW' : 'SW')); }); } return out;`;
+  console.log('A encoders:', JSON.stringify(await js(A, encs)), 'B encoders:', JSON.stringify(await js(B, encs)));
+  console.log('raw outbound:', JSON.stringify(await js(A, `return await window.__bando.engine.outboundStats()`)));
+
+  await js(B, `const t = document.querySelector('.tile [data-act="unwatch"]'); t.click();`);
+  await wait(4000);
+  const encA = await js(A, `let n=0; for (const p of window.__bando.engine.peers.values()) { const st = await p.pc.getStats(); st.forEach(s => { if (s.type==='outbound-rtp' && s.kind==='video' && s.frameWidth >= 1280) n += s.framesEncoded || 0; }); } return n;`);
+  await wait(3000);
+  const encB = await js(A, `let n=0; for (const p of window.__bando.engine.peers.values()) { const st = await p.pc.getStats(); st.forEach(s => { if (s.type==='outbound-rtp' && s.kind==='video' && s.frameWidth >= 1280) n += s.framesEncoded || 0; }); } return n;`);
+  console.log('after unwatch, frames encoded in 3s:', encB - encA, '(0 = sharer stopped sending to B)');
+  await shot(B, '08b-unwatched.png');
+  await js(A, `document.querySelector('[data-settings]').click()`);
+  await wait(400);
+  await js(A, `document.querySelector('[data-tab=desempenho]').click()`);
+  await wait(2500);
+  await shot(A, '10-perf.png');
+  const ram = await js(A, `return document.querySelector('[data-ram]').textContent`);
+  console.log('ram MB (2 windows, test harness):', ram);
+
+  // cleanup the test bando
+  await js(A, `document.querySelector('.overlay').dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))`);
+  const gid = await js(A, `return JSON.parse(localStorage.getItem('bando.view')).g`);
+  await js(A, `return new Promise(r => { const ws = new WebSocket('wss://bando.ej061222.workers.dev/ws'); ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.t === 'hello') ws.send(JSON.stringify({ t: 'auth:token', d: { token: JSON.parse(localStorage.getItem('bando.token')) }, a: 1 })); if (m.t === 'ack' && m.d.a === 1) ws.send(JSON.stringify({ t: 'guild:leave', d: { guildId: ${JSON.stringify(gid)} }, a: 2 })); if (m.t === 'ack' && m.d.a === 2) r(); }; })`);
+  app.quit();
+});

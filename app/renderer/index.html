@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob: https: http://localhost:*; media-src 'self' blob: https: http://localhost:*; connect-src 'self' https: wss: http://localhost:* ws://localhost:*" />
+  <title>Bando</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="titlebar"><span class="brand">BANDO</span><span class="titlebar-status" id="conn-status"></span></div>
+
+  <!-- AUTH -->
+  <main id="auth" class="auth" hidden>
+    <div class="auth-art" aria-hidden="true">
+      <svg viewBox="0 0 400 400" class="auth-blob">
+        <circle cx="200" cy="200" r="150" class="ring r1" />
+        <circle cx="200" cy="200" r="110" class="ring r2" />
+        <circle cx="200" cy="200" r="70" class="ring r3" />
+        <circle cx="200" cy="200" r="30" class="core" />
+      </svg>
+      <h1>Seu bando.<br />Sua call.<br /><em>Sem peso.</em></h1>
+      <p>Chat, voz e live em 1080p a 60fps, num app leve.</p>
+    </div>
+    <form class="auth-card" id="auth-form" autocomplete="on">
+      <div class="auth-tabs" role="tablist">
+        <button type="button" class="on" data-mode="register">Criar conta</button>
+        <button type="button" data-mode="login">Entrar</button>
+      </div>
+      <label class="field" data-only="register">
+        <span>Como te chamam</span>
+        <input name="name" maxlength="32" placeholder="Ex.: Mauro" />
+      </label>
+      <label class="field">
+        <span>Usuário</span>
+        <input name="username" maxlength="20" placeholder="seu_usuario" autocomplete="username" required />
+      </label>
+      <label class="field">
+        <span>Senha</span>
+        <input name="password" type="password" minlength="6" placeholder="6+ caracteres" autocomplete="current-password" required />
+      </label>
+      <p class="form-error" id="auth-error" role="alert"></p>
+      <button class="btn primary big" type="submit" id="auth-submit">Criar conta e entrar</button>
+      <details class="advanced">
+        <summary>Servidor</summary>
+        <input name="server" id="server-url" spellcheck="false" />
+      </details>
+    </form>
+  </main>
+
+  <!-- APP -->
+  <div id="app" class="app" hidden>
+    <nav class="rail" id="rail" aria-label="Bandos"></nav>
+    <aside class="sidebar">
+      <header class="sidebar-head" id="sidebar-head"></header>
+      <div class="sidebar-body" id="sidebar-body"></div>
+      <section class="voice-panel" id="voice-panel" hidden></section>
+      <footer class="user-panel" id="user-panel"></footer>
+    </aside>
+    <section class="main" id="main"></section>
+    <aside class="members" id="members"></aside>
+  </div>
+
+  <div id="layer"></div>
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+
+  <script src="app.js" type="module"></script>
+</body>
+</html>

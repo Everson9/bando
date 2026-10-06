@@ -1,0 +1,13 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('bando', {
+  profile: (process.argv.find((a) => a.startsWith('--perfil=')) || '').split('=')[1] || '',
+  screenSources: () => ipcRenderer.invoke('screen:sources'),
+  selectScreen: (sel) => ipcRenderer.invoke('screen:select', sel),
+  metrics: () => ipcRenderer.invoke('app:metrics'),
+  readAsset: (name) => ipcRenderer.invoke('asset:read', name),
+  attention: (title, body) => ipcRenderer.send('app:attention', { title, body }),
+  badge: (count) => ipcRenderer.send('app:badge', count),
+  platform: process.platform,
+  version: (process.argv.find((a) => a.startsWith('--versao=')) || '').split('=')[1] || '0.0.0',
+});

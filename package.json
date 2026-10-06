@@ -1,0 +1,98 @@
+{
+  "name": "bando",
+  "version": "0.1.0",
+  "description": "Bando: chat, voz e transmissao de tela pro seu grupo",
+  "main": "app/main.js",
+  "scripts": {
+    "start": "electron .",
+    "segundo": "electron . --perfil=2",
+    "terceiro": "electron . --perfil=3",
+    "instalador": "electron-builder --win nsis",
+    "teste": "electron test/e2e.js",
+    "site": "cd web && wrangler deploy",
+    "publicar": "node scripts/publicar.js",
+    "instalador-mac": "electron-builder --mac dmg --universal"
+  },
+  "devDependencies": {
+    "@sapphi-red/web-noise-suppressor": "^0.4.1",
+    "electron": "^33.0.0",
+    "electron-builder": "^25.1.8"
+  },
+  "author": "Bando",
+  "build": {
+    "appId": "com.bando.app",
+    "productName": "Bando",
+    "copyright": "Bando",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "app/**/*",
+      "package.json"
+    ],
+    "electronLanguages": [
+      "pt-BR",
+      "en-US"
+    ],
+    "compression": "maximum",
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png",
+      "artifactName": "Bando-Setup.${ext}"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Bando",
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "universal"
+          ]
+        }
+      ],
+      "icon": "build/icon.png",
+      "category": "public.app-category.social-networking",
+      "artifactName": "Bando-Mac.${ext}",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "O Bando usa o microfone nas calls.",
+        "NSCameraUsageDescription": "O Bando usa a câmera quando você liga o vídeo na call.",
+        "NSScreenCaptureUsageDescription": "O Bando usa a gravação de tela pra você transmitir pra galera."
+      }
+    },
+    "dmg": {
+      "title": "Bando",
+      "iconSize": 110,
+      "contents": [
+        {
+          "x": 150,
+          "y": 190
+        },
+        {
+          "x": 390,
+          "y": 190,
+          "type": "link",
+          "path": "/Applications"
+        }
+      ]
+    }
+  }
+}

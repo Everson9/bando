@@ -1,0 +1,8 @@
+node_modules/
+dist/
+test/shots/
+web/.wrangler/
+.wrangler/
+*.log
+AGENTS.local.md
+CLAUDE.local.md

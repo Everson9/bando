@@ -1,0 +1,16 @@
+{
+  "name": "bando",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-09-01",
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": ["/ws", "/upload", "/f/*", "/download", "/download/*", "/api/*"]
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "HUB", "class_name": "Hub" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Hub"] }],
+  "r2_buckets": [{ "binding": "FILES", "bucket_name": "bando-files" }],
+  "observability": { "enabled": true }
+}

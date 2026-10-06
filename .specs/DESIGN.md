@@ -1,0 +1,49 @@
+# Bando — DESIGN.md
+
+App desktop (Electron) de grupo: servidores, canais de texto, canais de voz, transmissão de tela.
+Uso longo, noturno, tela cheia → tema escuro único. Identidade: grafite quase preto + verde-limão
+ácido como único acento (não é o roxo do Discord de propósito).
+
+## Paleta (tokens em `app/renderer/styles.css` :root)
+
+| token | valor | uso |
+|---|---|---|
+| `--bg` | `#0E0F12` | trilho de servidores, fundo base |
+| `--panel` | `#15171C` | coluna de canais, membros |
+| `--raised` | `#1C1F26` | área do chat, cards, inputs |
+| `--hover` | `#242832` | hover de item |
+| `--line` | `#2A2F3A` | divisórias |
+| `--text` | `#EEF0F3` | texto principal (16:1 sobre `--panel`) |
+| `--muted` | `#A3AAB6` | texto de apoio (7.5:1 sobre `--panel`) |
+| `--accent` | `#C8F25A` | acento: seleção, falando, botão primário |
+| `--accent-ink` | `#101208` | texto sobre acento |
+| `--danger` | `#FF5C61` | sair da call, apagar, mudo |
+| `--online` | `#3DDC84` | presença |
+| `--live` | `#FF4D4D` | selo AO VIVO |
+
+## Tipo
+
+Barlow Condensed (local, `@fontsource`). Pesos: 600 corpo, 700 título/botão, 800 marca.
+Escala: 11 (selo/rótulo uppercase) · 13 (apoio) · 16 (corpo/mensagem) · 18 (nome de canal no topo)
+· 24 (título de modal) · 32 (tela de entrada). Corpo `line-height: 1.45`. Tracking negativo só ≥24px, máx -0.5px.
+Rótulo de seção: 12px, 700, uppercase, `letter-spacing: 0.08em`.
+
+## Raio e espaço
+
+Raio: 6 (input/botão) · 10 (card/modal) · 14 (ícone de servidor) · 50% (avatar).
+Espaço base 4: 4 · 8 · 12 · 16 · 24 · 32.
+
+## Movimento
+
+- Modal: entra `opacity 0→1` + `scale(.96→1)`, 200ms `cubic-bezier(0.23,1,0.32,1)`. Sai sem animar.
+- Toast: sobe 8px + opacity, 180ms mesma curva.
+- Anel de "falando": sem transição de entrada (feedback em tempo real), só `box-shadow` liga/desliga.
+- Hover de lista, troca de canal, mensagem nova: **não anima** (ação de 100+ vezes/dia).
+- `prefers-reduced-motion`: corta todas.
+
+## Estados
+
+- Canal vazio: título grande "#canal começa aqui" + linha de apoio.
+- Sem servidor: tela com dois cartões — Criar bando / Entrar com código.
+- Erro de conexão: faixa fina no topo `--danger` com "reconectando…".
+- Call sem vídeo: grade de avatares grandes, anel `--accent` quando fala.

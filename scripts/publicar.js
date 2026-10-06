@@ -1,0 +1,36 @@
+// Upload the installers in dist/ + release/latest.json to R2, so /download serves the new version
+// and installed apps show "Versão X disponível". Run after building (npm run instalador, or the
+// Mac build from GitHub Actions dropped into dist/).
+//   node scripts/publicar.js            -> publishes whatever exists in dist/
+const { execFileSync } = require('child_process');
+const fs = require('fs');
+const path = require('path');
+
+const root = path.join(__dirname, '..');
+const web = path.join(root, 'web');
+const { version } = require(path.join(root, 'package.json'));
+const files = { win: 'Bando-Setup.exe', mac: 'Bando-Mac.dmg' };
+
+// Keep what's already published for platforms we're not uploading now.
+let meta = { version, updated: new Date().toISOString() };
+try {
+  const prev = JSON.parse(execFileSync('npx', ['wrangler', 'r2', 'object', 'get', 'bando-files/release/latest.json', '--pipe', '--remote'], { cwd: web, shell: true, stdio: ['ignore', 'pipe', 'ignore'] }).toString());
+  meta = { ...prev, ...meta };
+} catch {}
+
+const put = (key, file, type) => execFileSync('npx', ['wrangler', 'r2', 'object', 'put', `bando-files/${key}`, '--file', path.relative(web, file).replace(/\\/g, '/'), '--content-type', type, '--remote'], { cwd: web, stdio: 'inherit', shell: true });
+
+let any = false;
+for (const [platform, name] of Object.entries(files)) {
+  const file = path.join(root, 'dist', name);
+  if (!fs.existsSync(file)) continue;
+  any = true;
+  put('release/' + name, file, 'application/octet-stream');
+  meta[platform] = { version, size: fs.statSync(file).size };
+  console.log(`${platform}: v${version} (${(meta[platform].size / 1048576).toFixed(1)} MB)`);
+}
+if (!any) { console.error('Nada em dist/ — rode npm run instalador'); process.exit(1); }
+const metaFile = path.join(root, 'dist', 'latest.json');
+fs.writeFileSync(metaFile, JSON.stringify(meta));
+put('release/latest.json', metaFile, 'application/json');
+console.log('Publicado:', JSON.stringify(meta));

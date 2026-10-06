@@ -1,0 +1,538 @@
+// Bando backend on Cloudflare: one Worker + one Durable Object ("Hub") that holds every
+// account, guild, channel and message (SQLite), all live WebSockets (hibernation API, so an
+// idle hub costs nothing), voice-room presence and WebRTC signaling. Files live in R2.
+import { DurableObject } from 'cloudflare:workers';
+
+const REACTIONS = ['👍', '❤️', '😂', '🔥', '😮', '😢'];
+const MAX_UPLOAD = 25 * 1024 * 1024;
+const PAGE = 60;
+const MIME = {
+  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
+  mp4: 'video/mp4', webm: 'video/webm', mp3: 'audio/mpeg', ogg: 'audio/ogg', pdf: 'application/pdf', txt: 'text/plain; charset=utf-8',
+};
+
+const hex = (n) => [...crypto.getRandomValues(new Uint8Array(n))].map((b) => b.toString(16).padStart(2, '0')).join('');
+const newId = () => hex(8);
+const inviteCode = () => hex(4).toUpperCase();
+const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'x-token, x-filename, content-type' };
+const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', ...cors } });
+
+async function hashPassword(password, saltHex) {
+  const salt = saltHex ? Uint8Array.from(saltHex.match(/../g).map((h) => parseInt(h, 16))) : crypto.getRandomValues(new Uint8Array(16));
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt, iterations: 100000, hash: 'SHA-256' }, key, 256);
+  const toHex = (a) => [...new Uint8Array(a)].map((b) => b.toString(16).padStart(2, '0')).join('');
+  return { salt: toHex(salt), hash: toHex(bits) };
+}
+
+function safeEqual(a, b) {
+  if (a.length !== b.length) return false;
+  let r = 0;
+  for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return r === 0;
+}
+
+export default {
+  async fetch(req, env) {
+    const url = new URL(req.url);
+    if (req.method === 'OPTIONS') return new Response(null, { headers: cors });
+
+    if (url.pathname === '/ws' || url.pathname === '/upload') {
+      return env.HUB.get(env.HUB.idFromName('main')).fetch(req);
+    }
+
+    if (url.pathname.startsWith('/f/') && req.method === 'GET') {
+      const key = 'u/' + url.pathname.slice(3).replace(/[^\w.\-]/g, '');
+      const obj = await env.FILES.get(key);
+      if (!obj) return new Response('not found', { status: 404 });
+      const ext = key.split('.').pop().toLowerCase();
+      return new Response(obj.body, {
+        headers: { 'content-type': MIME[ext] || 'application/octet-stream', 'cache-control': 'public, max-age=31536000, immutable', ...cors },
+      });
+    }
+
+    if (url.pathname.startsWith('/download')) {
+      const meta = await env.FILES.get('release/latest.json').then((o) => (o ? o.json() : null)).catch(() => null);
+      if (url.pathname === '/download/info') return json(meta ? { ok: true, ...meta } : { ok: false });
+      // /download picks the visitor's OS; /download/win and /download/mac are explicit.
+      let os = url.pathname.split('/')[2];
+      if (!os) os = /Macintosh|Mac OS X/i.test(req.headers.get('user-agent') || '') ? 'mac' : 'win';
+      const file = { win: 'Bando-Setup.exe', mac: 'Bando-Mac.dmg' }[os];
+      const obj = file && meta?.[os] && (await env.FILES.get('release/' + file));
+      if (!obj) return Response.redirect(url.origin + '/?sem=' + (os || ''), 302);
+      const v = meta[os].version || meta.version;
+      return new Response(obj.body, {
+        headers: {
+          'content-type': os === 'mac' ? 'application/x-apple-diskimage' : 'application/octet-stream',
+          'content-length': String(obj.size),
+          'content-disposition': `attachment; filename="${file.replace(/(\.\w+)$/, `-${v}$1`)}"`,
+          'cache-control': 'no-cache',
+        },
+      });
+    }
+
+    return env.ASSETS.fetch(req);
+  },
+};
+
+export class Hub extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.sql = ctx.storage.sql;
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, user_id TEXT NOT NULL, created INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, channel TEXT NOT NULL, ts INTEGER NOT NULL, data TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS messages_channel_ts ON messages (channel, ts);
+    `);
+    this.users = {}; this.guilds = {}; this.dms = {};
+    for (const row of this.sql.exec('SELECT k, v FROM kv')) {
+      const [type, id] = row.k.split(':');
+      const bucket = { user: this.users, guild: this.guilds, dm: this.dms }[type];
+      if (bucket) bucket[id] = JSON.parse(row.v);
+    }
+  }
+
+  // ---------- persistence ----------
+  store(type, obj) {
+    this.sql.exec('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', `${type}:${obj.id}`, JSON.stringify(obj));
+  }
+  unstore(type, id) { this.sql.exec('DELETE FROM kv WHERE k = ?', `${type}:${id}`); }
+  userByToken(token) {
+    if (!token) return null;
+    const row = [...this.sql.exec('SELECT user_id FROM sessions WHERE token = ?', String(token))][0];
+    return row ? this.users[row.user_id] : null;
+  }
+  newSession(userId) {
+    const token = hex(24);
+    this.sql.exec('INSERT INTO sessions (token, user_id, created) VALUES (?, ?, ?)', token, userId, Date.now());
+    return token;
+  }
+  getMessage(id) {
+    const row = [...this.sql.exec('SELECT data FROM messages WHERE id = ?', id)][0];
+    return row ? JSON.parse(row.data) : null;
+  }
+  putMessage(m) {
+    this.sql.exec('INSERT OR REPLACE INTO messages (id, channel, ts, data) VALUES (?, ?, ?, ?)', m.id, m.channelId, m.ts, JSON.stringify(m));
+  }
+
+  // ---------- sockets ----------
+  sockets() {
+    return this.ctx.getWebSockets().map((ws) => ({ ws, att: ws.deserializeAttachment() || {} }));
+  }
+  att(ws) { return ws.deserializeAttachment() || {}; }
+  setAtt(ws, patch) { const a = { ...this.att(ws), ...patch }; ws.serializeAttachment(a); return a; }
+  send(ws, t, d) { try { ws.send(JSON.stringify({ t, d })); } catch {} }
+  onlineIds() { return [...new Set(this.sockets().map((s) => s.att.userId).filter(Boolean))]; }
+  isOnline(userId) { return this.sockets().some((s) => s.att.userId === userId); }
+  toUsers(userIds, t, d, except) {
+    const set = new Set(userIds);
+    for (const s of this.sockets()) if (set.has(s.att.userId) && s.ws !== except) this.send(s.ws, t, d);
+  }
+  toAll(t, d) { for (const s of this.sockets()) if (s.att.userId) this.send(s.ws, t, d); }
+  toSid(sid, t, d) { const s = this.sockets().find((x) => x.att.sid === sid); if (s) this.send(s.ws, t, d); }
+
+  publicUser(u) { return u && { id: u.id, name: u.name, username: u.username, color: u.color, avatar: u.avatar || null, status: u.status || '' }; }
+  access(userId, channelId) {
+    const dm = this.dms[channelId];
+    if (dm) return dm.members.includes(userId) ? { dm } : null;
+    for (const g of Object.values(this.guilds)) {
+      const ch = g.channels.find((c) => c.id === channelId);
+      if (ch) return g.members.includes(userId) ? { guild: g, channel: ch } : null;
+    }
+    return null;
+  }
+  audience(channelId) {
+    if (this.dms[channelId]) return this.dms[channelId].members;
+    for (const g of Object.values(this.guilds)) if (g.channels.some((c) => c.id === channelId)) return g.members;
+    return [];
+  }
+  knownUsers(userId) {
+    const ids = new Set([userId]);
+    for (const g of Object.values(this.guilds)) if (g.members.includes(userId)) g.members.forEach((m) => ids.add(m));
+    for (const d of Object.values(this.dms)) if (d.members.includes(userId)) d.members.forEach((m) => ids.add(m));
+    return [...ids].map((i) => this.publicUser(this.users[i])).filter(Boolean);
+  }
+  voiceList(roomId) {
+    return this.sockets().filter((s) => s.att.voice?.roomId === roomId).map((s) => ({ socketId: s.att.sid, userId: s.att.userId, ...s.att.voice }));
+  }
+  voiceSnapshot() {
+    const out = {};
+    for (const s of this.sockets()) {
+      const v = s.att.voice;
+      if (v) (out[v.roomId] ||= []).push({ socketId: s.att.sid, userId: s.att.userId, ...v });
+    }
+    return out;
+  }
+  broadcastVoice(roomId) { this.toUsers(this.audience(roomId), 'voice:update', { roomId, participants: this.voiceList(roomId) }); }
+
+  // ---------- HTTP entry ----------
+  async fetch(req) {
+    const url = new URL(req.url);
+    if (url.pathname === '/upload') return this.upload(req);
+    if (req.headers.get('upgrade') !== 'websocket') return new Response('expected websocket', { status: 426 });
+    const pair = new WebSocketPair();
+    this.ctx.acceptWebSocket(pair[1]);
+    pair[1].serializeAttachment({ sid: hex(10), userId: null, voice: null });
+    this.send(pair[1], 'hello', { socketId: pair[1].deserializeAttachment().sid });
+    return new Response(null, { status: 101, webSocket: pair[0] });
+  }
+
+  async upload(req) {
+    if (req.method !== 'POST') return json({ ok: false }, 405);
+    const user = this.userByToken(req.headers.get('x-token'));
+    if (!user) return json({ ok: false, error: 'login' }, 401);
+    const size = +req.headers.get('content-length') || 0;
+    if (size > MAX_UPLOAD) return json({ ok: false, error: 'Arquivo passa de 25 MB' }, 413);
+    const name = decodeURIComponent(req.headers.get('x-filename') || 'arquivo').replace(/[^\w.\- ]/g, '_').slice(0, 80);
+    const ext = (name.includes('.') ? name.split('.').pop() : 'bin').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 6) || 'bin';
+    const key = newId() + '.' + ext;
+    const body = await req.arrayBuffer();
+    if (body.byteLength > MAX_UPLOAD) return json({ ok: false, error: 'Arquivo passa de 25 MB' }, 413);
+    await this.env.FILES.put('u/' + key, body, { customMetadata: { owner: user.id, name } });
+    return json({ ok: true, url: '/f/' + key, name, type: req.headers.get('content-type') || MIME[ext] || '', size: body.byteLength });
+  }
+
+  // ---------- WebSocket events ----------
+  async webSocketMessage(ws, raw) {
+    let msg;
+    try { msg = JSON.parse(raw); } catch { return; }
+    const { t, d = {}, a } = msg;
+    const reply = (data) => a != null && this.send(ws, 'ack', { a, d: data });
+    const handler = this.handlers[t];
+    if (!handler) return reply({ ok: false, error: 'evento desconhecido' });
+    const att = this.att(ws);
+    const me = att.userId ? this.users[att.userId] : null;
+    if (!handler.open && !me) return reply({ ok: false, error: 'not authenticated' });
+    try {
+      const out = await handler.call(this, { ws, att, me, d });
+      reply(out === undefined ? { ok: true } : out);
+    } catch (e) {
+      console.error(t, e);
+      reply({ ok: false, error: 'erro interno' });
+    }
+  }
+
+  async webSocketClose(ws) { this.disconnect(ws); }
+  async webSocketError(ws) { this.disconnect(ws); }
+
+  disconnect(ws) {
+    const att = this.att(ws);
+    if (att.closed) return;
+    this.setAtt(ws, { closed: true, voice: null, userId: null });
+    if (att.voice) this.leftVoice(att.sid, att.voice.roomId);
+    if (att.userId && !this.isOnline(att.userId)) this.toAll('presence', { userId: att.userId, online: false });
+  }
+
+  leftVoice(sid, roomId) {
+    this.broadcastVoice(roomId);
+    for (const p of this.voiceList(roomId)) this.toSid(p.socketId, 'voice:peer-left', { socketId: sid });
+  }
+
+  bootstrap(me, ws) {
+    return {
+      ok: true,
+      me: this.publicUser(me),
+      guilds: Object.values(this.guilds).filter((g) => g.members.includes(me.id)),
+      dms: Object.values(this.dms).filter((d) => d.members.includes(me.id)),
+      users: this.knownUsers(me.id),
+      online: this.onlineIds(),
+      voice: this.voiceSnapshot(),
+      socketId: this.att(ws).sid,
+    };
+  }
+
+  login(ws, user, token) {
+    const wasOnline = this.isOnline(user.id);
+    this.setAtt(ws, { userId: user.id });
+    if (!wasOnline) this.toAll('presence', { userId: user.id, online: true });
+    return { ...this.bootstrap(user, ws), token };
+  }
+
+  get handlers() {
+    const H = (fn, open) => Object.assign(fn, { open });
+    return {
+      // ----- accounts -----
+      'auth:register': H(async function ({ ws, d }) {
+        const username = String(d.username || '').trim().toLowerCase();
+        const name = String(d.name || d.username || '').trim().slice(0, 32);
+        const password = String(d.password || '');
+        if (!/^[a-z0-9_.]{3,20}$/.test(username)) return { ok: false, error: 'Usuário: 3 a 20 letras, números, _ ou .' };
+        if (password.length < 6) return { ok: false, error: 'Senha precisa de 6+ caracteres' };
+        if (Object.values(this.users).some((u) => u.username === username)) return { ok: false, error: 'Esse usuário já existe' };
+        const att = this.att(ws);
+        if ((att.regs || 0) >= 3) return { ok: false, error: 'Muitas contas criadas daqui. Tenta mais tarde.' };
+        this.setAtt(ws, { regs: (att.regs || 0) + 1 });
+        const { salt, hash } = await hashPassword(password);
+        const colors = ['#C8F25A', '#5AD7F2', '#F2A65A', '#F25AA8', '#9C8CFF', '#5AF2B4'];
+        const u = { id: newId(), username, name: name || username, color: /^#[0-9a-f]{6}$/i.test(d.color) ? d.color : colors[Math.floor(Math.random() * colors.length)], salt, hash, created: Date.now() };
+        this.users[u.id] = u; this.store('user', u);
+        return this.login(ws, u, this.newSession(u.id));
+      }, true),
+
+      'auth:login': H(async function ({ ws, d }) {
+        const username = String(d.username || '').trim().toLowerCase();
+        // Brute-force brake: 5 wrong passwords per username locks it for a minute.
+        const f = (this.fails ||= new Map()).get(username);
+        if (f && f.n >= 5 && Date.now() < f.until) return { ok: false, error: 'Muitas tentativas. Espera 1 minuto.' };
+        const fail = () => {
+          const cur = this.fails.get(username) || { n: 0, until: 0 };
+          cur.n = Date.now() > cur.until && cur.n >= 5 ? 1 : cur.n + 1;
+          cur.until = Date.now() + 60_000;
+          this.fails.set(username, cur);
+          return { ok: false, error: 'Usuário ou senha errados' };
+        };
+        const u = Object.values(this.users).find((x) => x.username === username);
+        if (!u) return fail();
+        const { hash } = await hashPassword(String(d.password || ''), u.salt);
+        if (!safeEqual(hash, u.hash)) return fail();
+        this.fails.delete(username);
+        return this.login(ws, u, this.newSession(u.id));
+      }, true),
+
+      'auth:token': H(function ({ ws, d }) {
+        const u = this.userByToken(d.token);
+        if (!u) return { ok: false, error: 'sessao expirada' };
+        return this.login(ws, u, d.token);
+      }, true),
+
+      'auth:logout': H(function ({ ws, d }) {
+        this.sql.exec('DELETE FROM sessions WHERE token = ?', String(d.token || ''));
+        this.disconnect(ws);
+        this.setAtt(ws, { closed: false });
+      }, true),
+
+      'auth:password': H(async function ({ me, d }) {
+        const { hash } = await hashPassword(String(d.current || ''), me.salt);
+        if (!safeEqual(hash, me.hash)) return { ok: false, error: 'Senha atual errada' };
+        if (String(d.next || '').length < 6) return { ok: false, error: 'Senha nova precisa de 6+ caracteres' };
+        Object.assign(me, await hashPassword(String(d.next)));
+        this.store('user', me);
+      }),
+
+      'profile:update': H(function ({ me, d }) {
+        if (typeof d.name === 'string' && d.name.trim()) me.name = d.name.trim().slice(0, 32);
+        if (/^#[0-9a-f]{6}$/i.test(d.color || '')) me.color = d.color;
+        if (d.avatar === null || (typeof d.avatar === 'string' && d.avatar.startsWith('/f/'))) me.avatar = d.avatar;
+        if (typeof d.status === 'string') me.status = d.status.slice(0, 80);
+        this.store('user', me);
+        this.toAll('user:update', this.publicUser(me));
+        return { ok: true, me: this.publicUser(me) };
+      }),
+
+      // ----- guilds -----
+      'guild:create': H(function ({ me, d }) {
+        const name = String(d.name || '').trim().slice(0, 40);
+        if (!name) return { ok: false, error: 'Dá um nome pro bando' };
+        const g = {
+          id: newId(), name, ownerId: me.id, invite: inviteCode(), members: [me.id], created: Date.now(),
+          icon: typeof d.icon === 'string' && d.icon.startsWith('/f/') ? d.icon : null,
+          channels: [
+            { id: newId(), name: 'geral', type: 'text' },
+            { id: newId(), name: 'memes', type: 'text' },
+            { id: newId(), name: 'Resenha', type: 'voice' },
+            { id: newId(), name: 'Jogando', type: 'voice' },
+          ],
+        };
+        this.guilds[g.id] = g; this.store('guild', g);
+        return { ok: true, guild: g };
+      }),
+
+      'guild:join': H(function ({ me, d }) {
+        const code = String(d.code || '').trim().toUpperCase().replace(/.*\//, '');
+        const g = Object.values(this.guilds).find((x) => x.invite === code);
+        if (!g) return { ok: false, error: 'Esse código não existe' };
+        if (!g.members.includes(me.id)) {
+          g.members.push(me.id); this.store('guild', g);
+          this.toUsers(g.members, 'guild:member', { guildId: g.id, user: this.publicUser(me), joined: true });
+        }
+        return { ok: true, guild: g, users: g.members.map((m) => this.publicUser(this.users[m])) };
+      }),
+
+      'guild:update': H(function ({ me, d }) {
+        const g = this.guilds[d.guildId];
+        if (!g || g.ownerId !== me.id) return { ok: false, error: 'Só o dono pode' };
+        if (typeof d.name === 'string' && d.name.trim()) g.name = d.name.trim().slice(0, 40);
+        if (d.icon === null || (typeof d.icon === 'string' && d.icon.startsWith('/f/'))) g.icon = d.icon;
+        this.store('guild', g);
+        this.toUsers(g.members, 'guild:update', g);
+      }),
+
+      'guild:invite:reset': H(function ({ me, d }) {
+        const g = this.guilds[d.guildId];
+        if (!g || g.ownerId !== me.id) return { ok: false, error: 'Só o dono pode' };
+        g.invite = inviteCode(); this.store('guild', g);
+        this.toUsers(g.members, 'guild:update', g);
+        return { ok: true, invite: g.invite };
+      }),
+
+      'guild:leave': H(function ({ me, d }) {
+        const g = this.guilds[d.guildId];
+        if (!g || !g.members.includes(me.id)) return { ok: false, error: 'Você não está nesse bando' };
+        if (g.ownerId === me.id) {
+          for (const ch of g.channels) this.sql.exec('DELETE FROM messages WHERE channel = ?', ch.id);
+          this.toUsers(g.members, 'guild:delete', { guildId: g.id });
+          delete this.guilds[g.id]; this.unstore('guild', g.id);
+        } else {
+          g.members = g.members.filter((m) => m !== me.id); this.store('guild', g);
+          this.toUsers(g.members, 'guild:member', { guildId: g.id, user: this.publicUser(me), joined: false });
+          this.toUsers([me.id], 'guild:delete', { guildId: g.id });
+        }
+      }),
+
+      'guild:kick': H(function ({ me, d }) {
+        const g = this.guilds[d.guildId];
+        if (!g || g.ownerId !== me.id || d.userId === me.id) return { ok: false, error: 'Só o dono pode' };
+        g.members = g.members.filter((m) => m !== d.userId); this.store('guild', g);
+        this.toUsers(g.members, 'guild:member', { guildId: g.id, user: this.publicUser(this.users[d.userId]), joined: false });
+        this.toUsers([d.userId], 'guild:delete', { guildId: g.id });
+      }),
+
+      'channel:create': H(function ({ me, d }) {
+        const g = this.guilds[d.guildId];
+        if (!g || g.ownerId !== me.id) return { ok: false, error: 'Só o dono cria canal' };
+        const type = d.type === 'voice' ? 'voice' : 'text';
+        let name = String(d.name || '').trim().slice(0, 40);
+        if (type === 'text') name = name.toLowerCase().replace(/\s+/g, '-').replace(/[^\p{L}\p{N}\-_]/gu, '');
+        if (!name) return { ok: false, error: 'Nome inválido' };
+        const ch = { id: newId(), name, type };
+        g.channels.push(ch); this.store('guild', g);
+        this.toUsers(g.members, 'guild:update', g);
+        return { ok: true, channel: ch };
+      }),
+
+      'channel:delete': H(function ({ me, d }) {
+        const g = this.guilds[d.guildId];
+        if (!g || g.ownerId !== me.id) return { ok: false, error: 'Só o dono pode' };
+        g.channels = g.channels.filter((c) => c.id !== d.channelId); this.store('guild', g);
+        this.sql.exec('DELETE FROM messages WHERE channel = ?', String(d.channelId));
+        this.toUsers(g.members, 'guild:update', g);
+      }),
+
+      // ----- DMs -----
+      'dm:open': H(function ({ me, d }) {
+        if (!this.users[d.userId] || d.userId === me.id) return { ok: false, error: 'Usuário inválido' };
+        let dm = Object.values(this.dms).find((x) => x.members.includes(me.id) && x.members.includes(d.userId));
+        if (!dm) {
+          dm = { id: newId(), members: [me.id, d.userId], created: Date.now() };
+          this.dms[dm.id] = dm; this.store('dm', dm);
+          this.toUsers([d.userId], 'dm:new', { dm, user: this.publicUser(me) });
+        }
+        return { ok: true, dm };
+      }),
+
+      // ----- messages -----
+      'msg:history': H(function ({ me, d }) {
+        if (!this.access(me.id, d.channelId)) return { ok: false, error: 'Sem acesso' };
+        const before = +d.before || Number.MAX_SAFE_INTEGER;
+        const rows = [...this.sql.exec('SELECT data FROM messages WHERE channel = ? AND ts < ? ORDER BY ts DESC LIMIT ?', d.channelId, before, PAGE + 1)];
+        const more = rows.length > PAGE;
+        return { ok: true, messages: rows.slice(0, PAGE).reverse().map((r) => JSON.parse(r.data)), more };
+      }),
+
+      'msg:send': H(function ({ me, d }) {
+        if (!this.access(me.id, d.channelId)) return { ok: false, error: 'Sem acesso' };
+        const content = String(d.content || '').slice(0, 4000);
+        const attachments = (Array.isArray(d.attachments) ? d.attachments : [])
+          .filter((x) => x && typeof x.url === 'string' && x.url.startsWith('/f/'))
+          .slice(0, 10)
+          .map((x) => ({ url: x.url, name: String(x.name || '').slice(0, 80), type: String(x.type || ''), size: +x.size || 0 }));
+        if (!content.trim() && !attachments.length) return { ok: false, error: 'vazio' };
+        const m = { id: newId(), channelId: d.channelId, authorId: me.id, content, attachments, ts: Date.now(), reactions: {} };
+        if (d.replyTo && this.getMessage(d.replyTo)?.channelId === d.channelId) m.replyTo = d.replyTo;
+        this.putMessage(m);
+        this.toUsers(this.audience(d.channelId), 'msg:new', m);
+        return { ok: true, message: m };
+      }),
+
+      'msg:get': H(function ({ me, d }) {
+        const m = this.getMessage(String(d.messageId || ''));
+        if (!m || !this.access(me.id, m.channelId)) return { ok: false };
+        return { ok: true, message: m };
+      }),
+
+      'msg:edit': H(function ({ me, d }) {
+        const m = this.getMessage(String(d.messageId || ''));
+        if (!m || m.authorId !== me.id) return { ok: false, error: 'Não pode' };
+        m.content = String(d.content || '').slice(0, 4000);
+        m.edited = Date.now();
+        this.putMessage(m);
+        this.toUsers(this.audience(m.channelId), 'msg:update', m);
+      }),
+
+      'msg:delete': H(function ({ me, d }) {
+        const m = this.getMessage(String(d.messageId || ''));
+        if (!m) return { ok: false, error: 'Não existe' };
+        const a = this.access(me.id, m.channelId);
+        if (m.authorId !== me.id && a?.guild?.ownerId !== me.id) return { ok: false, error: 'Não pode' };
+        this.sql.exec('DELETE FROM messages WHERE id = ?', m.id);
+        this.toUsers(this.audience(m.channelId), 'msg:delete', { channelId: m.channelId, messageId: m.id });
+      }),
+
+      'msg:react': H(function ({ me, d }) {
+        const m = this.getMessage(String(d.messageId || ''));
+        if (!m || !REACTIONS.includes(d.emoji) || !this.access(me.id, m.channelId)) return { ok: false, error: 'Não pode' };
+        const set = new Set((m.reactions ||= {})[d.emoji] || []);
+        set.has(me.id) ? set.delete(me.id) : set.add(me.id);
+        if (set.size) m.reactions[d.emoji] = [...set]; else delete m.reactions[d.emoji];
+        this.putMessage(m);
+        this.toUsers(this.audience(m.channelId), 'msg:update', m);
+      }),
+
+      typing: H(function ({ ws, me, d }) {
+        if (!this.access(me.id, d.channelId)) return;
+        this.toUsers(this.audience(d.channelId), 'typing', { channelId: d.channelId, userId: me.id }, ws);
+      }),
+
+      // ----- voice -----
+      'voice:join': H(function ({ ws, att, me, d }) {
+        const a = this.access(me.id, d.roomId);
+        if (!a || (a.channel && a.channel.type !== 'voice')) return { ok: false, error: 'Sem acesso' };
+        if (att.voice) {
+          const old = att.voice.roomId;
+          this.setAtt(ws, { voice: null });
+          this.leftVoice(att.sid, old);
+        }
+        const existing = this.voiceList(d.roomId);
+        const st = d.state || {};
+        this.setAtt(ws, { voice: { roomId: d.roomId, muted: !!st.muted, deafened: !!st.deafened, video: null, screen: null, joined: Date.now() } });
+        this.broadcastVoice(d.roomId);
+        for (const e of existing) this.toSid(e.socketId, 'voice:peer-joined', { socketId: att.sid, userId: me.id });
+        if (a.dm && existing.length === 0) {
+          const other = a.dm.members.find((m) => m !== me.id);
+          this.toUsers([other], 'call:ring', { roomId: d.roomId, from: this.publicUser(me) });
+        }
+        return { ok: true, peers: existing };
+      }),
+
+      'voice:leave': H(function ({ ws, att }) {
+        if (!att.voice) return;
+        this.setAtt(ws, { voice: null });
+        this.leftVoice(att.sid, att.voice.roomId);
+      }),
+
+      'voice:state': H(function ({ ws, att, d }) {
+        if (!att.voice) return;
+        const v = { ...att.voice };
+        for (const k of ['muted', 'deafened']) if (k in d) v[k] = !!d[k];
+        for (const k of ['video', 'screen']) if (k in d) v[k] = typeof d[k] === 'string' ? d[k].slice(0, 100) : null;
+        this.setAtt(ws, { voice: v });
+        this.broadcastVoice(v.roomId);
+      }),
+
+      'call:decline': H(function ({ me, d }) {
+        if (!this.access(me.id, d.roomId)?.dm) return;
+        for (const p of this.voiceList(d.roomId)) this.toSid(p.socketId, 'call:declined', { roomId: d.roomId, userId: me.id });
+      }),
+
+      'rtc:signal': H(function ({ att, d }) {
+        if (!att.voice) return;
+        const target = this.sockets().find((s) => s.att.sid === d.to);
+        if (!target || target.att.voice?.roomId !== att.voice.roomId) return;
+        this.send(target.ws, 'rtc:signal', { from: att.sid, data: d.data });
+      }),
+
+      ping: H(function () { return { ok: true, t: Date.now() }; }, true),
+    };
+  }
+}
