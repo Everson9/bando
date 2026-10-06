@@ -59,6 +59,10 @@
     .feature h3 { font-size: 26px; margin: 14px 0 6px; font-weight: 800; }
     .feature p { margin: 0; color: var(--muted); }
 
+    .gallery { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; padding: 0 0 80px; }
+    .gallery figure { margin: 0; }
+    .gallery img { width: 100%; display: block; border-radius: 12px; border: 1px solid var(--line); }
+    .gallery figcaption { color: var(--muted); font-size: 16px; margin-top: 8px; }
     .steps { padding: 0 0 90px; }
     .steps h2 { font-size: 48px; font-weight: 800; text-transform: uppercase; margin: 0 0 28px; letter-spacing: -0.5px; }
     .steps ol { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; counter-reset: s; }
@@ -82,7 +86,7 @@
       .numbers { grid-template-columns: 1fr 1fr; }
       .numbers div:nth-child(3) { border-left: 0; padding-left: 0; }
       .numbers div:nth-child(n + 3) { border-top: 1px solid var(--line); }
-      .features, .steps ol { grid-template-columns: 1fr; }
+      .features, .steps ol, .gallery { grid-template-columns: 1fr; }
     }
     @media (max-width: 520px) {
       .wrap { padding: 0 16px; }
@@ -113,7 +117,7 @@
       <div class="shot">
         <span class="pill">Live 1080p60</span>
         <img src="/app-chat.png" alt="Tela do Bando com canais de texto, chat e lista de membros" />
-        <img class="floating" src="/app-call.png" alt="Chamada de voz com câmera no Bando" />
+        <img class="floating" src="/app-radio.png" alt="Rádio do bando tocando música pra todo mundo da call" />
       </div>
     </section>
 
@@ -121,40 +125,60 @@
       <div><b>1080p</b><span>transmissão de tela</span></div>
       <div><b>60fps</b><span>jogo liso na live</span></div>
       <div><b>~330MB</b><span>de RAM com o app aberto</span></div>
-      <div><b>0</b><span>anúncio, loja ou assinatura</span></div>
+      <div><b>0</b><span>anúncio, loja ou Nitro</span></div>
     </section>
 
     <section class="features">
       <div class="feature">
         <svg viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/></svg>
         <h3>Bandos</h3>
-        <p>Seu servidor, com #canais de texto e salas de voz. Chama a galera com um código de 8 letras.</p>
+        <p>Seu servidor com #canais de texto e salas de voz. Chama a galera com um código de 8 letras.</p>
       </div>
       <div class="feature">
         <svg viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3"/></svg>
-        <h3>Voz que não corta</h3>
-        <p>Redução de ruído, volume por pessoa, mutar e ensurdecer no atalho. O áudio vai direto de PC pra PC.</p>
+        <h3>Voz limpa</h3>
+        <p>Redução de ruído por IA (tira ventilador, teclado, cachorro), volume por pessoa e troca sozinho pro fone quando você pluga.</p>
       </div>
       <div class="feature">
         <svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4M9 10l3-3 3 3M12 7v6"/></svg>
-        <h3>Live de verdade</h3>
-        <p>Tela ou janela em 720p, 1080p ou 1440p a 60fps, com som do PC. Mostra a resolução e o fps ao vivo.</p>
+        <h3>Live estável</h3>
+        <p>1080p ou 1440p a 60fps, que não despenca em movimento rápido. Só chega pra quem clicar em Assistir.</p>
       </div>
       <div class="feature">
-        <svg viewBox="0 0 24 24"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22z"/></svg>
-        <h3>Chat completo</h3>
-        <p>Imagens, vídeos e arquivos de até 25 MB, responder, reagir, editar e apagar. Mensagem direta e ligação 1 a 1.</p>
+        <svg viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+        <h3>Rádio do bando</h3>
+        <p>Digite o nome da música e todo mundo da call ouve junto, sincronizado. Fila, pular, pausar e volume só seu.</p>
       </div>
       <div class="feature">
-        <svg viewBox="0 0 24 24"><path d="m22 8-6 4 6 4z"/><rect x="2" y="6" width="14" height="12" rx="2"/></svg>
-        <h3>Câmera</h3>
-        <p>Liga a câmera na call e clica em qualquer quadrado pra dar destaque. Tela cheia num clique.</p>
+        <svg viewBox="0 0 24 24"><path d="M11 5 6 9H2v6h4l5 4z"/><path d="M19 12h3M17.5 6.5l2-2M17.5 17.5l2 2"/></svg>
+        <h3>Sons de zoeira</h3>
+        <p>Soundboard do bando: sobe um áudio curto e toca na call pra todo mundo ouvir, com um clique.</p>
+      </div>
+      <div class="feature">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01"/></svg>
+        <h3>Emotes e figurinhas</h3>
+        <p>Emotes próprios do bando no meio do texto (:nome:), figurinhas e GIFs, e reação com qualquer emoji.</p>
+      </div>
+      <div class="feature">
+        <svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+        <h3>Cargos e moderação</h3>
+        <p>Dono, Admin e Mod. Expulsar e banir do bando, tirar e silenciar na call, banir das calls.</p>
+      </div>
+      <div class="feature">
+        <svg viewBox="0 0 24 24"><path d="M4 17l6-6-6-6M12 19h8"/></svg>
+        <h3>Comandos</h3>
+        <p>Digite / no chat e aparecem os comandos: /tocar, /pular, /fila, /som. Igual bot, sem precisar de bot.</p>
       </div>
       <div class="feature">
         <svg viewBox="0 0 24 24"><path d="M13 2 3 14h9l-1 8 10-12h-9z"/></svg>
-        <h3>Leve</h3>
-        <p>Uma janela só, sem nada pesado por trás. Tem um medidor de RAM e CPU dentro do app pra você conferir.</p>
+        <h3>Leve e atualiza sozinho</h3>
+        <p>Uma janela, ~330 MB de RAM. Versão nova chega sozinha: um clique em "Atualizar agora".</p>
       </div>
+    </section>
+
+    <section class="gallery">
+      <figure><img src="/app-chat.png" alt="Chat com emotes e figurinhas" /><figcaption>Chat com emotes, figurinhas e comandos</figcaption></figure>
+      <figure><img src="/app-sons.png" alt="Sons do bando na call" /><figcaption>Sons de zoeira na call</figcaption></figure>
     </section>
 
     <section class="steps">
