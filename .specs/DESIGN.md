@@ -23,7 +23,7 @@ Uso longo, noturno, tela cheia → tema escuro único. Identidade: grafite quase
 
 ## Composição (decidida em 2026-10-06, pra não ser cópia do Discord)
 
-- **Bandos são abas no topo da janela** (barra de título, 44px), com nome sempre visível; a selecionada é pílula `--accent`. Não existe trilho de ícones à esquerda.
+- **Bandos ficam no trilho de ícones à esquerda** (76px). Abas no topo foram testadas na 0.2.9 e o dono reprovou (ruim de enxergar, 2026-10-06).
 - **Salas primeiro**: na coluna esquerda, as salas de voz vêm em cima como cartões (`--raised`, raio 10) mostrando quem está dentro; a sala onde estou tem borda `--accent` + filete de 3px; sala com live tem filete `--live` e "live rolando". Canais de texto vêm embaixo, em lista simples ("Canais").
 - **Galera** (coluna direita): embaixo do nome, em que sala a pessoa está ("na Resenha", verde) ou "ao vivo na Resenha" (`--live`).
 

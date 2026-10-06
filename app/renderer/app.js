@@ -645,20 +645,18 @@ function go(g, c) {
 
 // ---------- rail ----------
 function unreadIn(guild) { return guild.channels.reduce((n, c) => n + (S.unread.get(c.id) || 0), 0); }
-// Bandos are tabs across the top of the window (name always visible), not an icon column.
 function renderRail() {
   const dmUnread = [...S.dms.keys()].reduce((n, id) => n + (S.unread.get(id) || 0), 0);
-  let html = `<button class="gtab ${S.view.g === 'home' ? 'on' : ''}" data-g="home" title="Mensagens diretas">${icon('chat')}<span class="gname">Conversas</span>${dmUnread ? `<span class="badge">${dmUnread}</span>` : ''}</button>`;
+  let html = `<button class="guild-btn ${S.view.g === 'home' ? 'on' : ''}" data-g="home" title="Conversas">${icon('chat')}${dmUnread ? `<span class="badge">${dmUnread}</span>` : ''}</button><div class="rail-sep"></div>`;
   for (const g of S.guilds.values()) {
     const n = unreadIn(g);
     const inVoice = engine.roomId && g.channels.some((c) => c.id === engine.roomId);
-    const live = g.channels.some((c) => (S.voice[c.id] || []).some((p) => p.screen));
-    html += `<button class="gtab ${S.view.g === g.id ? 'on' : ''} ${n ? 'unread' : ''}" data-g="${g.id}" title="${esc(g.name)}">
-      <span class="gchip">${g.icon ? `<img src="${esc(S.server + g.icon)}" alt="">` : esc(initials(g.name))}</span><span class="gname">${esc(g.name)}</span>
-      ${inVoice ? `<span class="gvoice" title="Você está numa sala deste bando">${icon('volume')}</span>` : live ? '<span class="gdot live" title="Tem live rolando"></span>' : n ? '<span class="gdot"></span>' : ''}
+    html += `<button class="guild-btn ${S.view.g === g.id ? 'on' : ''} ${n ? 'unread' : ''}" data-g="${g.id}" title="${esc(g.name)}">
+      ${g.icon ? `<img src="${esc(S.server + g.icon)}" alt="">` : esc(initials(g.name))}
+      ${inVoice ? `<span class="voice-dot">${icon('volume')}</span>` : ''}
     </button>`;
   }
-  html += `<button class="gtab add" data-add title="Criar ou entrar num bando">${icon('plus')}</button>`;
+  html += `<button class="guild-btn add" data-add title="Criar ou entrar num bando">${icon('plus')}</button>`;
   const rail = $('#rail');
   rail.innerHTML = html;
   $$('[data-g]', rail).forEach((b) => {
