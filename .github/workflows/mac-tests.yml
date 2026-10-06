@@ -1,0 +1,50 @@
+name: Mac tests
+
+# Runs the app on a real Mac against a local server: protected DMs between two apps, a 3-person
+# call with cameras, and the packaged Bando.app itself (the build that goes to friends).
+on:
+  workflow_dispatch:
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    env:
+      npm_config_yes: 'true'
+      WRANGLER_SEND_METRICS: 'false'
+      SERVER: http://localhost:8799
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Local server
+        run: |
+          cd web
+          nohup npx wrangler@4.103.0 dev --port 8799 --compatibility-date 2026-06-24 --persist-to /tmp/bando-ci > /tmp/wrangler.log 2>&1 &
+          for i in $(seq 1 90); do curl -sf http://localhost:8799/ > /dev/null && break; sleep 2; done
+          curl -sf http://localhost:8799/ > /dev/null && echo "server up"
+      - name: Protected DMs (two apps, new PC, password change)
+        run: npx electron test/e2e-dm.js
+      - name: Real app, from source
+        run: node test/smoke-app.mjs
+      - name: Build Bando.app (universal, no dmg)
+        run: npx electron-builder --mac dir --universal --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - name: Real app, packaged Bando.app
+        run: node test/smoke-app.mjs dist/mac-universal/Bando.app/Contents/MacOS/Bando
+      - name: Call with 3 people, cameras on at once
+        run: |
+          pkill -f "wrangler" || true; pkill -f workerd || true
+          CAM=1 VERBOSE=1 npx electron test/call-restart.js
+      - name: Call with 3 people, server restarts, one drops 35 s
+        run: npx electron test/call-restart.js
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mac-test-logs
+          path: /tmp/wrangler.log
+          retention-days: 5
