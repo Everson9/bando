@@ -177,6 +177,24 @@ export class Hub extends DurableObject {
     }
   }
 
+  // ---------- music ("Rádio do bando") ----------
+  // One shared queue per voice room. Every client plays the official YouTube embed itself, in sync
+  // with startedAt (server clock); nothing is re-streamed.
+  musicGet(roomId) {
+    const row = [...this.sql.exec('SELECT v FROM kv WHERE k = ?', 'music:' + roomId)][0];
+    return row ? JSON.parse(row.v) : { queue: [], current: null };
+  }
+  musicSet(roomId, st) {
+    if (!st.current && !st.queue.length) this.sql.exec('DELETE FROM kv WHERE k = ?', 'music:' + roomId);
+    else this.sql.exec('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', 'music:' + roomId, JSON.stringify(st));
+    this.toUsers(this.audience(roomId), 'music:update', { roomId, state: st, now: Date.now() });
+  }
+  musicNext(roomId, st) {
+    const next = st.queue.shift();
+    st.current = next ? { ...next, startedAt: Date.now() + 1500, pausedAt: null } : null;
+    this.musicSet(roomId, st);
+  }
+
   removeMember(g, userId) {
     g.members = g.members.filter((m) => m !== userId);
     if (g.roles) delete g.roles[userId];
@@ -329,6 +347,7 @@ export class Hub extends DurableObject {
 
   leftVoice(sid, roomId) {
     this.broadcastVoice(roomId);
+    if (!this.voiceList(roomId).length && this.musicGet(roomId).current) this.musicSet(roomId, { queue: [], current: null });
     for (const p of this.voiceList(roomId)) this.toSid(p.socketId, 'voice:peer-left', { socketId: sid });
   }
 
@@ -701,6 +720,63 @@ export class Hub extends DurableObject {
         const target = this.sockets().find((s) => s.att.sid === d.to);
         if (!target || target.att.voice?.roomId !== att.voice.roomId) return;
         this.send(target.ws, 'rtc:signal', { from: att.sid, data: d.data });
+      }),
+
+      'music:get': H(function ({ me, d }) {
+        if (!this.access(me.id, d.roomId)) return { ok: false };
+        return { ok: true, state: this.musicGet(d.roomId), now: Date.now() };
+      }),
+
+      'music:add': H(async function ({ att, me, d }) {
+        if (att.voice?.roomId !== d.roomId) return { ok: false, error: 'Entre na call pra pôr música' };
+        const url = String(d.url || '').trim();
+        const m = /(?:youtu\.be\/|youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/|live\/|embed\/))([\w-]{11})/.exec(url) || /^([\w-]{11})$/.exec(url);
+        if (!m) return { ok: false, error: 'Cole um link do YouTube' };
+        const id = m[1];
+        let title = 'Vídeo do YouTube', author = '';
+        try {
+          const r = await fetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent('https://www.youtube.com/watch?v=' + id)}`);
+          if (r.ok) { const j = await r.json(); title = String(j.title || title).slice(0, 120); author = String(j.author_name || '').slice(0, 60); }
+          else if (r.status === 401 || r.status === 403) return { ok: false, error: 'Esse vídeo não pode tocar fora do YouTube' };
+          else if (r.status === 404 || r.status === 400) return { ok: false, error: 'Vídeo não encontrado' };
+        } catch {}
+        const st = this.musicGet(d.roomId);
+        if (st.queue.length >= 50) return { ok: false, error: 'Fila cheia (50)' };
+        st.queue.push({ key: newId(), id, title, author, by: me.name });
+        if (!st.current) this.musicNext(d.roomId, st); else this.musicSet(d.roomId, st);
+        return { ok: true, title };
+      }),
+
+      'music:skip': H(function ({ att, d }) {
+        if (att.voice?.roomId !== d.roomId) return { ok: false, error: 'Só quem está na call' };
+        this.musicNext(d.roomId, this.musicGet(d.roomId));
+      }),
+
+      'music:ended': H(function ({ att, d }) {
+        if (att.voice?.roomId !== d.roomId) return;
+        const st = this.musicGet(d.roomId);
+        if (st.current?.key === d.key) this.musicNext(d.roomId, st); // first reporter wins
+      }),
+
+      'music:pause': H(function ({ att, d }) {
+        if (att.voice?.roomId !== d.roomId) return { ok: false, error: 'Só quem está na call' };
+        const st = this.musicGet(d.roomId);
+        if (!st.current) return;
+        if (d.on && st.current.pausedAt == null) st.current.pausedAt = Math.max(0, Date.now() - st.current.startedAt);
+        if (!d.on && st.current.pausedAt != null) { st.current.startedAt = Date.now() - st.current.pausedAt; st.current.pausedAt = null; }
+        this.musicSet(d.roomId, st);
+      }),
+
+      'music:remove': H(function ({ att, d }) {
+        if (att.voice?.roomId !== d.roomId) return { ok: false, error: 'Só quem está na call' };
+        const st = this.musicGet(d.roomId);
+        st.queue = st.queue.filter((x) => x.key !== d.key);
+        this.musicSet(d.roomId, st);
+      }),
+
+      'music:stop': H(function ({ att, d }) {
+        if (att.voice?.roomId !== d.roomId) return { ok: false, error: 'Só quem está na call' };
+        this.musicSet(d.roomId, { queue: [], current: null });
       }),
 
       ping: H(function () { return { ok: true, t: Date.now() }; }, true),

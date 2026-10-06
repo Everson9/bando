@@ -53,6 +53,10 @@ const P = {
   copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
   out: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
   max: '<path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M16 21h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>',
+  music: '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',
+  skip: '<path d="m5 4 10 8-10 8z"/><path d="M19 5v14"/>',
+  play: '<path d="m6 4 14 8-14 8z"/>',
+  pause: '<path d="M6 4h4v16H6zM14 4h4v16h-4z"/>',
   shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
   hammer: '<path d="m15 12-8.5 8.5a2.1 2.1 0 0 1-3-3L12 9M17.6 15 22 10.6M20 12.5l-6.5-6.5M9 6.5 13.5 2l7 7"/>',
   crown: '<path d="m2 6 4 11h12l4-11-6 5-4-7-4 7z"/>',
@@ -526,6 +530,7 @@ net.on('call:ring', ({ roomId, from }) => {
 });
 net.on('voice:kicked', async ({ reason }) => {
   await engine.leave();
+  stopMusic();
   S.serverMuted = false;
   sound.leave();
   if (reason) toast(reason, true);
@@ -701,6 +706,7 @@ function renderVoicePanel() {
       </div>
       <button class="icon-btn on" data-leave title="Desconectar">${icon('hang')}</button>
     </div>
+    ${music.state?.current ? `<div class="vp-music" title="${esc(music.state.current.title)}">${icon('music')}<span>${esc(music.state.current.title)}</span></div>` : ''}
     <div class="vp-actions">
       <button class="btn ${engine.cam ? 'active' : ''}" data-cam>${icon(engine.cam ? 'video' : 'videoOff')}Câmera</button>
       <button class="btn ${engine.screen ? 'active' : ''}" data-screen>${icon('screen')}${engine.screen ? 'Parar' : 'Tela'}</button>
@@ -736,6 +742,7 @@ function toggleDeafen() {
   engine.setDeafened(!engine.deafened);
   LS.set('muted', engine.muted); LS.set('deafened', engine.deafened);
   engine.deafened ? sound.deafen() : sound.undeafen();
+  musicVolume();
   mark('user', 'voicepanel', 'stage');
 }
 
@@ -744,6 +751,7 @@ async function joinVoice(roomId, { quiet } = {}) {
   try {
     await engine.join(roomId);
     if (!quiet) sound.join();
+    loadMusic(roomId);
     S.focusKey = null;
   } catch (e) {
     toast(e.message || 'Não deu pra entrar na call', true);
@@ -755,6 +763,7 @@ async function leaveVoice() {
   await engine.leave();
   sound.leave();
   S.focusKey = null;
+  stopMusic();
   mark('main', 'sidebar', 'voicepanel', 'rail', 'user');
 }
 function cameraError(e) {
@@ -1443,9 +1452,11 @@ function renderStage() {
     <button class="ctl ${engine.deafened ? 'off' : ''}" data-a="deaf" title="Áudio">${icon(engine.deafened ? 'headOff' : 'head')}</button>
     <button class="ctl ${engine.cam ? 'on' : ''}" data-a="cam" title="Câmera">${icon(engine.cam ? 'video' : 'videoOff')}</button>
     <button class="ctl ${engine.screen ? 'live' : ''}" data-a="screen" title="${engine.screen ? 'Parar transmissão' : 'Transmitir tela'}">${icon('screen')}</button>
+    <button class="ctl ${S.musicOpen ? 'on' : ''} ${music.state?.current ? 'playing' : ''}" data-a="music" title="Rádio do bando">${icon('music')}</button>
     <button class="ctl leave" data-a="leave" title="Sair da call">${icon('hang')}</button>`;
-  const acts = { mute: toggleMute, deaf: toggleDeafen, cam: toggleCamera, screen: toggleScreen, leave: leaveVoice };
+  const acts = { mute: toggleMute, deaf: toggleDeafen, cam: toggleCamera, screen: toggleScreen, leave: leaveVoice, music: () => { S.musicOpen = !S.musicOpen; renderStage(); } };
   $$('[data-a]', ctl).forEach((b) => (b.onclick = acts[b.dataset.a]));
+  renderMusicPanel(stage);
   layoutStage();
   updateSpeaking();
 }
@@ -1506,6 +1517,134 @@ function updateBadge() {
   let n = 0;
   for (const v of S.unread.values()) n += v;
   window.bando.badge(n);
+}
+
+// ---------- Rádio do bando ----------
+// Everyone in the call plays the official YouTube embed locally, synced to the server's clock.
+// The embed lives in a page on our server (the YouTube player refuses file:// pages).
+const music = { roomId: null, state: null, offset: 0, frame: null, loadedKey: null, t: 0, d: 0, ready: false, paused: null };
+function musicFrame() {
+  if (music.frame) return music.frame;
+  const f = document.createElement('iframe');
+  f.src = S.server + '/player.html';
+  f.allow = 'autoplay; encrypted-media';
+  f.className = 'music-frame';
+  f.title = 'Rádio do bando';
+  document.body.append(f);
+  music.frame = f;
+  return f;
+}
+const musicPost = (cmd) => music.frame?.contentWindow?.postMessage({ bando: true, ...cmd }, '*');
+const musicVolume = () => musicPost({ cmd: 'volume', v: engine.deafened ? 0 : LS.get('musicVolume', 40) });
+window.addEventListener('message', (e) => {
+  const m = e.data;
+  if (!m?.bandoPlayer || e.source !== music.frame?.contentWindow) return;
+  const cur = music.state?.current;
+  if (m.ev === 'ready') { music.ready = true; musicVolume(); music.loadedKey = null; syncMusic(); }
+  if (m.ev === 'time') { music.t = m.t; music.d = m.d; updateMusicProgress(); }
+  if ((m.ev === 'ended' || m.ev === 'error') && cur && m.id === cur.id) {
+    if (m.ev === 'error') toast(`"${cur.title}" não toca fora do YouTube, pulando`, true);
+    net.emit('music:ended', { roomId: music.roomId, key: cur.key });
+  }
+});
+net.on('music:update', ({ roomId, state, now }) => {
+  if (roomId !== engine.roomId) return;
+  music.offset = now - Date.now();
+  music.state = state;
+  syncMusic();
+  mark('stage', 'voicepanel');
+});
+async function loadMusic(roomId) {
+  music.roomId = roomId;
+  const r = await net.request('music:get', { roomId });
+  if (!r.ok || engine.roomId !== roomId) return;
+  music.offset = r.now - Date.now();
+  music.state = r.state;
+  syncMusic();
+  mark('stage', 'voicepanel');
+}
+function stopMusic() {
+  musicPost({ cmd: 'stop' });
+  Object.assign(music, { roomId: null, state: null, loadedKey: null, t: 0, d: 0, paused: null });
+  S.musicOpen = false;
+}
+function syncMusic() {
+  const cur = music.state?.current;
+  if (!cur || !engine.roomId) { if (music.loadedKey) musicPost({ cmd: 'stop' }); music.loadedKey = null; return; }
+  musicFrame();
+  if (!music.ready) return;
+  const paused = cur.pausedAt != null;
+  const at = Math.max(0, (paused ? cur.pausedAt : Date.now() + music.offset - cur.startedAt) / 1000);
+  if (music.loadedKey !== cur.key) {
+    music.loadedKey = cur.key;
+    music.paused = paused;
+    musicPost({ cmd: 'load', id: cur.id, start: at, playing: !paused });
+    musicVolume();
+    return;
+  }
+  if (paused !== music.paused) { music.paused = paused; musicPost(paused ? { cmd: 'pause' } : { cmd: 'play', at }); }
+  else if (!paused && Math.abs(music.t - at) > 2.5) musicPost({ cmd: 'seek', at });
+}
+const fmtClock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+function updateMusicProgress() {
+  const bar = $('.music-panel .music-bar i'), time = $('.music-panel [data-time]');
+  if (bar && music.d) bar.style.width = Math.min(100, (music.t / music.d) * 100) + '%';
+  if (time && music.d) time.textContent = `${fmtClock(music.t)} / ${fmtClock(music.d)}`;
+}
+function renderMusicPanel(stage) {
+  let panel = $('.music-panel', stage);
+  if (!S.musicOpen) { panel?.remove(); return; }
+  if (!panel) {
+    panel = document.createElement('aside');
+    panel.className = 'music-panel';
+    stage.append(panel);
+  }
+  const st = music.state || { queue: [], current: null };
+  const cur = st.current;
+  const paused = cur?.pausedAt != null;
+  const sig = JSON.stringify([cur?.key, paused, st.queue.map((q) => q.key)]);
+  if (panel.dataset.sig === sig) return;
+  panel.dataset.sig = sig;
+  const draft = $('[data-url]', panel)?.value || '';
+  panel.innerHTML = `
+    <div class="row between"><b class="music-title">${icon('music')}Rádio do bando</b><button class="icon-btn" data-mclose title="Fechar">${icon('x')}</button></div>
+    ${cur ? `
+      <div class="music-now">
+        <img src="https://i.ytimg.com/vi/${esc(cur.id)}/mqdefault.jpg" alt="">
+        <div><b>${esc(cur.title)}</b><small>${esc(cur.author || '')}${cur.author ? ' · ' : ''}pedido por ${esc(cur.by)}</small></div>
+      </div>
+      <div class="music-bar"><i></i></div>
+      <div class="row between"><small class="muted" data-time></small>
+        <div class="row" style="gap:4px">
+          <button class="icon-btn" data-mpause title="${paused ? 'Tocar' : 'Pausar'}">${icon(paused ? 'play' : 'pause')}</button>
+          <button class="icon-btn" data-mskip title="Pular">${icon('skip')}</button>
+          <button class="icon-btn" data-mstop title="Parar e limpar a fila">${icon('x')}</button>
+        </div>
+      </div>` : '<p class="muted">Nada tocando. Cole um link do YouTube aqui embaixo: todo mundo da call ouve junto.</p>'}
+    <form class="row" data-madd><input class="input" data-url placeholder="Link do YouTube" style="flex:1;min-width:0"><button class="btn primary">Pôr</button></form>
+    <label class="field"><span>Volume da música (só pra você)</span><input type="range" min="0" max="100" value="${LS.get('musicVolume', 40)}" data-mvol style="accent-color:var(--accent)"></label>
+    ${st.queue.length ? `<span class="label">Na fila — ${st.queue.length}</span><div class="music-queue">${st.queue.map((q, i) => `
+      <div class="music-q"><span>${i + 1}</span><div><b>${esc(q.title)}</b><small>${esc(q.by)}</small></div><button class="icon-btn" data-mrm="${esc(q.key)}" title="Tirar da fila">${icon('x')}</button></div>`).join('')}</div>` : ''}`;
+  $('[data-url]', panel).value = draft;
+  const room = engine.roomId;
+  const req = (ev, d = {}) => net.request(ev, { roomId: room, ...d }).then((r) => { if (r && r.ok === false && r.error) toast(r.error, true); return r; });
+  $('[data-mclose]', panel).onclick = () => { S.musicOpen = false; renderStage(); };
+  $('[data-madd]', panel).onsubmit = async (e) => {
+    e.preventDefault();
+    const inp = $('[data-url]', panel);
+    if (!inp.value.trim()) return;
+    const btn = $('button', e.target); btn.disabled = true;
+    const r = await req('music:add', { url: inp.value });
+    btn.disabled = false;
+    if (r.ok) { inp.value = ''; toast(`Na fila: ${r.title}`); }
+  };
+  $('[data-mvol]', panel).oninput = (e) => { LS.set('musicVolume', +e.target.value); musicVolume(); };
+  const b = (sel, fn) => { const el = $(sel, panel); if (el) el.onclick = fn; };
+  b('[data-mpause]', () => req('music:pause', { on: !paused }));
+  b('[data-mskip]', () => req('music:skip'));
+  b('[data-mstop]', () => req('music:stop'));
+  $$('[data-mrm]', panel).forEach((x) => (x.onclick = () => req('music:remove', { key: x.dataset.mrm })));
+  updateMusicProgress();
 }
 
 // ---------- members ----------
@@ -1979,7 +2118,7 @@ function tabPerf(body) {
   return () => clearInterval(t);
 }
 
-window.__bando = { engine, S };
+window.__bando = { engine, S, get music() { return music; } };
 document.body.classList.add('os-' + window.bando.platform);
 if (window.bando.platform === 'darwin') {
   for (const el of document.querySelectorAll('[title*="Ctrl+"]')) el.title = el.title.replace(/Ctrl\+/g, '⌘');

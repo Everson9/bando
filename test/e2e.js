@@ -112,6 +112,15 @@ app.whenReady().then(async () => {
   console.log('AUDIO B:', JSON.stringify(await js(B, audioDiag)));
   console.log('mic chain:', JSON.stringify(await js(A, `const e = window.__bando.engine; return { processed: !!e.mic?.release && e.mic.getAudioTracks()[0]?.label === '', wasmKB: Math.round((e.rnnoiseWasm?.byteLength || 0) / 1024), ctx: e.procCtx?.state, rate: e.procCtx?.sampleRate, noise: e.settings.noise, gate: e.settings.gate }`)));
 
+  // Rádio: A queues a video; both should be playing it in sync
+  await js(A, `document.querySelector('[data-a="music"]').click()`);
+  await wait(500);
+  await js(A, `document.querySelector('[data-url]').value = 'https://www.youtube.com/watch?v=jNQXAC9IVRw'; document.querySelector('[data-madd]').requestSubmit();`);
+  await wait(9000);
+  await shot(A, '05b-music.png');
+  const mus = `const m = window.__bando.music; return { title: m.state?.current?.title, ready: m.ready, t: Math.round(m.t * 10) / 10, d: Math.round(m.d) };`;
+  console.log('MUSIC A:', JSON.stringify(await js(A, mus)), 'B:', JSON.stringify(await js(B, mus)));
+  await js(A, `document.querySelector('[data-mstop]')?.click(); document.querySelector('[data-a="music"]').click();`);
   await js(B, `${click('[data-cam]')}`);
   await wait(2500);
   await shot(B, '06a-cam-picker.png');

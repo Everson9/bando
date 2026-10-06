@@ -14,6 +14,7 @@ app.commandLine.appendSwitch('enable-features', [
   'RtcHardwareVideoEncoding', 'MediaFoundationVideoEncodeAccelerator', 'PlatformH264Encoder',
 ].join(','));
 app.commandLine.appendSwitch('disable-features', 'HardwareMediaKeyHandling,MediaSessionService,SpareRendererForSitePerProcess,WebRtcScreenshareSwEncoding');
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required'); // radio player
 app.commandLine.appendSwitch('force-fieldtrials', 'WebRTC-Video-MinVideoBitrate/Enabled,br:1000kbps/');
 
 let win = null;

@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <title>Bando player</title>
+  <style>html, body { margin: 0; background: #000; overflow: hidden; } #p { width: 100vw; height: 100vh; }</style>
+</head>
+<body>
+  <div id="p"></div>
+  <script>
+    // Hosted YouTube player for the Bando app (the app runs from file://, which the YouTube embed
+    // rejects). The app drives it with postMessage: {cmd:'load', id, start, playing}, {cmd:'pause'},
+    // {cmd:'play', at}, {cmd:'seek', at}, {cmd:'volume', v}. It reports {ev:'ready'|'ended'|'error'|'time'}.
+    let player = null, ready = false, pending = null;
+    const say = (msg) => parent.postMessage({ bandoPlayer: true, ...msg }, '*');
+    const tag = document.createElement('script');
+    tag.src = 'https://www.youtube.com/iframe_api';
+    document.head.append(tag);
+    window.onYouTubeIframeAPIReady = () => {
+      player = new YT.Player('p', {
+        width: '100%', height: '100%',
+        playerVars: { autoplay: 1, controls: 0, disablekb: 1, modestbranding: 1, rel: 0, playsinline: 1 },
+        events: {
+          onReady: () => { ready = true; say({ ev: 'ready' }); if (pending) run(pending); pending = null; },
+          onStateChange: (e) => { if (e.data === YT.PlayerState.ENDED) say({ ev: 'ended', id: current }); },
+          onError: (e) => say({ ev: 'error', id: current, code: e.data }),
+        },
+      });
+    };
+    let current = null;
+    function run(m) {
+      if (!ready) { pending = m; return; }
+      if (m.cmd === 'load') {
+        current = m.id;
+        player.loadVideoById({ videoId: m.id, startSeconds: Math.max(0, m.start || 0) });
+        if (!m.playing) setTimeout(() => player.pauseVideo(), 300);
+      } else if (m.cmd === 'pause') player.pauseVideo();
+      else if (m.cmd === 'play') { if (m.at != null) player.seekTo(m.at, true); player.playVideo(); }
+      else if (m.cmd === 'seek') player.seekTo(m.at, true);
+      else if (m.cmd === 'volume') player.setVolume(Math.round(m.v));
+      else if (m.cmd === 'stop') { current = null; player.stopVideo(); }
+    }
+    window.addEventListener('message', (e) => { if (e.data && e.data.bando) run(e.data); });
+    setInterval(() => { if (ready && current) say({ ev: 'time', id: current, t: player.getCurrentTime() || 0, d: player.getDuration() || 0 }); }, 1000);
+  </script>
+</body>
+</html>
