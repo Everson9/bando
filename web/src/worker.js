@@ -368,6 +368,7 @@ export class Hub extends DurableObject {
     const key = newId() + '.' + ext;
     const body = await req.arrayBuffer();
     if (body.byteLength > MAX_UPLOAD) return json({ ok: false, error: 'Arquivo passa de 25 MB' }, 413);
+    if (used + body.byteLength > DAILY_UPLOAD) return json({ ok: false, error: 'Limite de envios de hoje atingido (500 MB). Amanhã libera.' }, 429);
     await this.env.FILES.put('u/' + key, body, { customMetadata: { owner: user.id, name } });
     this.sql.exec('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', qk, JSON.stringify({ day, bytes: used + body.byteLength }));
     return json({ ok: true, url: '/f/' + key, name, type: req.headers.get('content-type') || MIME[ext] || '', size: body.byteLength });

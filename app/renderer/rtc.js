@@ -169,7 +169,9 @@ function makeFramePipe(source, getPreset) {
   const refresh = setInterval(() => { if (!stopped && !lost && last && performance.now() - last > 500) { track.requestFrame(); last = performance.now(); } }, 250);
   return {
     track,
-    setSource(s) { reader?.cancel().catch(() => {}); reader = null; start(s); },
+    // No cancel() here: cancelling can end the old capture track, whose 'ended' handler stops the
+    // live. The old loop sees reader !== r and exits; switchScreen stops the old track itself.
+    setSource(s) { reader = null; start(s); },
     stop() { stopped = true; clearInterval(refresh); reader?.cancel().catch(() => {}); track.stop(); },
   };
 }
