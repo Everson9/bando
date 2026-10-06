@@ -1,6 +1,7 @@
 # STATE
 
-## Onde parei (2026-10-06 ~05h30)
+## Onde parei (2026-10-06 ~06h)
+- v0.2.8 (Win+Mac): bandeja (X esconde, clique direito → Sair), som do PC exclui o próprio app no Win11 (`loopbackWithoutChrome`; Win10 não suporta → aviso), sem filtros de voz no som da live, canvas resiste a perda de contexto, fallback sem som se a captura de áudio falhar (caminho Win11 não testado aqui).
 - v0.2.6 publicada (Windows; Mac via CI em Everson9/bando). Repo agora é **Everson9/bando** (privado); hxdgDES/bando arquivado. hxdgDES é colaborador (push) → `gh ... -R Everson9/bando` funciona com a conta ativa.
 - Servidor publicado com: fechamento correto do WebSocket, `/api/release` (aviso de versão nova, secret RELEASE_KEY + `scripts/.release-key` local), versão mínima 0.2.3, remoção de conexão duplicada na call.
 - Live: tela → canvas → H.264 na GPU (MediaFoundation) quando `mediaCapabilities.encodingInfo(webrtc).powerEfficient`; senão VP8 na CPU. Lab no PC do dono (jogo pesado): GPU ~53 fps vs CPU ~38 fps em 1080p. Continua mandando com a janela minimizada (watchdog).
