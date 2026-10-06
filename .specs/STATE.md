@@ -1,17 +1,14 @@
 # STATE
 
-## Onde parei (2026-10-06 ~02h)
-- v0.1.7 publicada (Windows; Mac sai via CI e `publicar.js --only=mac --version=X`).
-- Feito nesta leva: modo estável da live (piso/teto de bitrate por seção SDP, Mbps ajustável), câmera com picker (Iriun/DroidCam/OBS), sons por ação + animações, cargos (dono/admin/mod) + expulsar/banir do bando + tirar/silenciar/banir da call, Rádio do bando (fila YouTube sincronizada, player hospedado em web/public/player.html).
-- SFU Cloudflare ligado (secrets SFU_APP_ID/SFU_APP_TOKEN): live híbrida — 3 primeiros P2P, 4º+ via SFU. Testado (1920x1080 chega).
-- Pendente: TURN key (relay de voz pra NAT fechado) — dono criou só o SFU.
-- E-mail (Resend) parado até ter domínio; patch do servidor em .specs/planos/email-patch-servidor.py.
-- "Cano" GPU (MediaStreamTrackGenerator) deixa a live preta: desligado (settings.gpuLive).
+## Onde parei (2026-10-06 ~03h30)
+- v0.2.2 publicada no Windows; Mac v0.2.2 em build (CI) → publicar com `publicar.js --only=mac --version=0.2.2` se o job de fundo não terminou.
+- Últimas entregas: live em VP8 + piso de banda pro VP8 + prioridade fps/resolução; download retomável; instalador fecha o app à força + instância única; soundboard, emotes, figurinhas, seletor de emoji, reações livres; comandos / com autocomplete; Rádio com busca por nome, fila editável; TURN e SFU ligados.
+- Dono vai testar a live de novo com amigo (VP8). Se ainda cair: pedir o selo "limitado: CPU/internet" do quadrado do próprio sharer.
 
 ## Próximo passo
-1. TURN key → `wrangler secret put TURN_KEY_ID/TURN_KEY_TOKEN` em web/.
-2. Investigar GPU encode da tela sem o cano (ou consertar o cano).
-3. Domínio → ligar e-mail.
+1. Feedback da live em VP8 com jogo rodando.
+2. Domínio → ligar e-mail (patch pronto).
+3. Se CPU continuar limitando: módulo nativo de captura/encode na GPU (dias).
 
 ## Decisões
 - Electron (não Tauri): screen share + áudio do PC confiáveis no Windows; ~335 MB RAM ocioso (medido).
