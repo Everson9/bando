@@ -8,6 +8,8 @@ contextBridge.exposeInMainWorld('bando', {
   readAsset: (name) => ipcRenderer.invoke('asset:read', name),
   copy: (text) => ipcRenderer.invoke('clip:write', text),
   boost: (on) => ipcRenderer.send('perf:boost', !!on),
+  hotkeys: (on) => ipcRenderer.send('hotkeys', !!on),
+  onHotkey: (fn) => ipcRenderer.on('hotkey', (_, action) => fn(action)),
   audioExcludable: () => ipcRenderer.invoke('audio:excludable'),
   update: {
     state: () => ipcRenderer.invoke('update:state'),

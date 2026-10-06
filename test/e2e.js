@@ -34,6 +34,8 @@ ipcMain.handle('asset:read', async (_, name) => { const b = fs.readFileSync(path
 ipcMain.on('app:badge', () => {});
 ipcMain.handle('audio:excludable', () => false);
 ipcMain.on('perf:boost', () => {});
+const hotkeyLog = [];
+ipcMain.on('hotkeys', (e, on) => hotkeyLog.push(on));
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 function mk(name, x) {
@@ -112,8 +114,12 @@ app.whenReady().then(async () => {
   await shot(A, '05-call-avatars.png');
   const audioDiag = `const out=[]; for (const p of window.__bando.engine.peers.values()) { const st = await p.pc.getStats(); let inA=0, outA=0; st.forEach(s => { if (s.type==='inbound-rtp' && s.kind==='audio') inA += s.bytesReceived; if (s.type==='outbound-rtp' && s.kind==='audio') outA += s.bytesSent; }); out.push({ conn: p.pc.connectionState, sig: p.pc.signalingState, inAudioKB: Math.round(inA/1024), outAudioKB: Math.round(outA/1024), els: p.audioEls.size, paused: [...p.audioEls.values()].map(e=>e.paused), muted: [...p.audioEls.values()].map(e=>e.muted) }); } return out;`;
   const lr = `const p = [...window.__bando.engine.peers.values()][0]; const st = [...p.streams.values()].find(x => x.getAudioTracks().length); const ctx = new AudioContext(); const src = ctx.createMediaStreamSource(st); const sp = ctx.createChannelSplitter(2); src.connect(sp); const an = [0,1].map(i => { const a = ctx.createAnalyser(); a.fftSize = 2048; sp.connect(a, i); return a; }); const tot=[0,0]; for (let k=0;k<20;k++){ await new Promise(r=>setTimeout(r,100)); an.forEach((a,i)=>{ const b=new Float32Array(2048); a.getFloatTimeDomainData(b); let s=0; for (const v of b) s+=v*v; tot[i]+=Math.sqrt(s/2048); }); } ctx.close(); return { left: +(tot[0]/20).toFixed(4), right: +(tot[1]/20).toFixed(4), channels: st.getAudioTracks()[0].getSettings().channelCount };`;
+  console.log('HOTKEYS registered on join:', JSON.stringify(hotkeyLog));
+  A.webContents.send('hotkey', 'mute'); await wait(300);
+  console.log('HOTKEY mute -> A muted:', await js(A, 'return window.__bando.engine.muted'));
+  A.webContents.send('hotkey', 'mute'); await wait(300);
   console.log('B hears A (L/R):', JSON.stringify(await js(B, lr)));
-  const vol = `const e = window.__bando.engine; const p = [...e.peers.values()][0]; e.setUserVolume(p.userId, 0); const at0 = [...p.audioEls.values()].map(x => x.volume); e.setUserVolume(p.userId, 1); return { userId: !!p.userId, volumesAt0: at0 };`;
+  const vol = `const e = window.__bando.engine; const p = [...e.peers.values()][0]; e.setUserVolume(p.userId, 0); const at0 = [...p.audioEls.values()].map(x => x.volume); e.setUserVolume(p.userId, 1.6); const el = [...p.audioEls.values()][0]; const boost = { muted: el.muted, gain: el.boost?.gain.gain.value, ctx: e.playCtx?.state }; e.setUserVolume(p.userId, 1); return { userId: !!p.userId, volumesAt0: at0, boost, back: { muted: el.muted, vol: el.volume, boosted: !!el.boost } };`;
   console.log('VOLUME B->A:', JSON.stringify(await js(B, vol)), 'A->B:', JSON.stringify(await js(A, vol)));
   console.log('AUDIO A:', JSON.stringify(await js(A, audioDiag)));
   console.log('AUDIO B:', JSON.stringify(await js(B, audioDiag)));

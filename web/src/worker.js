@@ -10,6 +10,7 @@ const MEDIA_LIMITS = { sound: 60, emote: 120, sticker: 80 };
 // "update to keep using" screen. Clients report their version on login.
 const MIN_APP_VERSION = '0.2.3';
 const MAX_UPLOAD = 25 * 1024 * 1024;
+const DAILY_UPLOAD = 500 * 1024 * 1024;
 const PAGE = 60;
 const MIME = {
   png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
@@ -353,13 +354,22 @@ export class Hub extends DurableObject {
     const user = this.userByToken(req.headers.get('x-token'));
     if (!user) return json({ ok: false, error: 'login' }, 401);
     const size = +req.headers.get('content-length') || 0;
+    // No length = unknown size: refuse instead of buffering an unbounded body in the hub's memory.
+    if (!size) return json({ ok: false, error: 'Envio sem tamanho' }, 411);
     if (size > MAX_UPLOAD) return json({ ok: false, error: 'Arquivo passa de 25 MB' }, 413);
+    // Daily budget per account, so one person (or a leaked token) can't fill the file storage.
+    const day = Math.floor(Date.now() / 86400000);
+    const qk = 'quota:' + user.id;
+    const q = JSON.parse([...this.sql.exec('SELECT v FROM kv WHERE k = ?', qk)][0]?.v || 'null');
+    const used = q?.day === day ? q.bytes : 0;
+    if (used + size > DAILY_UPLOAD) return json({ ok: false, error: 'Limite de envios de hoje atingido (500 MB). Amanhã libera.' }, 429);
     const name = decodeURIComponent(req.headers.get('x-filename') || 'arquivo').replace(/[^\w.\- ]/g, '_').slice(0, 80);
     const ext = (name.includes('.') ? name.split('.').pop() : 'bin').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 6) || 'bin';
     const key = newId() + '.' + ext;
     const body = await req.arrayBuffer();
     if (body.byteLength > MAX_UPLOAD) return json({ ok: false, error: 'Arquivo passa de 25 MB' }, 413);
     await this.env.FILES.put('u/' + key, body, { customMetadata: { owner: user.id, name } });
+    this.sql.exec('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', qk, JSON.stringify({ day, bytes: used + body.byteLength }));
     return json({ ok: true, url: '/f/' + key, name, type: req.headers.get('content-type') || MIME[ext] || '', size: body.byteLength });
   }
 
@@ -692,7 +702,7 @@ export class Hub extends DurableObject {
 
       'msg:edit': H(function ({ me, d }) {
         const m = this.getMessage(String(d.messageId || ''));
-        if (!m || m.authorId !== me.id) return { ok: false, error: 'Não pode' };
+        if (!m || m.authorId !== me.id || !this.access(me.id, m.channelId)) return { ok: false, error: 'Não pode' };
         m.content = String(d.content || '').slice(0, 4000);
         m.edited = Date.now();
         this.putMessage(m);

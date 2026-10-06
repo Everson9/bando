@@ -458,11 +458,10 @@ export class VoiceEngine extends EventTarget {
         const el = new Audio();
         el.autoplay = true;
         el.srcObject = new MediaStream([at]);
-        el.muted = this.deafened;
-        el.volume = Math.max(0, Math.min(1, this.settings.streamVolumes?.[userId] ?? 1));
         if (this.settings.outputId) el.setSinkId?.(this.settings.outputId).catch(() => {});
         el.play().catch(() => {});
         entry.el = el;
+        this.#level(el, el.srcObject, this.settings.streamVolumes?.[userId] ?? 1);
       }
       entry.pending = false;
       this.#emit('change');
@@ -476,7 +475,7 @@ export class VoiceEngine extends EventTarget {
     const e = this.sfuStreams.get(streamId);
     if (!e) return;
     this.sfuStreams.delete(streamId);
-    if (e.el) e.el.srcObject = null;
+    if (e.el) { this.#level(e.el, null, 0); e.el.srcObject = null; }
     this.sfu?.close(e.mids);
     this.#emit('change');
   }
@@ -491,8 +490,8 @@ export class VoiceEngine extends EventTarget {
 
   setDeafened(v) {
     this.deafened = !!v;
-    for (const p of this.peers.values()) for (const el of p.audioEls.values()) el.muted = this.deafened;
-    for (const e of this.sfuStreams.values()) if (e.el) e.el.muted = this.deafened;
+    for (const p of this.peers.values()) this.#applyVolume(p);
+    for (const e of this.sfuStreams.values()) if (e.el) this.#level(e.el, e.el.srcObject, this.settings.streamVolumes?.[e.userId] ?? 1);
     this.mic?.getAudioTracks().forEach((t) => (t.enabled = !this.muted && !this.deafened));
     this.#pushState();
     this.#emit('change');
@@ -507,7 +506,7 @@ export class VoiceEngine extends EventTarget {
   setStreamVolume(userId, vol) {
     (this.settings.streamVolumes ||= {})[userId] = vol;
     for (const p of this.peers.values()) if (p.userId === userId) this.#applyVolume(p);
-    for (const e of this.sfuStreams.values()) if (e.el && e.userId === userId) e.el.volume = Math.max(0, Math.min(1, vol));
+    for (const e of this.sfuStreams.values()) if (e.el && e.userId === userId) this.#level(e.el, e.el.srcObject, vol);
   }
 
   markScreen(streamId) {
@@ -550,6 +549,42 @@ export class VoiceEngine extends EventTarget {
     this.settings.outputId = deviceId;
     for (const p of this.peers.values()) for (const el of p.audioEls.values()) el.setSinkId?.(deviceId || '').catch(() => {});
     for (const e of this.sfuStreams.values()) e.el?.setSinkId?.(deviceId || '').catch(() => {});
+    this.playCtx?.setSinkId?.(deviceId || '').catch(() => {});
+  }
+
+  // Friend volume 0–200%. Up to 100% the <audio> element does it; above, an <audio> can't amplify,
+  // so the stream goes through a GainNode and the element stays muted (Chromium only pulls remote
+  // WebRTC audio while an element is playing it, so the element is kept, just silent).
+  #level(el, stream, vol) {
+    const v = Math.max(0, Math.min(2, +vol || 0));
+    const unboost = () => { if (el.boost) { try { el.boost.src.disconnect(); el.boost.gain.disconnect(); } catch {} el.boost = null; } };
+    if (v <= 1 || !stream) {
+      unboost();
+      el.volume = Math.min(1, v);
+      el.muted = this.deafened;
+      return;
+    }
+    try {
+      if (!this.playCtx || this.playCtx.state === 'closed') {
+        this.playCtx = new AudioContext({ latencyHint: 'interactive' });
+        if (this.settings.outputId) this.playCtx.setSinkId?.(this.settings.outputId).catch(() => {});
+      }
+      if (this.playCtx.state === 'suspended') this.playCtx.resume().catch(() => {});
+      if (el.boost?.stream !== stream) {
+        unboost();
+        const src = this.playCtx.createMediaStreamSource(stream);
+        const gain = this.playCtx.createGain();
+        src.connect(gain).connect(this.playCtx.destination);
+        el.boost = { src, gain, stream };
+      }
+      el.boost.gain.gain.value = this.deafened ? 0 : v;
+      el.volume = 1;
+      el.muted = true;
+    } catch {
+      unboost();
+      el.volume = 1;
+      el.muted = this.deafened;
+    }
   }
 
   static makePreset(presetKey, mbps, priority) {
@@ -804,10 +839,9 @@ export class VoiceEngine extends EventTarget {
   }
 
   #applyVolume(p) {
-    if (!p.userId) return;
-    const mic = this.settings.volumes[p.userId] ?? 1;
-    const live = this.settings.streamVolumes?.[p.userId] ?? 1;
-    for (const [streamId, el] of p.audioEls) el.volume = Math.max(0, Math.min(1, this.screenIds.has(streamId) ? live : mic));
+    const mic = (p.userId && this.settings.volumes[p.userId]) ?? 1;
+    const live = (p.userId && this.settings.streamVolumes?.[p.userId]) ?? 1;
+    for (const [streamId, el] of p.audioEls) this.#level(el, el.srcObject, this.screenIds.has(streamId) ? live : mic);
   }
 
   // Remember who is behind each socket even before the peer exists: voice:update can arrive
@@ -916,7 +950,7 @@ export class VoiceEngine extends EventTarget {
     const p = this.peers.get(socketId);
     if (!p) return;
     clearTimeout(p.orphan);
-    for (const el of p.audioEls.values()) { el.srcObject = null; }
+    for (const el of p.audioEls.values()) { this.#level(el, null, 0); el.srcObject = null; }
     p.pc.close();
     this.peers.delete(socketId);
     this.meters.delete(socketId);

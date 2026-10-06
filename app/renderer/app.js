@@ -250,8 +250,8 @@ function menu(x, y, items) {
     if (it.range) {
       const wrap = document.createElement('div');
       wrap.className = 'menu-range';
-      wrap.innerHTML = `${esc(it.label)}<input type="range" min="0" max="100" value="${it.value}">`;
-      $('input', wrap).oninput = (e) => it.range(+e.target.value);
+      wrap.innerHTML = `<span>${esc(it.label)} <b>${it.value}%</b></span><input type="range" min="0" max="${it.max || 100}" step="5" value="${it.value}">`;
+      $('input', wrap).oninput = (e) => { $('b', wrap).textContent = e.target.value + '%'; it.range(+e.target.value); };
       menuEl.append(wrap);
       continue;
     }
@@ -275,6 +275,7 @@ document.addEventListener('keydown', (e) => {
     if (S.reply) { S.reply = null; renderComposerExtras(); }
   }
   const mod = e.ctrlKey || e.metaKey;
+  if (globalKeys) return; // the system-wide shortcut already handled it
   if (mod && e.shiftKey && e.key.toLowerCase() === 'm') { e.preventDefault(); toggleMute(); }
   if (mod && e.shiftKey && e.key.toLowerCase() === 'd') { e.preventDefault(); toggleDeafen(); }
 });
@@ -563,7 +564,16 @@ net.on('voice:kicked', async ({ reason }) => {
 });
 net.on('call:declined', ({ userId }) => toast(`${user(userId).name} recusou a chamada`));
 
-engine.addEventListener('change', () => mark('sidebar', 'rail', 'voicepanel', 'user', 'stage'));
+engine.addEventListener('change', () => { mark('sidebar', 'rail', 'voicepanel', 'user', 'stage'); syncGlobalKeys(); });
+// Ctrl+Shift+M / D also work with a game in focus, but only while in a call.
+let globalKeys = false;
+function syncGlobalKeys() {
+  const want = !!engine.roomId && LS.get('globalKeys', true) && !!window.bando.hotkeys;
+  if (want === globalKeys) return;
+  globalKeys = want;
+  window.bando.hotkeys?.(want);
+}
+window.bando.onHotkey?.((action) => { if (action === 'mute') toggleMute(); if (action === 'deafen') toggleDeafen(); });
 engine.addEventListener('speaking', () => updateSpeaking());
 engine.addEventListener('error', (e) => toast(e.detail, true));
 engine.addEventListener('device', (e) => {
@@ -1697,11 +1707,11 @@ function tileAction(act, t, e) {
   }
   if (act === 'svol') {
     const v = Math.round((engine.settings.streamVolumes?.[t.u.id] ?? 1) * 100);
-    return menu(e.clientX - 120, e.clientY - 70, [{ label: `Som da live de ${t.u.name}`, value: v, range: (x) => { engine.setStreamVolume(t.u.id, x / 100); saveVoiceSettings(); } }]);
+    return menu(e.clientX - 120, e.clientY - 70, [{ label: `Som da live de ${t.u.name}`, value: v, max: 200, range: (x) => { engine.setStreamVolume(t.u.id, x / 100); saveVoiceSettings(); } }]);
   }
   if (act === 'uvol') {
     const v = Math.round((engine.settings.volumes[t.u.id] ?? 1) * 100);
-    return menu(e.clientX - 120, e.clientY - 70, [{ label: `Voz de ${t.u.name}`, value: v, range: (x) => { engine.setUserVolume(t.u.id, x / 100); saveVoiceSettings(); } }]);
+    return menu(e.clientX - 120, e.clientY - 70, [{ label: `Voz de ${t.u.name}`, value: v, max: 200, range: (x) => { engine.setUserVolume(t.u.id, x / 100); saveVoiceSettings(); } }]);
   }
 }
 
@@ -2118,10 +2128,10 @@ function memberMenu(userId, x, y) {
   ];
   if (inMyCall) {
     const vol = Math.round((engine.settings.volumes[userId] ?? 1) * 100);
-    items.push('-', { label: `Voz de ${u.name}`, value: vol, range: (v) => { engine.setUserVolume(userId, v / 100); saveVoiceSettings(); } });
+    items.push('-', { label: `Voz de ${u.name}`, value: vol, max: 200, range: (v) => { engine.setUserVolume(userId, v / 100); saveVoiceSettings(); } });
     if ((S.voice[engine.roomId] || []).some((p) => p.userId === userId && p.screen)) {
       const sv = Math.round((engine.settings.streamVolumes?.[userId] ?? 1) * 100);
-      items.push({ label: `Som da live de ${u.name}`, value: sv, range: (v) => { engine.setStreamVolume(userId, v / 100); saveVoiceSettings(); } });
+      items.push({ label: `Som da live de ${u.name}`, value: sv, max: 200, range: (v) => { engine.setStreamVolume(userId, v / 100); saveVoiceSettings(); } });
     }
   }
   if (g && g.members.includes(userId)) items.push(...moderationItems(g, u));
@@ -2517,7 +2527,7 @@ function tabVoice(body) {
         <input type="range" min="0" max="100" step="5" value="${LS.get('sfxVolume', 60)}" data-sfx style="accent-color:var(--accent)">
         <small class="muted">Entrar e sair da call, mutar, câmera, live, mensagem. Em 0 fica tudo mudo.</small>
       </label>
-      <div><span class="label">Atalhos</span><p class="muted" style="margin:6px 0 0">${window.bando.platform === 'darwin' ? '⌘' : 'Ctrl'}+Shift+M muta · ${window.bando.platform === 'darwin' ? '⌘' : 'Ctrl'}+Shift+D ensurdece</p></div>`;
+      <div class="row between"><div><b>Atalhos dentro do jogo</b><br><small class="muted">${window.bando.platform === 'darwin' ? '⌘' : 'Ctrl'}+Shift+M muta · ${window.bando.platform === 'darwin' ? '⌘' : 'Ctrl'}+Shift+D ensurdece. Ligado: funcionam mesmo com o jogo na frente, só enquanto você está numa call.</small></div><button class="toggle ${LS.get('globalKeys', true) ? 'on' : ''}" data-gkeys aria-label="Atalhos dentro do jogo"></button></div>`;
     $('[data-in]', body).onchange = async (e) => { await engine.setInput(e.target.value); saveVoiceSettings(); if (testStream) startTest(); };
     $('[data-out]', body).onchange = (e) => { engine.setOutput(e.target.value); saveVoiceSettings(); };
     $('[data-cam-pick]', body).onclick = () => openCameraPicker(false);
@@ -2529,6 +2539,7 @@ function tabVoice(body) {
     $('[data-gate-db]', body).oninput = (e) => { $('[data-gate-val]', body).textContent = e.target.value + ' dB'; };
     $('[data-gate-db]', body).onchange = (e) => { s.gateDb = +e.target.value; applyMic(); };
     $('[data-test]', body).onclick = () => (testStream ? stopTest() : startTest());
+    $('[data-gkeys]', body).onclick = (e) => { LS.set('globalKeys', !LS.get('globalKeys', true)); e.currentTarget.classList.toggle('on', LS.get('globalKeys', true)); syncGlobalKeys(); };
     $('[data-autowatch]', body).onclick = (e) => { S.autoWatch = !S.autoWatch; LS.set('autoWatch', S.autoWatch); e.currentTarget.classList.toggle('on', S.autoWatch); };
   };
   const startTest = async () => {
