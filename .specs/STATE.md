@@ -1,5 +1,31 @@
 # STATE
 
+## 0.2.26 PUBLISHED (2026-10-07 ~20h47, owner authorized with 2 people in a call)
+- **Server 89625843:** deployed with `--var "SFU_TESTERS:zzsfu_*" --var "SFU_ENABLED:1"`. **SFU on for EVERYONE.** Every future deploy needs those two `--var`s, otherwise the SFU turns off.
+- **What's in it:**
+  - calls with 3+ people via the SFU (VP8), with automatic fallback to P2P;
+  - 1 TB brake (80% live 720p30 / 95% SFU off / 98% TURN cut, short TURN credentials from 95%, estimate caps);
+  - call reports in the panel (30 days);
+  - invisible mode;
+  - Electron 44.7.0;
+  - live PC sound with no call echo: Win11 via restrictOwnAudio, Win10 2004+ via native WASAPI process loopback (`loopback-capture`, `app/native-audio.js`);
+  - mic with AGC off in AI mode plus a compressor after RNNoise;
+  - "Atualizando o Bando…" card;
+  - round-3 fixes and the sticker file.
+- **Final battery:** 509 checks, 0 failures.
+- **Watch in the real call:**
+  - the 3+ switch to the SFU;
+  - the live with sound (no echo);
+  - mic loudness for people with a quiet mic (the compressor replaced the AGC);
+  - the brake in the panel. Without CF_API_TOKEN it relies on the 0.2.26 apps' estimate.
+- **Next batch (pend.js):**
+  - DeepFilterNet3 (measure spikes in Electron);
+  - Opus 64 kbps for the mic on the SFU;
+  - native audio without a fallback if the Windows audio service restarts;
+  - soundboard trim;
+  - CF token (owner).
+- **Benchmark:** `tools/voice-bench` + `voice-bench.yml` (manual, ~25 min on GitHub).
+
 ## 07/10 (owner awake): 0.2.25, calls with 3+ people via the SFU (off for friends)
 - **SFU fixed:** VP8 through Cloudflare works. Hardware H.264 doesn't (viewer decodes 0 frames, codecId undefined; remapping the PT didn't help). So the SFU leg uses VP8 and H.264 GPU stays for P2P.
 - **Calls with 3+ people via the SFU** (plan `.specs/planos/sfu-3mais.md` + design `sfu-3mais-design.md`). Mode per call, switching without a gap (worst 0.5 s), automatic fallback to P2P. Rides the existing `sfu` field of the voice state, with no server change.
