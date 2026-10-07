@@ -26,6 +26,9 @@ const LS = {
   set(k, v) { try { localStorage.setItem('bando.' + k, JSON.stringify(v)); } catch {} },
   del(k) { try { localStorage.removeItem('bando.' + k); } catch {} },
 };
+// Server address must be http(s): it's used for fetch() too, and a bad value would make
+// new WebSocket() throw at startup (boot loop with no way back to the login form).
+const okServer = (s) => { try { const u = new URL(s); return u.protocol === 'https:' || u.protocol === 'http:' ? s : null; } catch { return null; } };
 const fmtTime = (ts) => new Date(ts).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
 const fmtDate = (ts) => {
   const d = new Date(ts), now = new Date();
@@ -85,7 +88,7 @@ const icon = (n) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${P[n
 
 // ---------- state ----------
 const S = {
-  server: LS.get('server', DEFAULT_SERVER),
+  server: okServer(LS.get('server', DEFAULT_SERVER)) || DEFAULT_SERVER, // also rescues an already-saved bad value
   token: LS.get('token', null),
   me: null,
   users: new Map(),
@@ -386,6 +389,15 @@ net.on('connect', async () => {
   if (S.token) {
     const res = await net.request('auth:token', { token: S.token, v: window.bando.version });
     if (res.ok) { const first = !S.booted; applyBootstrap(res); if (first || !e2e.ready()) e2eStart(res); else S.keyBox = res.keyBox || S.keyBox; return; }
+    if (res.error !== 'sessao expirada') { // must match the worker's auth:token rejection text
+      // Transport drop / timeout / server hiccup, not a rejection: keep the token. If the socket is
+      // still open, force a reconnect so 'connect' retries auth (a closed one reconnects by itself).
+      setConn('reconectando…', true);
+      if (net.connected) setTimeout(() => { try { net.ws.close(); } catch {} }, 2000);
+      return;
+    }
+    // Real rejection: end the call before showing the login screen.
+    if (engine.roomId) await leaveVoice();
     S.token = null; LS.del('token');
   }
   showAuth();
@@ -423,6 +435,7 @@ $('#auth-form').onsubmit = async (e) => {
   const f = new FormData(e.target);
   const server = String(f.get('server') || '').trim().replace(/\/+$/, '') || DEFAULT_SERVER;
   if (server !== S.server) {
+    if (!okServer(server)) { $('#auth-error').textContent = 'Endereço do servidor inválido (use https://...)'; return; }
     LS.set('server', server);
     location.reload();
     return;
@@ -463,6 +476,10 @@ function applyBootstrap(res) {
   S.msgs.clear(); // refetch after reconnect so nothing is missed
   if (S.view.g !== 'home' && !S.guilds.has(S.view.g)) S.view = { g: 'home', c: null };
   if (S.view.g === 'home' && S.view.c && !S.dms.has(S.view.c)) S.view.c = null;
+  // S.msgs was just cleared: a chat that stays mounted (renderMain won't remount it) must reload,
+  // or it freezes and drops new messages until the user navigates away and back.
+  const c = S.view.c;
+  if (c && $('#messages') && (mainMode === 'text:' + c || mainMode?.startsWith('dm:' + c + ':'))) loadHistory(c);
   $('#auth').hidden = true;
   $('#app').hidden = false;
   S.booted = true;
@@ -524,7 +541,11 @@ net.on('dm:new', ({ dm, user: u }) => {
   mark('sidebar');
 });
 
-net.on('msg:new', async (m) => {
+// Message events decrypt asynchronously: run them one at a time so they apply in arrival order
+// (otherwise a later message can land first, or an edit can beat its own msg:new and be lost).
+let msgQ = Promise.resolve();
+const inOrder = (fn) => (d) => { msgQ = msgQ.then(() => fn(d)).catch((e) => console.error('msg event', e)); };
+net.on('msg:new', inOrder(async (m) => {
   await openMsg(m);
   const st = S.msgs.get(m.channelId);
   if (st?.loaded && !st.list.some((x) => x.id === m.id)) {
@@ -550,8 +571,8 @@ net.on('msg:new', async (m) => {
     }
   }
   mark('rail', 'sidebar');
-});
-net.on('msg:update', async (m) => {
+}));
+net.on('msg:update', inOrder(async (m) => {
   await openMsg(m);
   const st = S.msgs.get(m.channelId);
   if (!st?.loaded) return;
@@ -559,13 +580,13 @@ net.on('msg:update', async (m) => {
   if (i < 0) return;
   st.list[i] = m;
   if (S.view.c === m.channelId) replaceMessage(m);
-});
-net.on('msg:delete', ({ channelId, messageId }) => {
+}));
+net.on('msg:delete', inOrder(({ channelId, messageId }) => {
   const st = S.msgs.get(channelId);
   if (!st?.loaded) return;
   st.list = st.list.filter((x) => x.id !== messageId);
   if (S.view.c === channelId) renderMessages({ keepScroll: true });
-});
+}));
 net.on('typing', ({ channelId, userId }) => {
   if (!S.typing.has(channelId)) S.typing.set(channelId, new Map());
   const t = S.typing.get(channelId);
@@ -696,7 +717,9 @@ net.on('call:ring', ({ roomId, from }) => {
       </div>
     </div>`, { onClose: () => stop() });
   m.el.classList.add('ring-card');
-  const stop = () => { clearInterval(timer); clearTimeout(auto); if (ringing?.roomId === roomId) ringing = null; m.close(); };
+  // Idempotent: m.close() fires onClose, which calls stop() again.
+  let stopped = false;
+  const stop = () => { if (stopped) return; stopped = true; clearInterval(timer); clearTimeout(auto); if (ringing?.roomId === roomId) ringing = null; m.close(); };
   const auto = setTimeout(stop, 30000);
   ringing = { roomId, stop };
   $('[data-yes]', m.el).onclick = () => { stop(); go('home', roomId); joinVoice(roomId); };
@@ -858,11 +881,15 @@ engine.addEventListener('device', (e) => {
 
 // Latency readout only while in a call: idle pings would keep the server's Durable Object awake
 // (no hibernation) and eat the free-tier request quota for nothing.
+let pinging = false; // one ping at a time: a stalled link must not pile them up
 setInterval(async () => {
-  if (!net.connected || !S.me || !engine.roomId) return;
-  const t0 = performance.now();
-  const r = await net.request('ping');
-  if (r.ok) { S.ping = Math.round(performance.now() - t0); if (engine.roomId) mark('voicepanel'); }
+  if (pinging || !net.connected || !S.me || !engine.roomId) return;
+  pinging = true;
+  try {
+    const t0 = performance.now();
+    const r = await net.request('ping');
+    if (r.ok) { S.ping = Math.round(performance.now() - t0); if (engine.roomId) mark('voicepanel'); }
+  } finally { pinging = false; }
 }, 5000);
 
 window.addEventListener('focus', () => {
@@ -1108,12 +1135,16 @@ function toggleDeafen() {
 
 async function joinVoice(roomId, { quiet } = {}) {
   if (engine.roomId === roomId) return;
+  if (engine.roomId) stopMusic(); // switching rooms: the old room's radio must not keep playing
+  // A moderator mute belongs to the old room; if the new room still has it, voice:update re-sets it.
+  S.serverMuted = false;
   try {
     await engine.join(roomId);
     if (!quiet) sound.join();
     loadMusic(roomId);
     S.focusKey = null;
   } catch (e) {
+    if (!engine.roomId) stopMusic(); // join failed after leaving the old room
     toast(e.message || 'Não deu pra entrar na call', true);
   }
   mark('main', 'sidebar', 'voicepanel', 'rail', 'user');
@@ -1122,6 +1153,7 @@ async function leaveVoice() {
   if (!engine.roomId) return;
   await engine.leave();
   S.screenBy.clear();
+  S.serverMuted = false; // same as voice:kicked: a moderator mute doesn't follow you out of the call
   sound.leave();
   S.focusKey = null;
   stopMusic();
@@ -1142,15 +1174,21 @@ async function toggleCamera() {
   try { cams = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput'); } catch {}
   const saved = engine.settings.camId;
   if (!saved || !cams.some((c) => c.deviceId === saved)) return openCameraPicker(true);
+  if (camOpening) return; // a second click while the device opens would stack a second stream
+  camOpening = true;
   try { await engine.startCamera(saved); sound.cam(); }
   catch (e) { toast(cameraError(e), true); openCameraPicker(true); }
+  finally { camOpening = false; }
 }
+let camOpening = false;
 
 // Camera picker with live preview. Lists every camera Windows/macOS sees, including phone apps
 // (Iriun, DroidCam, Camo) and OBS Virtual Camera; refreshes when one is plugged in or started.
 async function openCameraPicker(turnOn) {
-  let preview = null, chosen = engine.settings.camId || '';
-  const stopPreview = () => { preview?.getTracks().forEach((t) => t.stop()); preview = null; };
+  // gen invalidates opens still in flight (closing the picker or picking another camera), so a
+  // late stream is stopped instead of staying alive on a detached <video>.
+  let preview = null, chosen = engine.settings.camId || '', closed = false, gen = 0;
+  const stopPreview = () => { gen++; preview?.getTracks().forEach((t) => t.stop()); preview = null; };
   const m = modal(`
     <div class="modal-head"><h2>Câmera</h2><p>Escolha a câmera. App de celular (Iriun, DroidCam) aparece aqui quando está aberto no PC e no celular.</p></div>
     <div class="modal-body">
@@ -1159,18 +1197,25 @@ async function openCameraPicker(turnOn) {
       <button class="btn ghost" data-refresh style="align-self:flex-start">Procurar câmeras de novo</button>
     </div>
     <div class="modal-foot"><button class="btn ghost" data-x>Cancelar</button><button class="btn primary" data-go>${icon('video')}${turnOn ? 'Ligar câmera' : 'Usar esta'}</button></div>`,
-  { onClose: () => { stopPreview(); navigator.mediaDevices.removeEventListener('devicechange', refresh); } });
+  { onClose: () => { closed = true; stopPreview(); navigator.mediaDevices.removeEventListener('devicechange', refresh); } });
   const video = $('video', m.el), msg = $('[data-cam-msg]', m.el), list = $('[data-cams]', m.el);
   const show = async () => {
     stopPreview();
+    const my = gen;
     msg.textContent = 'Abrindo…'; msg.hidden = false; video.srcObject = null;
     try {
-      preview = await VoiceEngine.openCamera(chosen);
+      const s = await VoiceEngine.openCamera(chosen);
+      if (closed || my !== gen) { s.getTracks().forEach((t) => t.stop()); return; }
+      preview = s;
       video.srcObject = preview;
       msg.hidden = true;
       const label = preview.getVideoTracks()[0]?.label;
-      if (!chosen && label) { const all = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput'); chosen = all.find((d) => d.label === label)?.deviceId || ''; draw(all); }
-    } catch (e) { msg.textContent = cameraError(e); }
+      if (!chosen && label) {
+        const all = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
+        if (closed || my !== gen) return;
+        chosen = all.find((d) => d.label === label)?.deviceId || ''; draw(all);
+      }
+    } catch (e) { if (!closed && my === gen) msg.textContent = cameraError(e); }
   };
   const draw = (cams) => {
     list.innerHTML = cams.length
@@ -1452,7 +1497,13 @@ async function openMsg(m) {
   if (!e2e.ready()) { Object.assign(m, { locked: true, content: '', attachments: [] }); return m; }
   try {
     const body = await e2e.open(m.channelId, m.enc, m.authorId === S.me.id);
-    Object.assign(m, { content: String(body.content || ''), attachments: Array.isArray(body.attachments) ? body.attachments : [], opened: true, locked: false, broken: false });
+    // The shown author comes from the server's plain envelope, not the ciphertext: flag (don't
+    // reject, old keys still read) a message whose keys aren't this DM's current pair.
+    const dm = S.dms.get(m.channelId), mine = m.authorId === S.me.id;
+    const other = dm ? dmOther(dm)?.pub : null;
+    const sender = mine ? e2e.myPub() : other, recip = mine ? other : e2e.myPub();
+    const keyMismatch = !!dm && (!!sender && !!recip && (m.enc.from !== sender || m.enc.to !== recip));
+    Object.assign(m, { content: String(body.content || ''), attachments: Array.isArray(body.attachments) ? body.attachments : [], opened: true, locked: false, broken: false, keyMismatch });
   } catch { Object.assign(m, { broken: true, locked: false, content: '', attachments: [] }); }
   return m;
 }
@@ -1470,8 +1521,23 @@ function hydrateSealed(el) {
         .then((pt) => URL.createObjectURL(new Blob([pt], { type: mime || 'application/octet-stream' }))));
       sealedFiles.get(url).catch(() => sealedFiles.delete(url));
     }
-    sealedFiles.get(url).then((src) => { if (n.tagName === 'A') n.href = src; else n.src = src; })
+    sealedTouch(url).then((src) => { if (n.tagName === 'A') n.href = src; else n.src = src; })
       .catch(() => { n.classList.add('sealed-bad'); n.title = 'Não deu pra abrir o anexo'; });
+  }
+  sealedTrim();
+}
+// Decrypted attachments are blob URLs held in memory: keep only the most recent ones (LRU).
+const SEALED_MAX = 40;
+function sealedTouch(url) { const p = sealedFiles.get(url); sealedFiles.delete(url); sealedFiles.set(url, p); return p; }
+function sealedTrim() {
+  for (const [url, p] of sealedFiles) {
+    if (sealedFiles.size <= SEALED_MAX) break;
+    sealedFiles.delete(url);
+    p.then((src) => {
+      // Still on screen? Keep it: an element pointing at a revoked URL breaks on re-layout/seek.
+      if ([...document.querySelectorAll('img,video,audio,a')].some((n) => n.src === src || n.href === src)) return;
+      URL.revokeObjectURL(src);
+    }).catch(() => {});
   }
 }
 
@@ -1492,7 +1558,8 @@ async function e2eUnlock(password) {
     const r = await net.request('e2e:setup', made);
     if (r.ok) { S.me = r.me; S.users.set(r.me.id, r.me); S.keyBox = made.box; }
     else if (r.box) { S.keyBox = r.box; await e2e.unlock(S.me.id, password, r.box); } // another PC set it up first
-    else { e2e.lock(); throw new Error(r.error || 'Não deu pra ativar'); }
+    // Drop the unregistered key too, so the next start doesn't trust a key the server never got.
+    else { e2e.lock(); await e2e.forgetLocal(S.me.id); throw new Error(r.error || 'Não deu pra ativar'); }
   }
   reopenSealed();
 }
@@ -1578,6 +1645,7 @@ function messageHTML(m, prev) {
       ${m.sticker ? `<img class="sticker" src="${esc(S.server + m.sticker.url)}" alt="${esc(m.sticker.name)}" title="${esc(m.sticker.name)}">` : ''}
       ${m.locked ? `<div class="body sealed-note" data-unlock>${icon('lock')}Mensagem protegida. Clique pra digitar sua senha e ler.</div>` : ''}
       ${m.broken ? `<div class="body sealed-note">${icon('lock')}Não deu pra abrir esta mensagem.</div>` : ''}
+      ${m.keyMismatch ? `<div class="body sealed-note">${icon('lock')}Chave diferente da atual — confira o código de segurança.</div>` : ''}
       ${attachmentsHTML(m.attachments, m)}
       ${reactions.length ? `<div class="reactions">${reactions.map(([e, ids]) => `<button class="reaction ${ids.includes(S.me.id) ? 'mine' : ''}" data-react="${esc(e)}" title="${esc(ids.map((i) => user(i).name).join(', '))}">${reactionFace(e, g)} ${ids.length}</button>`).join('')}</div>` : ''}
     </div>
@@ -1810,21 +1878,29 @@ async function sendMessage(channelId) {
   if (cmd) { ta.value = ''; ta.style.height = 'auto'; hideCmdPop(); return runCommand(cmd, channelId); }
   if (/^\/\S/.test(content) && !attachments.length) { ta.value = ''; return botSay(`Não conheço <b>${esc(content.split(/\s/)[0])}</b>. Digite <b>/ajuda</b> pra ver os comandos.`); }
   ta.value = ''; ta.style.height = 'auto';
-  S.pending.forEach((p) => p.preview && URL.revokeObjectURL(p.preview));
+  // Keep the attachments until the server confirms: a failed send gives them back (no re-upload).
+  const kept = S.pending, keptReply = S.reply;
+  const revoke = () => kept.forEach((p) => p.preview && URL.revokeObjectURL(p.preview));
   S.pending = []; S.reply = null;
   renderComposerExtras();
+  const restore = () => {
+    ta.value = content;
+    // Only into the same chat, and never over files attached in the meantime.
+    if (S.view.c === channelId && !S.pending.length) { S.pending = kept; S.reply = keptReply; renderComposerExtras(); } else revoke();
+  };
   const pub = sealTarget(channelId);
   let payload = { channelId, content, attachments, replyTo };
-  if (attachments.some((a) => a.iv) && !pub) { toast('O anexo foi protegido pra outra conversa. Anexe de novo.', true); ta.value = content; return; }
+  // Files sealed for another chat would fail again: give back only the text.
+  if (attachments.some((a) => a.iv) && !pub) { toast('O anexo foi protegido pra outra conversa. Anexe de novo.', true); revoke(); ta.value = content; return; }
   if (pub) {
     try {
       // The server keeps only the sealed text and an anonymous list of the files (to delete them later).
       const enc = await e2e.seal(channelId, pub, { content, attachments });
       payload = { channelId, enc, replyTo, attachments: attachments.map((a) => ({ url: a.url, name: 'arquivo', type: 'application/octet-stream', size: a.size })) };
-    } catch { toast('Não deu pra proteger a mensagem', true); ta.value = content; return; }
+    } catch { toast('Não deu pra proteger a mensagem', true); restore(); return; }
   }
   const r = await net.request('msg:send', payload);
-  if (!r.ok) { toast(r.error || 'Não enviou', true); ta.value = content; }
+  if (!r.ok) { toast(r.error || 'Não enviou', true); restore(); } else revoke();
 }
 
 // ---------- bando media: emoji picker, emotes, stickers, soundboard ----------
@@ -2558,7 +2634,9 @@ async function loadMusic(roomId) {
   syncMusic();
   mark('stage', 'voicepanel');
 }
+let musicIdleTimer = null; // drops the idle player frame after a while (see syncMusic)
 function stopMusic() {
+  clearTimeout(musicIdleTimer); musicIdleTimer = null;
   musicPost({ cmd: 'stop' });
   // The YouTube player page stays loaded (100-200 MB) unless removed; the next song reloads it.
   music.frame?.remove();
@@ -2569,7 +2647,18 @@ function stopMusic() {
 }
 function syncMusic() {
   const cur = music.state?.current;
-  if (!cur || !engine.roomId) { if (music.loadedKey) musicPost({ cmd: 'stop' }); music.loadedKey = null; return; }
+  if (!cur || !engine.roomId) {
+    if (music.loadedKey) musicPost({ cmd: 'stop' });
+    music.loadedKey = null;
+    // Queue ended: free the 100-200 MB player page after 30 s idle (a quick next song keeps it).
+    if (music.frame && !musicIdleTimer) musicIdleTimer = setTimeout(() => {
+      musicIdleTimer = null;
+      if (music.state?.current) return;
+      music.frame?.remove(); music.frame = null; music.ready = false; music.loadedKey = null;
+    }, 30000);
+    return;
+  }
+  clearTimeout(musicIdleTimer); musicIdleTimer = null;
   musicFrame();
   if (!music.ready) return;
   const paused = cur.pausedAt != null;
@@ -3198,7 +3287,7 @@ function tabAccount(body) {
 }
 
 function tabVoice(body) {
-  let testStream = null, timer = null, recording = false, alive = true, autoRec = false;
+  let testStream = null, timer = null, recording = false, alive = true, autoRec = false, testSeq = 0;
   const s = engine.settings;
   const darwin = window.bando.platform === 'darwin';
   const sys = darwin ? 'Igual ao sistema' : 'Igual ao Windows';
@@ -3313,10 +3402,15 @@ function tabVoice(body) {
     if (err) toast(err, true);
     if (alive) render();
   };
+  const releaseMic = (st) => { st?.release ? st.release() : st?.getTracks().forEach((t) => t.stop()); };
   const startTest = async () => {
     stopTest();
+    const my = ++testSeq;
     try {
-      testStream = await engine.testMic();
+      const st = await engine.testMic();
+      // Stopped (or tab closed) while the mic was opening: release it instead of metering forever.
+      if (my !== testSeq || !alive) { releaseMic(st); return; }
+      testStream = st;
       const ctx = new AudioContext();
       const an = ctx.createAnalyser(); an.fftSize = 512;
       ctx.createMediaStreamSource(testStream).connect(an);
@@ -3331,11 +3425,12 @@ function tabVoice(body) {
       const b = $('[data-test]', body); if (b) b.textContent = 'Parar';
       // Device names only show after the first mic access: redraw once to get them.
       render.labelsLoaded || (render.labelsLoaded = true, render());
-    } catch { toast('Sem acesso ao microfone', true); }
+    } catch { if (my === testSeq && alive) toast('Sem acesso ao microfone', true); }
   };
   const stopTest = () => {
-    clearInterval(timer);
-    testStream?.release ? testStream.release() : testStream?.getTracks().forEach((t) => t.stop());
+    testSeq++; // invalidates a startTest still waiting on testMic
+    clearInterval(timer); timer = null;
+    releaseMic(testStream);
     testStream?.ctx?.close();
     testStream = null;
     const b = $('[data-test]', body); if (b) b.textContent = 'Testar';

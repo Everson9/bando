@@ -1,5 +1,6 @@
 // Tiny WebSocket client with socket.io-like API: on(event), emit(event, data, ack).
 // Reconnects with backoff; emits 'connect' (after server hello) and 'disconnect'.
+const ACK_TIMEOUT = 30000;
 export class Net {
   constructor(base) {
     this.base = base.replace(/\/+$/, '');
@@ -21,9 +22,9 @@ export class Net {
       let m;
       try { m = JSON.parse(e.data); } catch { return; }
       if (m.t === 'ack') {
-        const cb = this.acks.get(m.d.a);
+        const e = this.acks.get(m.d.a);
         this.acks.delete(m.d.a);
-        cb?.(m.d.d);
+        if (e) { clearTimeout(e.timer); e.cb(m.d.d); }
       } else if (m.t === 'hello') {
         this.id = m.d.socketId;
         this.connected = true;
@@ -39,7 +40,7 @@ export class Net {
     ws.onclose = () => {
       const was = this.connected;
       this.connected = false;
-      for (const cb of this.acks.values()) cb({ ok: false, error: 'sem conexão' });
+      for (const e of this.acks.values()) { clearTimeout(e.timer); e.cb({ ok: false, error: 'sem conexão' }); }
       this.acks.clear();
       if (was) this.#fire('disconnect');
       if (this.closedByUser) return;
@@ -59,7 +60,13 @@ export class Net {
   emit(t, d = {}, cb) {
     if (!this.connected || this.ws.readyState !== 1) { cb?.({ ok: false, error: 'sem conexão' }); return; }
     const msg = { t, d };
-    if (cb) { msg.a = ++this.seq; this.acks.set(msg.a, cb); }
+    if (cb) {
+      // An open socket whose answer never comes must not leave the caller waiting forever.
+      // Generous on purpose (music:add resolves playlists): only a truly dead link hits it.
+      const a = (msg.a = ++this.seq);
+      const timer = setTimeout(() => { if (this.acks.delete(a)) cb({ ok: false, error: 'sem resposta' }); }, ACK_TIMEOUT);
+      this.acks.set(a, { cb, timer });
+    }
     this.ws.send(JSON.stringify(msg));
   }
 
