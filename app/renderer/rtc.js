@@ -1272,7 +1272,8 @@ export class VoiceEngine extends EventTarget {
       // does piles up another <audio> + boost nodes until they disconnect. screenIds/unwatched are
       // the app's (from voice state). The mic's metered stream is left alone.
       stream.onremovetrack = () => {
-        if (!stream.getTracks().length && p.streams.get(stream.id) === stream && p.meterStream !== stream.id) {
+        // Not for a live we only stopped watching (its tracks also go away): "Assistir" needs them back.
+        if (!stream.getTracks().length && p.streams.get(stream.id) === stream && p.meterStream !== stream.id && !this.unwatched.has(stream.id)) {
           const el = p.audioEls.get(stream.id);
           if (el) { this.#level(el, null, 0); el.srcObject = null; p.audioEls.delete(stream.id); }
           p.streams.delete(stream.id);

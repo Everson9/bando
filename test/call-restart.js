@@ -102,6 +102,7 @@ const DIAG = `const e = window.__bando.engine; const out = [];
 
 app.whenReady().then(async () => {
   stopServer();
+  require('fs').rmSync(PERSIST, { recursive: true, force: true }); // persisted sign-up caps from older runs
   await startServer();
   const sfx = Date.now().toString(36).slice(-5);
   const W = [mk('Ana', 0), mk('Beto', 460), mk('Caio', 920)];

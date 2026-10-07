@@ -897,7 +897,7 @@ export class Hub extends DurableObject {
         const kUser = 'fail:' + tag + '|' + username;
         if (!bump('ip:' + tag, 20) || !bump(kUser, 5)) return { ok: false, error: 'Muitas tentativas. Espera 1 minuto.' };
         const u = Object.values(this.users).find((x) => x.username === username);
-        if (!u) return { ok: false, error: 'Usuário ou senha errados' };
+        if (!u || this.deleting?.has(u.id)) return { ok: false, error: 'Usuário ou senha errados' };
         const ok = await this.checkSecret(u, d);
         if (ok === 'need-password') return { ok: false, needPassword: true };
         if (!ok) return { ok: false, error: 'Usuário ou senha errados' };

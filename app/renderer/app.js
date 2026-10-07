@@ -393,7 +393,7 @@ net.on('connect', async () => {
       // Transport drop / timeout / server hiccup, not a rejection: keep the token. If the socket is
       // still open, force a reconnect so 'connect' retries auth (a closed one reconnects by itself).
       setConn('reconectando…', true);
-      if (net.connected) setTimeout(() => { try { net.ws.close(); } catch {} }, 2000);
+      if (net.connected) { const ws = net.ws; setTimeout(() => { if (net.ws === ws) try { ws.close(); } catch {} }, 2000); }
       return;
     }
     // Real rejection: end the call before showing the login screen.
@@ -1518,26 +1518,28 @@ function hydrateSealed(el) {
       sealedFiles.set(url, fetch(S.server + url)
         .then((r) => { if (!r.ok) throw new Error('arquivo'); return r.arrayBuffer(); })
         .then((b) => e2e.openFile(dmId, pub, iv, b))
-        .then((pt) => URL.createObjectURL(new Blob([pt], { type: mime || 'application/octet-stream' }))));
+        .then((pt) => { const u = URL.createObjectURL(new Blob([pt], { type: mime || 'application/octet-stream' })); sealedSrc.set(url, u); return u; }));
       sealedFiles.get(url).catch(() => sealedFiles.delete(url));
     }
     sealedTouch(url).then((src) => { if (n.tagName === 'A') n.href = src; else n.src = src; })
       .catch(() => { n.classList.add('sealed-bad'); n.title = 'Não deu pra abrir o anexo'; });
   }
-  sealedTrim();
+  setTimeout(sealedTrim, 0); // after this pass has set the src values
 }
 // Decrypted attachments are blob URLs held in memory: keep only the most recent ones (LRU).
 const SEALED_MAX = 40;
 function sealedTouch(url) { const p = sealedFiles.get(url); sealedFiles.delete(url); sealedFiles.set(url, p); return p; }
+// Only files no longer on screen (and already opened) leave the cache: dropping one still shown
+// made every re-render download and decrypt it again, and its old URL could never be revoked.
+const sealedSrc = new Map(); // url -> object URL once opened
 function sealedTrim() {
-  for (const [url, p] of sealedFiles) {
+  if (sealedFiles.size <= SEALED_MAX) return;
+  const used = new Set([...document.querySelectorAll('img,video,audio,a')].map((n) => n.src || n.href));
+  for (const url of [...sealedFiles.keys()]) {
     if (sealedFiles.size <= SEALED_MAX) break;
-    sealedFiles.delete(url);
-    p.then((src) => {
-      // Still on screen? Keep it: an element pointing at a revoked URL breaks on re-layout/seek.
-      if ([...document.querySelectorAll('img,video,audio,a')].some((n) => n.src === src || n.href === src)) return;
-      URL.revokeObjectURL(src);
-    }).catch(() => {});
+    const src = sealedSrc.get(url);
+    if (!src || used.has(src)) continue; // still opening, or on screen
+    sealedFiles.delete(url); sealedSrc.delete(url); URL.revokeObjectURL(src);
   }
 }
 
