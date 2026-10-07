@@ -2,25 +2,13 @@
 // talks to the hosted Bando server (Cloudflare), see web/.
 const { app, BrowserWindow, ipcMain, desktopCapturer, session, shell, Notification, clipboard, Tray, Menu, nativeImage, globalShortcut, systemPreferences, screen } = require('electron');
 const path = require('path');
+const updateBridge = require('./update-bridge');
 
 const profile = (process.argv.find((a) => a.startsWith('--perfil=')) || '').split('=')[1];
 if (profile) app.setPath('userData', path.join(app.getPath('appData'), 'bando-perfil-' + profile));
 
-// Performance: GPU video encode (Media Foundation) for camera/screen, no media-key/session services,
-// and let screen share try the hardware encoder instead of Chromium's forced software path.
-app.commandLine.appendSwitch('enable-features', [
-  'WebRtcHideLocalIpsWithMdns', 'AllowWgcScreenCapturer', 'AllowWgcWindowCapturer',
-  'MediaFoundationH264Encoding', 'MediaFoundationH264CbpEncoding', 'UseMediaFoundationVideoEncodeAcceleratorForH264',
-  'RtcHardwareVideoEncoding', 'MediaFoundationVideoEncodeAccelerator', 'PlatformH264Encoder',
-].join(','));
-app.commandLine.appendSwitch('disable-features', 'HardwareMediaKeyHandling,MediaSessionService,SpareRendererForSitePerProcess,WebRtcScreenshareSwEncoding,CalculateNativeWinOcclusion');
-// A game covering the window must not throttle capture/encode of the live.
-app.commandLine.appendSwitch('disable-renderer-backgrounding');
-app.commandLine.appendSwitch('disable-background-timer-throttling');
-app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
-app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required'); // radio player
-// No global min-bitrate field trial: it held every video encoder above 1 Mbps and blocked congestion
-// recovery on weak uplinks. The live's floor comes from the SDP (x-google-min-bitrate in mungeSdp).
+// Chromium switches (GPU encode, background throttling off, ...): app/switches.js. Before app ready.
+require('./switches').apply(app);
 
 // One window only (unless running a test profile): opening the shortcut again just focuses it,
 // instead of leaving a hidden second instance that blocks the installer.
@@ -77,6 +65,7 @@ function createWindow() {
   // BANDO_QUIET=1 (tests only, see test/smoke-app.mjs): open on the 2nd monitor without taking
   // focus, so a test run never pulls the owner out of a game.
   win.once('ready-to-show', () => {
+    updateBridge.end(); // closes the "Atualizando o Bando…" card the previous version left
     if (!process.env.BANDO_QUIET) return win.show();
     const other = screen.getAllDisplays().find((d) => d.id !== screen.getPrimaryDisplay().id);
     if (other) win.setPosition(other.bounds.x + 40, other.bounds.y + 40);
@@ -315,7 +304,7 @@ function updateBeforeStart() {
     autoUpdater.on('error', finish);
     autoUpdater.on('update-available', (i) => { clearTimeout(fast); show(`Atualizando pra versão ${i.version}…`, 0); slow = setTimeout(finish, 180000); });
     autoUpdater.on('download-progress', (p) => show(`Atualizando… ${Math.round(p.percent)}%`, Math.round(p.percent)));
-    autoUpdater.on('update-downloaded', () => { show('Pronto! Abrindo…', 100); setTimeout(() => autoUpdater.quitAndInstall(true, true), 400); });
+    autoUpdater.on('update-downloaded', () => { show('Pronto! Abrindo…', 100); setTimeout(() => { updateBridge.start(splash?.getBounds()); autoUpdater.quitAndInstall(true, true); }, 400); });
     const fast = setTimeout(finish, 6000);
     autoUpdater.checkForUpdates().catch(finish);
   });
@@ -327,7 +316,11 @@ ipcMain.handle('update:check', async () => {
   try { await updater.checkForUpdates(); } catch (e) { sendUpdate({ status: 'error', error: String(e?.message || e).slice(0, 160) }); }
   return updateState;
 });
-ipcMain.handle('update:install', () => { if (updateState.status === 'ready') updater.quitAndInstall(true, true); });
+ipcMain.handle('update:install', () => {
+  if (updateState.status !== 'ready') return;
+  updateBridge.start(win && !win.isDestroyed() && win.isVisible() ? win.getBounds() : null);
+  updater.quitAndInstall(true, true);
+});
 
 app.on('browser-window-focus', () => win?.flashFrame(false));
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });

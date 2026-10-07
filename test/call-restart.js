@@ -48,7 +48,7 @@ function stopServer() {
   // Windows: killing the listener leaves the npx/wrangler parents behind (one set per restart).
   if (WIN) {
     try {
-      const ps = "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'wrangler.*dev --port 8799' } | ForEach-Object { $_.ProcessId }";
+      const ps = "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'w[r]angler.*dev --port 8799' -and $_.ProcessId -ne $PID } | ForEach-Object { $_.ProcessId }";
       for (const p of execSync(`powershell -NoProfile -Command "${ps}"`).toString().split(/\s+/).filter(Boolean)) {
         try { execSync(`taskkill /PID ${p} /T /F`, { stdio: 'ignore' }); } catch {}
       }

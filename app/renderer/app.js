@@ -3863,7 +3863,7 @@ function tabPerf(body) {
   return () => { clearInterval(t); t = null; det.removeEventListener('toggle', run); };
 }
 
-window.__bando = { engine, S, get music() { return music; } };
+window.__bando = { engine, S, get music() { return music; }, get sealedObs() { return sealedObs; } };
 window.__bandoNet = net;
 window.__bandoUpload = uploadFile; // tests
 Object.assign(window, { __bandoOpenDM: openDM, __bandoAddFiles: addFiles, __bandoE2E: e2e, __bandoGo: go, __bandoJoinVoice: joinVoice }); // tests

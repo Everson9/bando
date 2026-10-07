@@ -365,7 +365,13 @@ export class Hub extends DurableObject {
   // Files of a batch of messages, each checked against its own author.
   async dropMessageFiles(messages) {
     const byAuthor = new Map();
-    for (const m of messages) for (const a of m.attachments || []) (byAuthor.get(m.authorId) || byAuthor.set(m.authorId, []).get(m.authorId)).push(a.url);
+    const add = (owner, url) => { if (owner && url) (byAuthor.get(owner) || byAuthor.set(owner, []).get(owner)).push(url); };
+    for (const m of messages) {
+      for (const a of m.attachments || []) add(m.authorId, a?.url);
+      // A sticker's file belongs to whoever uploaded it to the bando; dropFiles keeps it while the
+      // bando's media list (or another message) still points at it.
+      if (m.sticker?.url) add(m.sticker.by || m.authorId, m.sticker.url);
+    }
     for (const [author, urls] of byAuthor) await this.dropFiles(urls, author);
   }
   // In batches, so a long history is never loaded whole into memory. Each batch's rows go before
@@ -799,13 +805,23 @@ export class Hub extends DurableObject {
     return new Response(null, { status: 101, webSocket: pair[0] });
   }
 
+  // SFU for everyone (SFU_ENABLED=1), or only for the usernames in SFU_TESTERS ("a,b,c"): lets the
+  // SFU be debugged against the real Cloudflare app while the friends' calls stay P2P.
+  sfuAllowed(user) {
+    if (!this.env.SFU_APP_ID || !this.env.SFU_APP_TOKEN || !user) return false;
+    if (this.env.SFU_ENABLED === '1') return true;
+    // "zzsf*" matches every username starting with zzsf (the test accounts).
+    const name = String(user.username).toLowerCase();
+    return String(this.env.SFU_TESTERS || '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean)
+      .some((x) => (x.endsWith('*') ? x.length > 2 && name.startsWith(x.slice(0, -1)) : name === x));
+  }
+
   // Relay servers for calls between homes whose routers block direct connections (CGNAT etc).
   async turn(req) {
     const user = this.userByToken(req.headers.get('x-token'));
     if (!user) return json({ ok: false, error: 'login' }, 401);
     const stun = [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }];
-    // SFU only when explicitly switched on (SFU_ENABLED=1): it is off on purpose for now.
-    const sfu = this.env.SFU_ENABLED === '1' && !!(this.env.SFU_APP_ID && this.env.SFU_APP_TOKEN);
+    const sfu = this.sfuAllowed(user);
     if (!this.env.TURN_KEY_ID || !this.env.TURN_KEY_TOKEN) return json({ ok: true, iceServers: stun, relay: false, sfu });
     const r = await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${this.env.TURN_KEY_ID}/credentials/generate-ice-servers`, {
       method: 'POST',
@@ -825,13 +841,15 @@ export class Hub extends DurableObject {
     if (req.method !== 'POST') return json({ ok: false }, 405);
     const user = this.userByToken(req.headers.get('x-token'));
     if (!user) return json({ ok: false, error: 'login' }, 401);
-    // Off on the server too while the SFU is disabled: sessions have no owner check yet (any
-    // signed-in user could close or renegotiate someone else's session by its id). Add one
-    // before setting SFU_ENABLED=1.
-    if (this.env.SFU_ENABLED !== '1') return json({ ok: false, error: 'sfu off' }, 503);
-    if (!this.env.SFU_APP_ID || !this.env.SFU_APP_TOKEN) return json({ ok: false, error: 'sfu off' }, 503);
+    if (!this.sfuAllowed(user)) return json({ ok: false, error: 'sfu off' }, 503);
     const { op, sessionId, body } = await req.json().catch(() => ({}));
     if (sessionId && !/^[\w-]{1,100}$/.test(sessionId)) return json({ ok: false, error: 'bad session' }, 400);
+    // A session can only be used by whoever created it (pulling a friend's tracks names their
+    // session inside the body, which is fine; the session in the URL must be ours).
+    if (op !== 'new') {
+      const own = [...this.sql.exec('SELECT v FROM kv WHERE k = ?', 'sfu:' + sessionId)][0]?.v;
+      if (!own || JSON.parse(own).u !== user.id) return json({ ok: false, error: 'not your session' }, 403);
+    }
     const base = `https://rtc.live.cloudflare.com/v1/apps/${this.env.SFU_APP_ID}`;
     const route = {
       new: ['POST', '/sessions/new'],
@@ -847,6 +865,18 @@ export class Hub extends DurableObject {
       body: op === 'new' ? undefined : JSON.stringify(body || {}),
     });
     const text = await r.text();
+    if (op === 'new' && r.ok) {
+      const id = (() => { try { return JSON.parse(text).sessionId; } catch { return null; } })();
+      if (typeof id === 'string' && /^[\w-]{1,100}$/.test(id)) {
+        const now = Date.now();
+        this.sql.exec('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', 'sfu:' + id, JSON.stringify({ u: user.id, at: now }));
+        // Sessions are short-lived: forget owners older than a day (at most once an hour).
+        if (!(this.sfuPurgeAt > now - 3600000)) {
+          this.sfuPurgeAt = now;
+          for (const row of [...this.sql.exec("SELECT k, v FROM kv WHERE k LIKE 'sfu:%'")]) { try { if (JSON.parse(row.v).at < now - 86400000) this.sql.exec('DELETE FROM kv WHERE k = ?', row.k); } catch {} }
+        }
+      }
+    }
     return new Response(text, { status: r.status, headers: { 'content-type': 'application/json', ...cors } });
   }
 
@@ -1370,7 +1400,7 @@ export class Hub extends DurableObject {
         if (!content.trim() && !attachments.length && !sticker) return { ok: false, error: 'vazio' };
         const m = { id: newId(), channelId: d.channelId, authorId: me.id, content, attachments, ts: Date.now(), reactions: {} };
         if (enc) m.enc = enc;
-        if (sticker) m.sticker = { id: sticker.id, url: sticker.url, name: sticker.name };
+        if (sticker) m.sticker = { id: sticker.id, url: sticker.url, name: sticker.name, by: sticker.by };
         if (d.replyTo && this.getMessage(d.replyTo)?.channelId === d.channelId) m.replyTo = d.replyTo;
         this.putMessage(m);
         this.toUsers(this.audience(d.channelId), 'msg:new', m);
