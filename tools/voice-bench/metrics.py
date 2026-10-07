@@ -52,6 +52,24 @@ def job(args):
     g = np.dot(y[act], c[act]) / np.dot(c[act], c[act])           # gain the chain applied to speech
     out['speech_gain_db'] = 20 * np.log10(abs(g) + 1e-12)
     out['resid_db'] = 10 * np.log10(np.mean(y[pause] ** 2) / (g * g * np.mean(c[act] ** 2)) + 1e-12)
+    # same, but relative to the output's own level while speaking (immune to phase changes
+    # that make the projection gain g look small)
+    out['resid_out_db'] = 10 * np.log10(np.mean(y[pause] ** 2) / (np.mean(y[act] ** 2) + 1e-20) + 1e-12)
+    # SI-SDR against clean speech sent through the same linear APM path (none/hpf), so the
+    # APM band-split/HPF phase change is not counted as "noise"
+    wo = CFG[cfg].get('webrtc') or ''
+    refk = 'hpf' if 'hpf' in wo.split(',') else ('none' if wo else None)
+    if refk:
+        cr = f32(f'{W}/clean_ref/{refk}/{ci}.f32')
+        yr = f32(f'{W}/out/{cfg}/{n}.f32')
+        lr = lag_of(yr, cr[:len(c)]); out['sisdr_ref'] = sisdr(align(yr, lr, len(c)), np.concatenate([cr, np.zeros(len(c))])[:len(c)])
+    else:
+        out['sisdr_ref'] = out['sisdr']
+    out['sisdr_i_ref'] = out['sisdr_ref'] - out['sisdr_in']
+    gp = f'{W}/out/{cfg}/_gate.json'
+    if os.path.exists(gp):
+        out['gate_open'] = json.load(open(gp)).get(n)
+        out['speech_frac'] = float(act.mean())
     yn = np.clip(y / max(1.0, np.abs(y).max()), -1, 1)
     c16 = resample_poly(c, 1, 3); y16 = resample_poly(yn, 1, 3)
     try: out['pesq'] = pesq(16000, c16, y16, 'wb')
@@ -86,7 +104,8 @@ if __name__ == '__main__':
                  worst_block_ms=max([s.get('worst_block_ms', 0) for s in t] or [0]),
                  p99_block_ms=max([s.get('p99_block_ms', 0) for s in t] or [0]),
                  timing=t)
-        for k in ('sisdr', 'sisdr_i', 'pesq', 'stoi', 'sig', 'bak', 'ovrl', 'resid_db', 'lag_ms', 'speech_gain_db', 'diff_from_input_db'):
+        for k in ('sisdr', 'sisdr_i', 'sisdr_ref', 'sisdr_i_ref', 'pesq', 'stoi', 'sig', 'bak', 'ovrl', 'resid_db', 'resid_out_db',
+                  'lag_ms', 'speech_gain_db', 'diff_from_input_db', 'gate_open', 'speech_frac'):
             a[k] = nanmean([r.get(k) for r in rs])
             for snr in (0, 5, 10):
                 a[f'{k}@{snr}'] = nanmean([r.get(k) for r in rs if r['snr'] == snr])
@@ -108,15 +127,15 @@ if __name__ == '__main__':
     L = [f'# Bando voice-bench results', '', f'Runner CPU: {cpu_model} — Node {subprocess.run(["node","-v"],capture_output=True,text=True).stdout.strip()}',
          f'{len(FILES)} noisy files (6 clips x 6 fan/AC noises x SNR 0/5/10 dB), 48 kHz mono.', '',
          '## Quality (mean over all files; SI-SDRi split by input SNR)', '',
-         '| config | SI-SDRi 0/5/10 dB | PESQ-WB | STOI | DNSMOS SIG | BAK | OVRL | pause noise dB | lag ms | CPU ms/10ms | worst 128-blk ms | flags |',
-         '|---|---|---|---|---|---|---|---|---|---|---|---|']
+         '| config | SI-SDRi 0/5/10 dB (APM-matched ref) | SI-SDRi vs raw clean | PESQ-WB | STOI | DNSMOS SIG | BAK | OVRL | pause noise dB (vs own speech) | lag ms | CPU ms/10ms | worst 128-blk ms | flags |',
+         '|---|---|---|---|---|---|---|---|---|---|---|---|---|']
     for c, a in agg.items():
         flags = []
         if a['silent']: flags.append(f"SILENT x{a['silent']}")
         if a['passthrough']: flags.append(f"PASSTHROUGH x{a['passthrough']}")
         if a['dnsmos_errors']: flags.append('dnsmos err')
-        L.append(f"| **{c}** | {f(a['sisdr_i@0'],1)} / {f(a['sisdr_i@5'],1)} / {f(a['sisdr_i@10'],1)} | {f(a['pesq'])} | {f(a['stoi'],3)} | "
-                 f"{f(a['sig'])} | {f(a['bak'])} | {f(a['ovrl'])} | {f(a['resid_db'],1)} | {f(a['lag_ms'],1)} | {f(a['cpu_ms_per_10ms'],3)} | "
+        L.append(f"| **{c}** | {f(a['sisdr_i_ref@0'],1)} / {f(a['sisdr_i_ref@5'],1)} / {f(a['sisdr_i_ref@10'],1)} | {f(a['sisdr_i'],1)} | {f(a['pesq'])} | {f(a['stoi'],3)} | "
+                 f"{f(a['sig'])} | {f(a['bak'])} | {f(a['ovrl'])} | {f(a['resid_out_db'],1)} | {f(a['lag_ms'],1)} | {f(a['cpu_ms_per_10ms'],3)} | "
                  f"{f(a['worst_block_ms'],2)} | {' '.join(flags)} |")
     L += ['', '## What each config is', ''] + [f'- **{c}**: {a["desc"]}' for c, a in agg.items()]
     noises = sorted(next(iter(agg.values()))['by_noise_ovrl@5'])
@@ -126,11 +145,25 @@ if __name__ == '__main__':
     L += ['', '## PESQ / DNSMOS OVRL by input SNR', '', '| config | PESQ 0/5/10 | OVRL 0/5/10 | pause noise dB 0/5/10 |', '|---|---|---|---|']
     for c, a in agg.items():
         L.append(f"| {c} | {f(a['pesq@0'])} / {f(a['pesq@5'])} / {f(a['pesq@10'])} | {f(a['ovrl@0'])} / {f(a['ovrl@5'])} / {f(a['ovrl@10'])} | "
-                 f"{f(a['resid_db@0'],1)} / {f(a['resid_db@5'],1)} / {f(a['resid_db@10'],1)} |")
+                 f"{f(a['resid_out_db@0'],1)} / {f(a['resid_out_db@5'],1)} / {f(a['resid_out_db@10'],1)} |")
     L += ['', '## CPU per stage (runner CPU, one thread)', '', '| config | stage | ms per 10 ms (mean) | p99 128-block ms | worst 128-block ms |', '|---|---|---|---|---|']
     for c, a in agg.items():
         for s in a['timing']:
             L.append(f"| {c} | {s['stage']} | {f(s['ms_per_10ms'],4)} | {f(s.get('p99_block_ms', s.get('p99_ms_per_10ms')),3)} | {f(s.get('worst_block_ms', s.get('worst_ms_per_10ms')),3)} |")
+    # diagnostics
+    L += ['', '## Diagnostics', '', 'Clean speech through the WebRTC APM linear path (should be ~transparent; SI-SDR vs raw clean, higher = more transparent):', '']
+    for refk in ('none', 'hpf'):
+        vals = []
+        for cp in sorted(glob.glob(f'{W}/clean/c[0-9].wav')):
+            ci = os.path.basename(cp)[:-4]; c = sf.read(cp)[0]
+            cr = f32(f'{W}/clean_ref/{refk}/{ci}.f32'); lg = lag_of(cr, c)
+            vals.append(sisdr(align(cr, lg, len(c)), c)); lags = lg
+        L.append(f'- APM[{refk}] on clean: SI-SDR {np.mean(vals):.1f} dB, lag {lags / SR * 1000:.2f} ms')
+    L += ['', 'Soft-gate open fraction (gate should be open about as often as speech is present, plus hold):', '']
+    for c, a in agg.items():
+        if not np.isnan(a.get('gate_open', float('nan'))):
+            L.append(f"- {c}: open {a['gate_open'] * 100:.0f}% of the time, speech present {a['speech_frac'] * 100:.0f}%; "
+                     f"open at SNR 0/5/10: {a['gate_open@0'] * 100:.0f}/{a['gate_open@5'] * 100:.0f}/{a['gate_open@10'] * 100:.0f}%")
     L += ['', 'Notes: CPU ms/10ms divided by 10 = share of one core. AudioWorklet budget per 128-sample block is 2.667 ms.',
           'WebRTC APM rows are timed per 10 ms frame (worst column = worst 10 ms frame), worklet rows per 128-sample block.',
           'pause noise dB = residual energy in speech pauses relative to the speech level (lower = quieter background).',

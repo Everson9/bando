@@ -26,6 +26,14 @@ CONFIGS = {
     'gtcrn_soft':     ('hpf', 'gtcrn,softgate_rms', 'AGC off, GTCRN -> soft RMS gate'),
     'dfn3':           ('hpf', 'dfn3', 'AGC off, DeepFilterNet3 WASM, no attenuation limit'),
     'dfn3_lim24':     ('hpf', 'dfn3_lim24', 'AGC off, DeepFilterNet3 WASM, attenuation limit 24 dB'),
+    'dfn3_lim18':     ('hpf', 'dfn3_lim18', 'AGC off, DeepFilterNet3 WASM, attenuation limit 18 dB'),
+    # denoiser-only rows (no Chrome APM in front): apples-to-apples with rnnoise_only
+    'gtcrn_raw':      (None, 'gtcrn', 'GTCRN alone, no Chrome processing'),
+    'speex_raw':      (None, 'speex', 'Speex alone, no Chrome processing'),
+    'dfn3_lim24_raw': (None, 'dfn3_lim24', 'DeepFilterNet3 lim 24 dB alone, no Chrome processing'),
+    # diagnostics: is the WebRTC APM path itself transparent?
+    'apm_none':       ('none', None, 'DIAG: WebRTC APM with every block off'),
+    'apm_hpf':        ('hpf', None, 'DIAG: WebRTC APM high-pass only'),
 }
 only = sys.argv[1:]  # optional subset
 
@@ -49,6 +57,14 @@ def run_wrtc(opts):
 
 with ThreadPoolExecutor(1) as ex:  # sequential on purpose: clean CPU timing
     wdirs = dict(ex.map(run_wrtc, wrtc_sets))
+
+# Clean speech through the linear part of the APM (none / hpf): reference for a fair SI-SDR
+# on chains that start with Chrome's processing (the APM's band-split + HPF change phase).
+cleans = sorted(glob.glob(f'{W}/clean/c[0-9]*.wav'))
+cleans = [c for c in cleans if not c.endswith('_act.wav')]
+for opts in ('none', 'hpf'):
+    d = f'{W}/clean_ref/{opts}'
+    if not os.path.exists(d): sh([WRTC_BIN, d, opts] + cleans)
 
 def run_cfg(name):
     opts, stages, desc = CONFIGS[name]

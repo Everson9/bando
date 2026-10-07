@@ -49,7 +49,7 @@ async function ready(p, key = 'processor') {
   for (let i = 0; i < 500 && !p[key]; i++) await new Promise((r) => setTimeout(r, 10));
   if (!p[key]) throw new Error('worklet init failed');
 }
-const shared = { vad: 0 };
+const shared = { vad: 0, gN: 0, gOpen: 0 };
 
 function rnnoiseCode(withVad) {
   let code = fs.readFileSync(path.join(VENDOR, 'rnnoiseWorklet.js'), 'utf8');
@@ -106,6 +106,7 @@ async function makeStage(s) {
       if (kind === 'vad') act = open ? shared.vad > 0.35 : shared.vad > 0.6;
       else { let e = 0; for (const x of i) e += x * x; const db = 10 * Math.log10(e / i.length + 1e-12); act = open ? db > -56 : db > -50; }
       if (act) { open = true; hold = holdBlocks; } else if (hold > 0) hold--; else open = false;
+      shared.gN++; if (open) shared.gOpen++;
       const tgt = open ? 1 : floor;
       for (let k = 0; k < i.length; k++) { const a = tgt > g ? aAtt : aRel; g = tgt + (g - tgt) * a; o[k] = i[k] * g; }
     } };
@@ -118,9 +119,9 @@ fs.mkdirSync(outDir, { recursive: true });
 const names = fs.readdirSync(srcDir).filter((f) => f.endsWith('.f32')).sort();
 const stageNames = chainArg.split(',');
 const times = stageNames.map(() => []);
-let vadSeen = false;
+let vadSeen = false; const gate = {};
 for (const f of names) {
-  shared.vad = 0;
+  shared.vad = 0; shared.gN = 0; shared.gOpen = 0;
   const stages = [];
   for (const s of stageNames) stages.push(await makeStage(s));
   const buf = fs.readFileSync(path.join(srcDir, f));
@@ -139,6 +140,7 @@ for (const f of names) {
     y.set(a, k * B);
   }
   fs.writeFileSync(path.join(outDir, f), Buffer.from(y.buffer));
+  if (shared.gN) gate[f.slice(0, -4)] = shared.gOpen / shared.gN;
 }
 if (stageNames.includes('rnnoise_vad') && !vadSeen) throw new Error('VAD never > 0: patch did not take effect');
 const per = stageNames.map((name, j) => {
@@ -147,4 +149,5 @@ const per = stageNames.map((name, j) => {
     p99_block_ms: +t[Math.floor(t.length * 0.99)].toFixed(4), worst_block_ms: +t[t.length - 1].toFixed(4), block_budget_ms: +(1000 * B / SR).toFixed(3) };
 });
 fs.writeFileSync(path.join(outDir, '_timing.json'), JSON.stringify(per));
+if (Object.keys(gate).length) fs.writeFileSync(path.join(outDir, '_gate.json'), JSON.stringify(gate));
 console.log(path.basename(outDir), JSON.stringify(per));
