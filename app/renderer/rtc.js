@@ -836,6 +836,9 @@ export class VoiceEngine extends EventTarget {
     this.mic = fresh;
     this.#meter('me', this.mic);
     const track = fresh.getAudioTracks()[0];
+    // First mic of a listen-only call goes out muted, even if it lands while #join still waits for
+    // the server (before it sets muted): the user unmutes on purpose.
+    if (!old) this.muted = true;
     track.enabled = this.#micOpen();
     if (!old) {
       // First mic of this call: add it to every link (renegotiates, like turning the camera on).
@@ -1280,12 +1283,13 @@ export class VoiceEngine extends EventTarget {
   }
 
   // Called by the app after the WebSocket reconnects while we're still in a call.
+  // Resolves false when nothing was resumed (left meanwhile, or a transport failure that retries).
   async resume() {
-    if (!this.roomId) return;
+    if (!this.roomId) return false;
     const gen = this.callGen, room = this.roomId;
     for (const p of this.peers.values()) { clearTimeout(p.orphan); p.orphan = setTimeout(() => this.#dropPeer(p.socketId), 20000); }
     const res = await new Promise((r) => this.socket.emit('voice:join', { roomId: room, state: { muted: this.muted || !this.mic, deafened: this.deafened } }, r));
-    if (gen !== this.callGen || this.roomId !== room) return; // left or switched call meanwhile: don't touch the new state
+    if (gen !== this.callGen || this.roomId !== room) return false; // left or switched call meanwhile: don't touch the new state
     if (!res?.ok) {
       // Transport failure (socket dropped / no answer), not a server rejection: keep the call and the
       // peers (their 20 s orphan timers stay armed); the next 'connect' runs resume() again.
@@ -1293,7 +1297,7 @@ export class VoiceEngine extends EventTarget {
       if (res?.error === 'sem conexão' || res?.error === 'sem resposta') {
         // Open socket that never answered: force a reconnect so resume is retried.
         if (res.error === 'sem resposta' && this.socket.connected) { const ws = this.socket.ws; try { ws.close(); } catch {} }
-        return;
+        return false;
       }
       await this.leave(); throw new Error(res?.error || 'Caiu da call');
     }
@@ -1309,6 +1313,7 @@ export class VoiceEngine extends EventTarget {
     for (const p of this.peers.values()) p.polite = this.socket.id > p.socketId;
     this.#pushState(); // camera / live / watching / sfu info
     this.#emit('change');
+    return true;
   }
 
   // ---------- peers ----------

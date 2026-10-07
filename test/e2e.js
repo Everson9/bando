@@ -16,7 +16,6 @@ app.commandLine.appendSwitch('enable-features', ['WebRtcHideLocalIpsWithMdns', '
   'MediaFoundationH264Encoding', 'MediaFoundationH264CbpEncoding', 'UseMediaFoundationVideoEncodeAcceleratorForH264',
   'RtcHardwareVideoEncoding', 'MediaFoundationVideoEncodeAccelerator', 'PlatformH264Encoder', ...(process.env.FEAT ? [process.env.FEAT] : [])].join(','));
 app.commandLine.appendSwitch('disable-features', 'HardwareMediaKeyHandling,MediaSessionService,WebRtcScreenshareSwEncoding,CalculateNativeWinOcclusion');
-app.commandLine.appendSwitch('force-fieldtrials', 'WebRTC-Video-MinVideoBitrate/Enabled,br:1000kbps/');
 
 ipcMain.handle('screen:sources', async () => {
   const s = screensFirst(await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 320, height: 180 } }));

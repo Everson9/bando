@@ -1548,7 +1548,7 @@ export class Hub extends DurableObject {
         return { ok: true, state: this.musicGet(d.roomId), now: Date.now() };
       }),
 
-      'music:add': H(async function ({ att, me, d }) {
+      'music:add': H(async function ({ ws, att, me, d }) {
         if (att.voice?.roomId !== d.roomId) return { ok: false, error: 'Entre na call pra pôr música' };
         // Cheap early answer before any YouTube/Spotify lookup; the check in withMusic stays the real guard.
         if (this.musicGet(d.roomId).queue.length >= MUSIC_QUEUE) return { ok: false, error: `Fila cheia (${MUSIC_QUEUE})` };
@@ -1617,6 +1617,9 @@ export class Hub extends DurableObject {
           // Checked again after the lookups: the room may be gone or this user kicked meanwhile,
           // and a stale add must not bring the room's music back.
           if (!this.access(me.id, d.roomId)) return { ok: false, error: 'Sem acesso' };
+          // att is a snapshot from when the message arrived; the lookups can take ~40 s, and a user
+          // who left the call meanwhile must not refill an empty room's queue.
+          if (this.att(ws).voice?.roomId !== d.roomId) return { ok: false, error: 'Entre na call pra pôr música' };
           const st = this.musicGet(d.roomId);
           const room = MUSIC_QUEUE - st.queue.length;
           if (room <= 0) return { ok: false, error: `Fila cheia (${MUSIC_QUEUE})` };

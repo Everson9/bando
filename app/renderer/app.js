@@ -467,6 +467,10 @@ $('#auth-form').onsubmit = async (e) => {
   e2eStart(res, password);
 };
 
+// The server handed this PC a new session token (old one revoked everywhere): keep it for reconnects.
+function keepToken(r) {
+  if (r?.ok && typeof r.token === 'string' && r.token) { S.token = r.token; LS.set('token', r.token); }
+}
 function applyBootstrap(res) {
   S.me = res.me;
   if (res.token) { S.token = res.token; LS.set('token', res.token); }
@@ -488,7 +492,7 @@ function applyBootstrap(res) {
   $('#app').hidden = false;
   S.booted = true;
   mark('rail', 'sidebar', 'voicepanel', 'user', 'main', 'members');
-  if (engine.roomId) engine.resume().then(() => { loadMusic(engine.roomId); mark('main', 'sidebar', 'voicepanel', 'stage'); }).catch((e) => toast(e.message, true));
+  if (engine.roomId) engine.resume().then((ok) => { if (ok === false) return; loadMusic(engine.roomId); mark('main', 'sidebar', 'voicepanel', 'stage'); }).catch((e) => toast(e.message, true));
 }
 
 // ---------- server events ----------
@@ -1162,6 +1166,7 @@ async function joinVoice(roomId, { quiet } = {}) {
   S.serverMuted = false;
   try {
     await engine.join(roomId);
+    if (engine.roomId !== roomId) return; // left or kicked while the join reply was on its way
     if (!quiet) sound.join();
     loadMusic(roomId);
     S.focusKey = null;
@@ -1598,10 +1603,18 @@ function hydrateSealed(el) {
   }
   setTimeout(sealedTrim, 0); // after this pass has set the src values
 }
+// Rooted at the scrolling message box (so the 400px margin preloads ahead of the scroll), and
+// rebuilt when the chat is re-mounted: disconnecting drops the old, detached nodes with it.
 let sealedObs = null;
-const sealedIO = () => sealedObs || (sealedObs = new IntersectionObserver((list) => {
-  for (const e of list) if (e.isIntersecting) { sealedObs.unobserve(e.target); sealedShow(e.target); }
-}, { rootMargin: '400px' }));
+const sealedIO = () => {
+  const root = $('#messages');
+  if (sealedObs && sealedObs.root === root) return sealedObs;
+  sealedObs?.disconnect();
+  const obs = new IntersectionObserver((list) => {
+    for (const e of list) if (e.isIntersecting) { obs.unobserve(e.target); sealedShow(e.target); }
+  }, { root, rootMargin: '400px' });
+  return (sealedObs = obs);
+};
 let sealedActive = 0;
 const sealedQueue = [];
 function sealedGate(fn) {
@@ -2462,8 +2475,9 @@ function stopWatching(streamId) {
   engine.setWatchState(streamId, null); // drops only this one; other watched lives stay
 }
 // A live watched directly can sit "connected" with a track that never decodes (or froze): black
-// tile until the user stops and watches again. The sender's pipe always pushes frames (even a
-// slate), so 10 s without a decoded frame is abnormal: do that same stop/watch toggle for them
+// tile until the user stops and watches again. Stalled = nothing decoded yet, or bytes still
+// arriving while no frame decodes (a raw capture track of a static window can legitimately stop
+// sending, so silence alone is not a stall). 10 s of that: do that same stop/watch toggle for them
 // (renegotiation + fresh keyframe, voice untouched), at most twice per live, then say so.
 setInterval(async () => {
   if (!engine.roomId) { S.decodeWatch.clear(); return; }
@@ -2476,8 +2490,16 @@ setInterval(async () => {
     if (!prog || S.watchVia.get(id) !== 'p2p') continue; // no track yet / ICE not up: the ICE watchdog owns that
     const now = Date.now();
     let w = S.decodeWatch.get(id);
-    if (!w) { S.decodeWatch.set(id, { frames: prog.frames, since: now, tries: 0 }); continue; }
-    if (prog.frames !== w.frames) { w.frames = prog.frames; w.since = now; continue; } // moved (or counter restarted)
+    if (!w) { S.decodeWatch.set(id, { frames: prog.frames, bytes: prog.bytes, since: now, tries: 0, seen: prog.frames > 0 }); continue; }
+    if (prog.frames !== w.frames) {
+      // Real progress resets the retry budget; a counter restart (our own toggle) does not.
+      if (prog.frames > w.frames) w.tries = 0;
+      w.frames = prog.frames; w.bytes = prog.bytes; w.since = now; w.seen = prog.frames > 0;
+      continue;
+    }
+    const stall = !w.seen || prog.bytes !== w.bytes;
+    w.bytes = prog.bytes;
+    if (!stall) { w.since = now; continue; }
     if (now - w.since < 10000 || w.tries > 2) continue;
     w.since = now;
     if (w.tries++ < 2) {
@@ -3403,7 +3425,9 @@ function tabAccount(body) {
     } catch (e) { toast(e.message, true); }
   };
   $('[data-others]', body).onclick = async () => {
-    const r = await net.request('auth:logout-others', {});
+    // rotate: this PC gets a fresh token too, so a copied one stops working (older servers ignore it).
+    const r = await net.request('auth:logout-others', { rotate: true });
+    keepToken(r);
     toast(r.ok ? (r.n ? `Desconectado de ${r.n} ${r.n === 1 ? 'outro PC' : 'outros PCs'}` : 'Nenhum outro PC conectado') : r.error || 'Não deu certo', !r.ok);
   };
   $('[data-delacc]', body).onclick = () => {
@@ -3431,8 +3455,9 @@ function tabAccount(body) {
     const payload = { currentAuth: await e2e.authKey(S.me.username, cur), nextAuth: await e2e.authKey(S.me.username, next) };
     // The conversation key is wrapped by the password: wrap it again under the new one.
     if (S.keyBox) { try { payload.box = await e2e.rewrap(S.keyBox, cur, next); } catch { return toast('Senha atual errada', true); } }
-    let r = await net.request('auth:password', payload);
-    if (r.needPassword) r = await net.request('auth:password', { current: cur, next });
+    let r = await net.request('auth:password', { ...payload, rotate: true });
+    if (r.needPassword) r = await net.request('auth:password', { current: cur, next, rotate: true });
+    keepToken(r);
     if (r.ok && payload.box) S.keyBox = payload.box;
     toast(r.ok ? 'Senha trocada' : r.error, !r.ok);
     if (r.ok) { $('[data-cur]', body).value = ''; $('[data-next]', body).value = ''; }
