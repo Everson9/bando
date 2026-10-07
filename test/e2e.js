@@ -249,7 +249,7 @@ app.whenReady().then(async () => {
   const afterDone = overlay.window()?.getBounds();
   console.log('OVERLAY drag kept mid-drag:', midDrag.x === 400 && midDrag.y === 300, '| after Pronto at', JSON.stringify(afterDone && { x: afterDone.x, y: afterDone.y }), '(want 400,300)');
   console.log('OVERLAY arrange:', JSON.stringify(arr), 'saved:', await js(A, "return localStorage.getItem('bando.overlayCorner') + ' ' + localStorage.getItem('bando.overlayPos')"));
-  await js(A, "localStorage.setItem('bando.overlayScale', '100'); localStorage.setItem('bando.overlayCorner', JSON.stringify('tl')); localStorage.removeItem('bando.overlayPos'); document.querySelector('.overlay').dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); return 1");
+  await js(A, "localStorage.setItem('bando.overlayScale', '100'); localStorage.setItem('bando.overlayCorner', JSON.stringify('tl')); localStorage.removeItem('bando.overlayPos'); document.querySelector('.overlay')?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); return 1");
   await wait(5500);
   console.log('B hears A (L/R):', JSON.stringify(await js(B, lr)));
   const vol = `const e = window.__bando.engine; const p = [...e.peers.values()][0]; e.setUserVolume(p.userId, 0); const at0 = [...p.audioEls.values()].map(x => x.volume); e.setUserVolume(p.userId, 1.6); const el = [...p.audioEls.values()][0]; const boost = { muted: el.muted, gain: el.boost?.gain.gain.value, ctx: e.playCtx?.state }; e.setUserVolume(p.userId, 1); return { userId: !!p.userId, volumesAt0: at0, boost, back: { muted: el.muted, vol: el.volume, boosted: !!el.boost } };`;

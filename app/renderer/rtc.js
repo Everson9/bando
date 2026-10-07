@@ -125,6 +125,11 @@ async function gpuH264Available(preset) {
   } catch { return false; }
 }
 
+// Live encoded by the processor (no GPU H.264): at most 720p30, 2.5 Mbps.
+function softCap(pr) {
+  return { ...pr, fps: Math.min(pr.fps, 30), width: Math.min(pr.width, 1280), height: Math.min(pr.height, 720), bitrate: Math.min(pr.bitrate, 2_500_000), floor: Math.min(pr.floor, 800_000) };
+}
+
 function makeCanvasPipe(source, getPreset, watched = () => true) {
   if (typeof MediaStreamTrackProcessor === 'function') {
     try { return makeFramePipe(source, getPreset, watched); } catch (e) { console.warn('frame pipe', e); }
@@ -703,7 +708,8 @@ export class VoiceEngine extends EventTarget {
   // Change quality while live: new capture constraints + encoder caps, no renegotiation.
   async retuneScreen(presetKey, mbps, priority) {
     if (!this.screen) return;
-    const preset = VoiceEngine.makePreset(presetKey, mbps, priority);
+    let preset = VoiceEngine.makePreset(presetKey, mbps, priority);
+    if (this.screenCodec === 'VP8') preset = softCap(preset);
     this.screenPreset = preset;
     const vt = this.screen.getVideoTracks()[0];
     const cap = this.screen.source?.getVideoTracks()[0] || vt;
@@ -782,6 +788,12 @@ export class VoiceEngine extends EventTarget {
     // GPU path when the PC has a hardware H.264 encoder (settings.liveGpu === false forces VP8/CPU).
     const gpu = this.settings.liveGpu !== false && (await gpuH264Available(preset));
     this.screenCodec = gpu ? 'H264' : 'VP8';
+    // No hardware encoder: the processor encodes the live while the game also needs it. 720p60
+    // there gave friends 1-2 fps; hold it to 720p30 and a lighter bitrate.
+    if (!gpu) {
+      this.screenPreset = softCap(this.screenPreset);
+      try { await vt.applyConstraints({ frameRate: { ideal: this.screenPreset.fps, max: this.screenPreset.fps }, width: { max: this.screenPreset.width }, height: { max: this.screenPreset.height } }); } catch {}
+    }
     this.screenAudience = 0;
     this.pipe = gpu ? makeCanvasPipe(new MediaStream([vt]), () => this.screenPreset, () => this.screenAudience > 0) : null;
     if (this.pipe) this.pipe.track.contentHint = preset.content;
