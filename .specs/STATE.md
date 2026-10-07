@@ -2,11 +2,12 @@
 
 ## 0.2.22 publicada (2026-10-06 ~22h30, dono autorizou com a turma em call)
 - Desempenho (auditoria 42 agentes): live sem cópia antecipada pro SFU; ~5 fps sem ninguém assistindo; câmera 15 fps com 3+; animações finitas; áudio dorme fora da call; iframe da Rádio removido; live sem GPU travada em 720p30.
-- **SFU QUEBRADO (bug antigo):** quem assistia pelo SFU recebia pacotes e 0 quadros (H.264 publicado PT 106, SFU oferece PT 125; tirar o munge do push não resolveu; VP8 nem publicou). Desligado: todo mundo assiste direto (P2P_VIEWERS 99) com carga por espectador (3 → 3 Mbps; 4+ → 2,2 Mbps/30fps). Reproduzir:  (contas existentes; o roteiro ainda espera SFU no 2º espectador).
-- Ferramenta:  (/api/admin, chave do release). 176 contas de teste apagadas; 37 restam.
+- **SFU QUEBRADO (bug antigo):** quem assistia pelo SFU recebia pacotes e 0 quadros (H.264 publicado PT 106, SFU oferece PT 125; tirar o munge do push não resolveu; VP8 nem publicou). Desligado: todo mundo assiste direto (P2P_VIEWERS 99) com carga por espectador (3 → 3 Mbps; 4+ → 2,2 Mbps/30fps). Reproduzir: `SFU_USERS=a,b,c SFU_PW=... npx electron test/sfu-live.js` (contas que já existem; o roteiro ainda espera SFU no 2º espectador).
+- Ferramenta: `node scripts/admin.js contas | teste [--apagar] | apagar <usuario>` (/api/admin, chave do release). 176 contas de teste apagadas; 37 restam.
 - Selo da live via SFU: tamanho/fps lidos do vídeo da tela. Aviso de versão nova no Mac testado no Bando.app real (Mac do GitHub).
 - **NÃO rodar test/e2e.js com o Bando do dono aberto:** os atalhos simulados chegam no app dele.
-- Próximo: configurações simples (, pronto pra implementar); consertar SFU.
+- Próximo: configurações simples (`.specs/planos/config-simples.md`, pronto pra implementar); consertar SFU.
+- Correção: a linha do 0.2.21 abaixo ("SFU ok, quadros fluindo") estava errada — o vídeo contado era a câmera da Ana, não a live via SFU.
 
 ## Lote 0.2.21 PUBLICADO (2026-10-06 ~20h, dono autorizou; servidor 19h50, app 20h00)
 - Pós-deploy: e2e com SFU=1 contra produção ok (live via SFU 1280x720, quadros fluindo). Selo de estatística fica vazio na live via SFU (só visual).
