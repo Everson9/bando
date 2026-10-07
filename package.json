@@ -104,12 +104,16 @@
       }
     ],
     "asarUnpack": [
-      "node_modules/uiohook-napi/**"
+      "node_modules/uiohook-napi/**",
+      "node_modules/loopback-capture/prebuilds/win32-x64/**"
     ],
     "npmRebuild": false
   },
   "dependencies": {
     "electron-updater": "^6.8.9",
     "uiohook-napi": "^1.5.5"
+  },
+  "optionalDependencies": {
+    "loopback-capture": "3.0.2"
   }
 }

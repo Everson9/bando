@@ -22,6 +22,10 @@ let quitting = false;
 // Live PC sound without Bando's own playback + the getDisplayMedia handler: app/capture.js.
 const { ownAudioExcludable, makeDisplayMediaHandler } = require('./capture');
 ipcMain.handle('audio:excludable', () => ownAudioExcludable());
+// Where Chromium can't exclude Bando (Windows 10), our own process-loopback capture does: app/native-audio.js.
+const nativeAudio = require('./native-audio');
+nativeAudio.registerNativeAudioIpc(ipcMain);
+app.on('will-quit', () => nativeAudio.stopAllNativeAudio());
 let pendingSource = null; // { id, audio, audioMode } chosen in our own picker before getDisplayMedia()
 
 // Our own windows (main + overlay) must never be offered for sharing, whatever their title

@@ -2,17 +2,24 @@ name: Live audio echo
 
 # Live with PC sound must not carry Bando's own playback (call voices, radio) back to friends.
 # test/live-audio-echo.js on runners with a virtual sound card: windows-2025 (build 26100, where
-# Chromium allows the no-echo capture) and windows-2022 (build 20348, where it must fall back).
+# Chromium allows the no-echo capture) and windows-2022 (build 20348, where Chromium refuses it and
+# our native process-loopback capture, app/native-audio.js, takes over; on 2025 the native capture
+# is checked too, as the fallback when Chromium's mode fails).
 # macOS isn't here: hosted Mac runners have no screen-recording permission (desktopCapturer
 # returns no sources), so a Mac live can't be tested on them.
 on:
   workflow_dispatch:
   push:
-    branches: ['electron-44']
+    branches: ['electron-44', 'native-audio-win10']
     paths:
       - 'app/capture.js'
       - 'app/switches.js'
       - 'app/renderer/live-audio.js'
+      - 'app/renderer/native-audio-worklet.js'
+      - 'app/native-audio.js'
+      - 'app/preload.js'
+      - 'package.json'
+      - 'test/native-audio-unit.js'
       - 'test/live-audio-echo.js'
       - '.github/workflows/live-audio.yml'
 
@@ -40,6 +47,12 @@ jobs:
           Start-Service audiosrv -ErrorAction SilentlyContinue
           Get-Service audiosrv, AudioEndpointBuilder | Format-Table -AutoSize
           Get-CimInstance Win32_SoundDevice | Format-Table Name, Status -AutoSize
+      - name: Native audio ring buffer + gate (unit)
+        shell: bash
+        run: node test/native-audio-unit.js
+      - name: Native audio ring buffer + gate (unit)
+        shell: bash
+        run: node test/native-audio-unit.js
       - name: Echo test (product flags)
         shell: bash
         run: npx electron test/live-audio-echo.js

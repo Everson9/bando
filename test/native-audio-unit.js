@@ -1,0 +1,120 @@
+// Unit test of the native live-audio ring buffer (app/renderer/native-audio-worklet.js) and the
+// main-side gate (app/native-audio.js), in plain Node: node test/native-audio-unit.js
+// The worklet runs with a stubbed AudioWorkletProcessor; the capture clock is made faster/slower
+// than the context's to check the drift handling, and the main thread stalls to check bursts.
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const results = [];
+const check = (ok, label) => { results.push(ok); console.log(`${ok ? 'OK  ' : 'FAIL'} ${label}`); };
+
+function loadRing() {
+  let Cls = null;
+  const ctx = {
+    AudioWorkletProcessor: class { constructor() { this.port = { postMessage: () => {}, onmessage: null }; } },
+    registerProcessor: (_name, c) => { Cls = c; },
+    DataView, Float32Array, Math,
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'app', 'renderer', 'native-audio-worklet.js'), 'utf8'), ctx);
+  return new Cls();
+}
+
+// 10 ms chunks of a 1 kHz sine (16-bit stereo), continuous phase.
+function chunker(amp = 0.12) {
+  let ph = 0;
+  return (frames) => {
+    const u8 = new Uint8Array(frames * 4), v = new DataView(u8.buffer);
+    for (let i = 0; i < frames; i++) {
+      const s = Math.round(Math.sin(ph) * amp * 32767); ph += (2 * Math.PI * 1000) / 48000;
+      v.setInt16(i * 4, s, true); v.setInt16(i * 4 + 2, s, true);
+    }
+    return u8;
+  };
+}
+
+// Simulates `secs` seconds: the capture delivers 480-frame chunks at 48000*ratio frames/s, the
+// context pulls 128-frame blocks at 48000/s. stallAt: seconds at which the capture stops for stallMs
+// and then delivers everything at once. Returns the ring's stats plus fill range and output steps.
+function simulate(ratio, secs, { stallAt = -1, stallMs = 0 } = {}) {
+  const ring = loadRing();
+  const next = chunker();
+  const out = [new Float32Array(128), new Float32Array(128)];
+  let tCap = 0, tCtx = 0, held = [];
+  let maxFill = 0, minFillPlaying = Infinity, maxStep = 0, last = null, steps = 0;
+  const capDt = 480 / (48000 * ratio), ctxDt = 128 / 48000;
+  while (tCtx < secs) {
+    while (tCap <= tCtx) {
+      const c = next(480);
+      const stalled = stallAt >= 0 && tCap >= stallAt && tCap < stallAt + stallMs / 1000;
+      if (stalled) held.push(c); else { held.forEach((h) => ring.push(h)); held = []; ring.push(c); }
+      tCap += capDt;
+    }
+    ring.process([], [out]);
+    if (ring.playing) { maxFill = Math.max(maxFill, ring.fill); if (tCtx > 1) minFillPlaying = Math.min(minFillPlaying, ring.fill); }
+    for (let i = 0; i < 128; i++) {
+      if (last !== null && tCtx > 0.1) { const d = Math.abs(out[0][i] - last); if (d > maxStep) maxStep = d; if (d > 0.02) steps++; }
+      last = out[0][i];
+    }
+    tCtx += ctxDt;
+  }
+  return { ...ring.stats, maxFill, minFillPlaying, maxStep, steps, latencyMs: Math.round((ring.fill / 48000) * 1000) };
+}
+
+const sineStep = 0.12 * (2 * Math.PI * 1000) / 48000; // largest sample step of the clean tone
+const same = simulate(1, 30);
+console.log('same clock:', JSON.stringify(same));
+check(same.underruns === 0 && same.dropped === 0 && same.repeated === 0 && same.cut === 0, 'same clock: no underrun, no drop/repeat');
+check(same.maxStep <= sineStep * 1.01, `same clock: output is the continuous sine (max step ${same.maxStep.toFixed(4)} vs ${sineStep.toFixed(4)})`);
+
+const fast = simulate(1.005, 60); // capture clock 0.5% fast (way more than real drift)
+console.log('capture 0.5% fast:', JSON.stringify(fast));
+check(fast.dropped > 0 && fast.underruns === 0, 'fast capture: frames dropped, no underrun');
+check(fast.maxFill < 48000 * 0.08, `fast capture: latency stays bounded (max fill ${(fast.maxFill / 48).toFixed(0)} ms)`);
+check(fast.maxStep < sineStep * 2, `fast capture: a dropped frame is a tiny step (max ${fast.maxStep.toFixed(4)})`);
+
+const slow = simulate(0.995, 60);
+console.log('capture 0.5% slow:', JSON.stringify(slow));
+check(slow.repeated > 0, 'slow capture: frames repeated');
+check(slow.underruns <= 1, `slow capture: no repeated underruns (${slow.underruns})`);
+
+const stall = simulate(1, 20, { stallAt: 5, stallMs: 250 }); // main thread busy for 250 ms
+console.log('250 ms stall:', JSON.stringify(stall));
+check(stall.cut === 1, 'stall: the burst after it is cut back at once');
+check(stall.latencyMs < 80, `stall: latency back to normal afterwards (${stall.latencyMs} ms)`);
+
+const shortStall = simulate(1, 30, { stallAt: 5, stallMs: 60 });
+console.log('60 ms stall:', JSON.stringify(shortStall));
+check(shortStall.latencyMs < 80, `short stall: latency back to normal within the run (${shortStall.latencyMs} ms)`);
+
+// Silence is not sent by the capture: every pause is an underrun, then playback waits for the prebuffer.
+{
+  const ring = loadRing();
+  const next = chunker();
+  const out = [new Float32Array(128), new Float32Array(128)];
+  ring.push(next(480)); ring.push(next(480)); ring.process([], [out]);
+  check(!ring.playing && out[0].every((x) => x === 0), 'below the prebuffer: silence, not playing yet');
+  ring.push(next(480)); ring.process([], [out]);
+  check(ring.playing && out[0].some((x) => x !== 0), 'prebuffer reached: plays');
+  for (let i = 0; i < 20; i++) ring.process([], [out]);
+  check(!ring.playing && ring.stats.underruns === 1 && out[0].every((x) => x === 0), 'source pauses: one underrun, silence out');
+  ring.port.onmessage({ data: { stop: true } });
+  check(ring.process([], [out]) === false, 'stop: the processor ends');
+}
+
+// Main-side gate.
+const os = require('os');
+const Module = require('module');
+const origLoad = Module._load;
+Module._load = function (req, ...rest) { return req === 'electron' ? { MessageChannelMain: class {} } : origLoad.call(this, req, ...rest); };
+const na = require('../app/native-audio');
+Module._load = origLoad;
+check(na.nativeAudioSupported('win32', '10.0.19045', 'x64') === (process.platform === 'win32' && process.arch === 'x64'), 'gate: Windows 10 22H2 x64 supported (where the addon loads)');
+check(na.nativeAudioSupported('win32', '10.0.18363', 'x64') === false, 'gate: Windows 10 1909 not supported');
+check(na.nativeAudioSupported('win32', '10.0.26100', 'arm64') === false, 'gate: arm64 not supported (no prebuilt)');
+check(na.nativeAudioSupported('darwin', '24.0.0', 'arm64') === false, 'gate: macOS untouched');
+console.log(`os ${os.release()}`);
+
+const bad = results.filter((r) => !r).length;
+console.log(`\n${results.length - bad}/${results.length} ok`);
+process.exit(bad ? 1 : 0);
