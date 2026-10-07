@@ -169,6 +169,14 @@ function makeFramePipe(source, getPreset, watched = () => true) {
   c.width = size.w; c.height = size.h;
   const track = c.captureStream(0).getVideoTracks()[0];
   const clear = () => { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, c.width, c.height); };
+  // Until the source sends its first frame (a window that starts minimized or protected), friends
+  // get a "waiting" card instead of nothing at all.
+  const slate = () => {
+    clear();
+    ctx.fillStyle = '#A3AAB6'; ctx.font = `700 ${Math.round(c.height * 0.045)}px "Barlow Condensed", sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('Esperando a imagem… (janela minimizada?)', c.width / 2, c.height / 2);
+    track.requestFrame();
+  };
   clear();
   // A restored context is blank and a static window may never send another frame: paint a
   // slate instead of silent black. The next real frame redraws over it (srcW was reset).
@@ -206,7 +214,9 @@ function makeFramePipe(source, getPreset, watched = () => true) {
   };
   const start = (stream) => { const vt = stream.getVideoTracks()[0]; if (vt) pump(vt); };
   start(source);
+  let slated = 0;
   const refresh = setInterval(() => {
+    if (!stopped && !lost && !lastSrc && performance.now() - slated > 1000) { slated = performance.now(); slate(); }
     if (stopped || lost || !last) return;
     // A minimized window delivers no frames: keep the last image but say why it froze.
     if (lastSrc && performance.now() - lastSrc > 2500 && !noticed) {
@@ -486,7 +496,15 @@ export class VoiceEngine extends EventTarget {
     } catch {}
   }
 
-  async join(roomId) {
+  // Two fast clicks on rooms must not run two joins at once (two mics, the older answer applied
+  // to the newer room): they queue.
+  join(roomId) {
+    const run = (this.joinChain || Promise.resolve()).then(() => this.#join(roomId));
+    this.joinChain = run.catch(() => {});
+    return run;
+  }
+  async #join(roomId) {
+    if (this.roomId === roomId) return;
     if (this.roomId) await this.leave();
     this.callGen++;
     if (this.screen) this.stopScreen(true); // an orphan live must never ride into a new call

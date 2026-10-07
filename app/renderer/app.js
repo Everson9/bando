@@ -1557,7 +1557,7 @@ async function e2eStart(res, password) {
 async function e2eUnlock(password) {
   const made = await e2e.unlock(S.me.id, password, S.keyBox);
   if (made) {
-    const r = await net.request('e2e:setup', made);
+    const r = await net.request('e2e:setup', { ...made, auth: await e2e.authKey(S.me.username, password) });
     if (r.ok) { S.me = r.me; S.users.set(r.me.id, r.me); S.keyBox = made.box; }
     else if (r.box) { S.keyBox = r.box; await e2e.unlock(S.me.id, password, r.box); } // another PC set it up first
     // Drop the unregistered key too, so the next start doesn't trust a key the server never got.

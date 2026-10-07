@@ -59,7 +59,9 @@ export const myPub = () => me?.pub || null;
 export async function loadSaved(userId, pub) {
   me = null; dmKeys.clear();
   const rec = await loadLocal(userId).catch(() => null);
-  if (rec?.priv && (!pub || rec.pub === pub)) { me = { userId, priv: rec.priv, pub: rec.pub }; return true; }
+  // Only a key the server also has: a local one whose setup never reached the server would make
+  // this PC "protected" while friends see no key and keep sending in the clear.
+  if (rec?.priv && pub && rec.pub === pub) { me = { userId, priv: rec.priv, pub: rec.pub }; return true; }
   return false;
 }
 

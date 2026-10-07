@@ -879,6 +879,7 @@ export class Hub extends DurableObject {
         // When this account accepted the privacy policy (apps from 0.2.20 on ask before creating it).
         if (d.terms === true) u.termsAt = Date.now();
         this.users[u.id] = u; this.store('user', u);
+        this.setAtt(ws, { pwAt: Date.now() });
         return this.login(ws, u, this.newSession(u.id), d.v);
       }, true),
 
@@ -902,6 +903,7 @@ export class Hub extends DurableObject {
         if (ok === 'need-password') return { ok: false, needPassword: true };
         if (!ok) return { ok: false, error: 'Usuário ou senha errados' };
         this.limDel(kUser);
+        this.setAtt(ws, { pwAt: Date.now() });
         return this.login(ws, u, this.newSession(u.id), d.v);
       }, true),
 
@@ -919,7 +921,7 @@ export class Hub extends DurableObject {
 
       // Confirms the password of the signed-in account (before the app wraps a new key with it,
       // so a typo can't lock the conversations away). Moves an old account to `auth` on the way.
-      'auth:check': H(async function ({ me, d }) {
+      'auth:check': H(async function ({ ws, me, d }) {
         const c = this.limGet('chk:' + me.id);
         if (c && c.n >= 8) return { ok: false, error: 'Muitas tentativas. Espera 1 minuto.' };
         const ok = await this.checkSecret(me, d);
@@ -929,6 +931,7 @@ export class Hub extends DurableObject {
           return { ok: false, error: 'Senha errada' };
         }
         this.limDel('chk:' + me.id);
+        this.setAtt(ws, { pwAt: Date.now() });
       }),
 
       'auth:password': H(async function ({ att, me, d }) {
@@ -985,7 +988,11 @@ export class Hub extends DurableObject {
 
       // The account's DM key: public half for everyone, private half wrapped by the password.
       // Set once; replacing it would make every protected conversation unreadable.
-      'e2e:setup': H(function ({ me, d }) {
+      'e2e:setup': H(async function ({ ws, me, d }) {
+        if (me.pub) return { ok: false, error: 'Já ativada', box: me.keyBox };
+        const att = this.att(ws);
+        const proven = (att.pwAt && Date.now() - att.pwAt < 10 * 60_000) || (isAuth(d.auth) && (await this.checkSecret(me, { auth: d.auth })) === true);
+        if (!proven) return { ok: false, error: 'Digite sua senha de novo pra ativar' };
         if (me.pub) return { ok: false, error: 'Já ativada', box: me.keyBox };
         const box = cleanBox(d.box);
         if (!box || box.pub !== d.pub) return { ok: false, error: 'Chave inválida' };
