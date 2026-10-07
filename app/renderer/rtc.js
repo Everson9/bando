@@ -308,12 +308,100 @@ function applyScreenParams(params, pr, canvasH = 0) {
   enc.priority = enc.networkPriority = 'high';
   params.degradationPreference = pr.keep === 'resolution' || (!pr.keep && pr.content === 'detail') ? 'maintain-resolution' : 'maintain-framerate';
 }
-async function tuneScreenSender(sender, pr) {
-  try { const p = sender.getParameters(); if (p.encodings?.length) { applyScreenParams(p, pr); await sender.setParameters(p); } } catch {}
+async function tuneScreenSender(sender, pr, srcH = 0) {
+  try { const p = sender.getParameters(); if (p.encodings?.length) { applyScreenParams(p, pr, srcH); await sender.setParameters(p); } } catch {}
 }
-async function tuneAudioSender(sender, bitrate) {
-  try { const p = sender.getParameters(); if (p.encodings?.length) { p.encodings[0].maxBitrate = bitrate; await sender.setParameters(p); } } catch {}
+async function tuneAudioSender(sender, bitrate, high = false) {
+  try {
+    const p = sender.getParameters();
+    if (!p.encodings?.length) return;
+    p.encodings[0].maxBitrate = bitrate;
+    if (high) p.encodings[0].priority = p.encodings[0].networkPriority = 'high';
+    await sender.setParameters(p);
+  } catch {}
 }
+// Camera through the SFU: encoded once for everyone, so fixed modest params (480p from a 720p source).
+async function tuneSfuCam(sender) {
+  try {
+    const p = sender.getParameters();
+    if (!p.encodings?.length) return;
+    Object.assign(p.encodings[0], { maxBitrate: 900_000, scaleResolutionDownBy: 1.5, maxFramerate: 30 });
+    p.degradationPreference = 'balanced';
+    await sender.setParameters(p);
+  } catch {}
+}
+
+// ---------- calls with 3+ people go through the SFU ----------
+// What each client tells the room, carried in the voice-state field 'sfu' that the server already
+// stores and relays as three strings (session, video, audio), each cut at 100 chars by the server: no
+// server change needed. Old clients (0.2.24) only read p.sfu for the retired hybrid live, which they
+// never use.
+//   session: my Cloudflare session ('' while I publish nothing)
+//   video:   'v1;<flags>;<cam8>;<scr8>'. Flags: c = I can do SFU calls now, f = my SFU just failed,
+//            m = my mic is published, n = I have no mic (listen-only: nothing to wait for),
+//            a = my live has audio, s = I am in SFU mode right now (friends only drop/retire my direct
+//            link while I say so), o = my hear list didn't fit (see encodeHear). cam8/scr8 name my
+//            camera/live tracks. A reader that doesn't know a flag ignores it.
+//   audio:   the friends I already hear THROUGH the SFU (make-before-break handshake), encodeHear.
+// A client without SFU access (/api/turn sfu:false, every friend today) sends sfu:null as before.
+export const uid8 = (id) => String(id || '').slice(0, 8);
+const id8 = (id) => String(id || '').replace(/\W/g, '').slice(0, 8);
+// Short fixed-width token of a userId (FNV-1a, 5 base-36 chars) for the long form of the hear list.
+export function hearTok(id) {
+  let h = 0x811c9dc5;
+  for (const ch of String(id || '')) { h ^= ch.charCodeAt(0); h = Math.imul(h, 0x01000193) >>> 0; }
+  return h.toString(36).padStart(7, '0').slice(-5);
+}
+const HEAR_MAX = 100; // the server cuts each string at 100 chars
+const HEAR_TOKS = Math.floor((HEAR_MAX - 1) / 5); // '~' + 19 tokens
+// Hear list on the wire. Short form (what the first version sent, still read by it): 'uid8,uid8,...'
+// while it fits in 100 chars (11 friends). Longer: '~' + 5-char tokens, no separator, so 19 friends
+// fit; the ones in `first` (friends I still have a direct link to, who wait for this to retire it)
+// go first. Never a partial id: whoever doesn't fit is left out and `over` says so.
+export function encodeHear(uids, first = []) {
+  const list = [...new Set((uids || []).filter(Boolean))];
+  const short = list.map(uid8).join(',');
+  if (short.length <= HEAR_MAX) return { str: short, over: false };
+  const pri = new Set(first);
+  const order = [...list.filter((u) => pri.has(u)), ...list.filter((u) => !pri.has(u))];
+  return { str: '~' + order.slice(0, HEAR_TOKS).map(hearTok).join(''), over: order.length > HEAR_TOKS };
+}
+export function decodeHear(str) {
+  if (typeof str !== 'string' || !str) return [];
+  if (str[0] === '~') { const out = []; for (let i = 1; i + 5 <= str.length; i += 5) out.push(str.slice(i, i + 5)); return out; }
+  return str.split(',').filter(Boolean);
+}
+// Does this friend's rtc say it hears `uid` through the SFU? (either form of the list)
+export const hearsUid = (rtc, uid) => !!uid && !!rtc?.hear?.length && (rtc.hear.includes(uid8(uid)) || rtc.hear.includes(hearTok(uid)));
+export function parseRtc(x) {
+  if (!x || typeof x.video !== 'string' || !x.video.startsWith('v1;')) return null;
+  const [, flags = '', cam = '', scr = ''] = x.video.split(';');
+  const s = typeof x.session === 'string' && x.session ? x.session : null;
+  return {
+    v: 1, cap: flags.includes('c'), fail: flags.includes('f'), s,
+    sfu: flags.includes('s'), over: flags.includes('o'),
+    mic: s && flags.includes('m') ? 'mic' : null,
+    nomic: flags.includes('n'),
+    cam: s && cam ? 'cam-' + cam : null,
+    scr: s && scr ? `scr-${scr}-v` : null,
+    scra: s && scr && flags.includes('a') ? `scr-${scr}-a` : null,
+    hear: decodeHear(x.audio),
+  };
+}
+// room: participants (deduped, me included) with .rtc. 'norc' = someone sent no rtc at all (an old
+// client, or a state not pushed yet after a reconnect); 'nocap' = someone said no.
+export function targetMode(room) {
+  if (room.length < 3) return { mode: 'p2p', why: room.length < 2 ? 'alone' : 'small' };
+  if (room.some((p) => p.rtc && !p.rtc.cap)) return { mode: 'p2p', why: 'nocap' };
+  if (room.some((p) => !p.rtc)) return { mode: 'p2p', why: 'norc' };
+  return { mode: 'sfu', why: 'ok' };
+}
+// Timers (ms). Starting values, tune from test/sfu-3mais.js logs. Tests may override engine.sfuCfg.
+export const SFU_CFG = {
+  toSfu: 1500, toP2p: 10000, norc: 3000, deadline: 12000, silence: 6000, offerWait: 3000,
+  retireSelf: 15000, retireSelfFail: 5000, flapN: 4, flapWin: 120000, flapHold: 300000,
+  backoffS: [30, 120, 300, 900], healthyReset: 600000,
+};
 
 export class VoiceEngine extends EventTarget {
   constructor(socket) {
@@ -337,8 +425,15 @@ export class VoiceEngine extends EventTarget {
     this.sfu = null;
     this.sfuApi = null;
     this.sfuAvailable = false;
-    this.sfuScreen = null; // what we publish: { session, video, audio, mids }
-    this.sfuStreams = new Map(); // streamId -> { stream, mids, el, userId } pulled from the SFU
+    this.sfuStreams = new Map(); // streamId -> { stream, mids, el, userId } lives pulled from the SFU
+    // SFU call mode (3+ people). mode 'p2p' | 'sfu'; room = last participants (with .rtc).
+    this.mode = 'p2p';
+    this.sfuPhase = null; // 'switch' while links are being moved, 'stable' after
+    this.room = [];
+    this.sfuMine = null; // what I publish: { mic, cam, scr, scra }, each { name, mid, sender, track }
+    this.sfuPeers = new Map(); // userId -> { userId, sid, session, mic, cam, active: 'sfu'|null, since }
+    this.sfuCfg = { ...SFU_CFG };
+    this.sfuFault = null; // test hook: 'push' | 'silence'
     // Every live we watch (streamId -> via). Sent as a comma-joined 'watch' so each sharer counts us.
     this.watchSet = new Map();
     this.ctx = null;
@@ -356,9 +451,14 @@ export class VoiceEngine extends EventTarget {
       // has no mic, or it kept an old link we dropped), we offer.
       this.gone?.delete(socketId);
       const room = this.roomId;
-      setTimeout(() => { if (this.roomId === room && !this.peers.has(socketId) && !this.gone?.has(socketId)) this.#peer(socketId); }, 1500);
+      // In an SFU call a capable newcomer gets no direct link: we pull its tracks instead.
+      setTimeout(() => { if (this.roomId === room && !this.peers.has(socketId) && !this.gone?.has(socketId) && !this.#sfuSkips(socketId)) this.#peer(socketId); }, 1500);
     });
-    socket.on('voice:peer-left', ({ socketId, reason }) => { (this.gone ||= new Set()).add(socketId); this.#peerLeft(socketId, reason); });
+    socket.on('voice:peer-left', ({ socketId, reason }) => {
+      (this.gone ||= new Set()).add(socketId);
+      this.#peerLeft(socketId, reason);
+      if (reason === 'leave') for (const e of [...this.sfuPeers.values()]) if (e.sid === socketId) { this.#dropSfuPeer(e.userId); this.#decideMode(); }
+    });
     socket.on('rtc:signal', ({ from, data }) => this.#onSignal(from, data));
   }
 
@@ -507,13 +607,27 @@ export class VoiceEngine extends EventTarget {
   // Exposed for the settings mic test, so it hears exactly what friends hear.
   testMic() { return this.#getMic(); }
 
-  // TURN relay credentials from our server (app sets engine.iceProvider). Cached for 12h.
+  // TURN relay credentials from our server (app sets engine.iceProvider), cached for 12h; joins
+  // never wait on a refresh. SFU access is re-asked in the background on a join: after 2 min for a
+  // client that has it (the server can take it away: usage brake, tester list; a refused SFU call,
+  // 503 'sfu off', falls back quietly meanwhile), after 30 min for one told 'no' (the owner can turn
+  // the SFU on for everyone; it shows from the next join on, without restarting the app).
   async #loadIce() {
-    if (this.iceServers && Date.now() - this.iceAt < 12 * 3600 * 1000) return;
+    const now = Date.now();
+    if (this.iceServers && now - this.iceAt < 12 * 3600 * 1000) {
+      if (now - (this.sfuAt || 0) >= (this.sfuAvailable ? 120000 : 1800000) && !this.sfuAsking) {
+        this.sfuAsking = true;
+        Promise.resolve(this.iceProvider?.())
+          .then((r) => { if (r && typeof r === 'object') { this.sfuAvailable = !!r.sfu; this.sfuAt = Date.now(); } })
+          .catch(() => {})
+          .finally(() => { this.sfuAsking = false; });
+      }
+      return;
+    }
     try {
       const r = await this.iceProvider?.();
-      if (r?.iceServers?.length) { this.iceServers = r.iceServers; this.iceAt = Date.now(); this.relay = !!r.relay; }
-      this.sfuAvailable = !!r?.sfu;
+      if (r?.iceServers?.length) { this.iceServers = r.iceServers; this.iceAt = now; this.relay = !!r.relay; }
+      if (r && typeof r === 'object') { this.sfuAvailable = !!r.sfu; this.sfuAt = now; }
     } catch {}
   }
 
@@ -547,7 +661,14 @@ export class VoiceEngine extends EventTarget {
       throw new Error(res?.error || 'Falha ao entrar');
     }
     if (!this.mic) this.muted = true;
-    for (const p of res.peers) this.#peer(p.socketId);
+    this.room = res.peers.map((p) => ({ socketId: p.socketId, userId: p.userId, rtc: parseRtc(p.sfu) }));
+    for (const p of res.peers) if (p.userId) this.bindUser(p.socketId, p.userId);
+    // The one who makes it 3 goes straight to the SFU (joining has no audio to lose): no direct
+    // links to capable friends. Anyone not capable still gets one (old client path).
+    if (this.mode !== 'sfu' && targetMode(this.#roomNow()).mode === 'sfu') this.#enterSfu(true);
+    for (const p of this.room) if (this.mode !== 'sfu' || !p.rtc?.cap) this.#peer(p.socketId);
+    // The join state carries no 'sfu': tell the room right away whether I can do SFU calls.
+    if (this.sfuAvailable) this.#pushState();
     if (this.mic) this.#meter('me', this.mic);
     this.#startMeters();
     this.#emit('change');
@@ -560,9 +681,11 @@ export class VoiceEngine extends EventTarget {
     this.socket.emit('voice:leave', {}, () => {});
     for (const id of [...this.peers.keys()]) this.#dropPeer(id);
     for (const id of [...this.sfuStreams.keys()]) this.unwatchSfu(id);
-    this.sfuScreen = null;
+    this.#resetSfu();
     this.sfu?.destroy();
     this.sfu = null;
+    this.sfuPub?.destroy();
+    this.sfuPub = null;
     this.watchSet.clear();
     this.#stopLocal();
     this.roomId = null;
@@ -591,14 +714,16 @@ export class VoiceEngine extends EventTarget {
   }
 
   #pushState() {
+    const sfu = this.#rtcWire();
+    this.lastWire = JSON.stringify(sfu);
     this.socket.emit('voice:state', {
       muted: this.muted,
       deafened: this.deafened,
       video: this.cam?.id || null,
       screen: this.screen?.id || null,
       watch: [...this.watchSet.keys()].join(',') || null,
-      via: [...this.watchSet.values()][0] || null, // one value is enough while the SFU is off (all p2p)
-      sfu: this.sfuScreen ? { session: this.sfuScreen.session, video: this.sfuScreen.video, audio: this.sfuScreen.audio } : null,
+      via: [...this.watchSet.values()][0] || null,
+      sfu,
     });
   }
 
@@ -614,20 +739,48 @@ export class VoiceEngine extends EventTarget {
     this.#pushState();
   }
 
-  // ---------- SFU (hybrid live) ----------
+  // ---------- SFU ----------
+  // Two Cloudflare sessions per client: this.sfu only PULLS (friends' mics/cameras/lives) and
+  // this.sfuPub only PUSHES (mine; its session is the one advertised). One pc doing both broke: after
+  // pulling a video (Cloudflare's payload types), our own offer for a new pushed video failed with
+  // "Duplicate payload type" (measured 2026-10-07, test/sfu-3mais.js).
   #getSfu() {
     if (!this.sfu) {
-      this.sfu = new SfuClient(this.sfuApi);
-      this.sfu.onClosed = () => this.#emit('error', 'A conexão com o servidor de live caiu');
+      const c = (this.sfu = new SfuClient(this.sfuApi, this.iceServers));
+      c.onClosed = (why) => {
+        if (this.sfu !== c) return;
+        if (this.mode === 'sfu') return this.#sfuFail('pc ' + why);
+        // Back in P2P, kept only for make-before-break: nothing comes through it any more. Give every
+        // friend back to the direct link and drop it, so a quick return to the SFU starts clean.
+        for (const e of this.sfuPeers.values()) { if (e.active === 'sfu') this.#setActive(e, null); this.#dropPulls(e); e.session = null; }
+        for (const id of [...this.sfuStreams.keys()]) this.unwatchSfu(id);
+        c.destroy();
+        this.sfu = null;
+        this.#emit('change');
+      };
     }
     return this.sfu;
   }
+  #getPub() {
+    if (!this.sfuPub) {
+      const c = (this.sfuPub = new SfuClient(this.sfuApi, this.iceServers));
+      c.onClosed = (why) => {
+        if (this.sfuPub !== c) return;
+        if (this.mode === 'sfu') return this.#sfuFail('pc pub ' + why);
+        // Same outside SFU mode: stop advertising a dead session (friends would pull nothing).
+        c.destroy();
+        this.sfuPub = null;
+        this.sfuMine = null;
+        this.#pushState();
+      };
+    }
+    return this.sfuPub;
+  }
 
-  // Sharer: nobody watches through the SFU any more — stop that extra encode + upload.
+  // Sharer: nobody watches any more (15 s, decided by the app) — stop that encode + upload.
   unpublishScreenFromSfu() {
-    if (!this.sfuScreen) return;
-    this.sfu?.close(this.sfuScreen.mids);
-    this.sfuScreen = null;
+    if (!this.sfuMine?.scr && !this.sfuMine?.scra) return;
+    this.#closeMine('scr'); this.#closeMine('scra');
     this.#pushState();
   }
 
@@ -652,40 +805,58 @@ export class VoiceEngine extends EventTarget {
     return pr;
   }
 
-  // Sharer: publish our live once to the SFU (asked by a viewer through rtc:signal).
+  // Sharer in an SFU call, while someone watches: VP8 (software) from the raw capture track, never
+  // the GPU canvas pipe (hardware H.264 decodes 0 frames through Cloudflare, step 1 of sfu-3mais).
   async publishScreenToSfu() {
-    if (!this.screen || this.sfuScreen || this.sfuPublishing || !this.sfuAvailable) return;
+    if (!this.screen || this.mode !== 'sfu' || this.sfuMine?.scr || this.sfuPublishing || !this.sfuAvailable) return;
     this.sfuPublishing = true;
-    const stream = this.screen;
+    const stream = this.screen, gen = this.callGen;
     try {
-      const v = stream.getVideoTracks()[0];
+      const v = stream.source?.getVideoTracks()[0] || stream.getVideoTracks()[0];
       const a = stream.getAudioTracks()[0];
-      const id = stream.id.replace(/[^\w]/g, '').slice(0, 40);
-      const items = [{ track: v, name: `scr-${id}-v`, stream, prepare: (tr) => this.#preferLive(tr), tune: (s) => tuneScreenSender(s, this.screenPreset) }];
-      if (a) items.push({ track: a, name: `scr-${id}-a`, stream, tune: (s) => tuneAudioSender(s, 160_000) });
-      // No SDP munging here: extra fmtp params (x-google-*) made Cloudflare fail to match the codec,
-      // so it forwarded packets with our payload type and viewers got 0 frames (black/frozen live).
-      // Bitrate is capped by tuneScreenSender (setParameters) instead.
-      const r = await this.#getSfu().push(items);
-      if (this.screen !== stream) return this.sfu.close(r.mids); // stopped meanwhile
-      this.sfuScreen = { session: r.sessionId, video: items[0].name, audio: a ? items[1].name : null, mids: r.mids };
+      const i = id8(stream.id);
+      const srcH = () => v.getSettings?.().height || 0;
+      // No SDP munging on the SFU leg: extra fmtp params (x-google-*) made Cloudflare fail to match
+      // the codec (viewers got 0 frames). Bitrate is capped by setParameters instead. No
+      // setCodecPreferences either: Chromium's default order already puts VP8 first, and on a pc
+      // that already pulled a video (Cloudflare's payload types) it made setLocalDescription fail
+      // with "Duplicate payload type" (measured 2026-10-07, test/sfu-3mais.js).
+      const items = [{ track: v, name: `scr-${i}-v`, stream, tune: (s) => tuneScreenSender(s, softCap(this.screenPreset), srcH()) }];
+      if (a) items.push({ track: a, name: `scr-${i}-a`, stream, tune: (s) => tuneAudioSender(s, 160_000) });
+      const pub = this.#getPub(); // the close below must hit THIS client, never a newer one
+      const r = await pub.push(items);
+      if (this.screen !== stream || gen !== this.callGen || this.sfuPub !== pub || this.mode !== 'sfu') return pub.close(r.mids); // stopped meanwhile
+      const m = (this.sfuMine ||= {});
+      // A source switch while the push was in flight found no SFU sender to move: move it now.
+      const nv = stream.source?.getVideoTracks()[0] || stream.getVideoTracks()[0] || null;
+      const na = stream.getAudioTracks()[0] || null;
+      if (nv !== v) r.senders[0].replaceTrack(nv).catch(() => {});
+      if (a && na !== a) r.senders[1].replaceTrack(na).catch(() => {});
+      m.scr = { name: items[0].name, mid: r.mids[0], sender: r.senders[0], track: nv, id8: i };
+      m.scra = a ? { name: items[1].name, mid: r.mids[1], sender: r.senders[1], track: na } : null;
+      this.livePushFails = 0;
       this.#pushState();
     } catch (e) {
-      console.warn('sfu publish', e);
-      this.#emit('error', 'Servidor de live indisponível agora');
+      console.warn('sfu publish', e?.name, e?.message);
+      // Viewers wait for this live through the SFU and there is no direct path inside an SFU call:
+      // one retry, then it counts as an SFU failure (the call goes back to P2P, where it plays).
+      if (e?.sfuOff) this.#sfuOff('push live');
+      else if (this.screen === stream && gen === this.callGen && this.mode === 'sfu') {
+        if ((this.livePushFails = (this.livePushFails || 0) + 1) >= 2) { this.livePushFails = 0; this.#sfuFail('push live', e); }
+        else setTimeout(() => { if (this.screen === stream && gen === this.callGen) this.publishScreenToSfu(); }, 2000);
+      }
     } finally {
       this.sfuPublishing = false;
     }
   }
 
-  requestSfu(sharerSocketId) {
-    this.socket.emit('rtc:signal', { to: sharerSocketId, data: { sfuNeed: true } });
-  }
-
   // Viewer: pull a friend's live from the SFU.
   async watchSfu(streamId, userId, info) {
-    if (this.sfuStreams.has(streamId)) return;
-    const entry = { pending: true, userId, mids: [] };
+    const old = this.sfuStreams.get(streamId);
+    // A leftover copy from the sharer's previous SFU session (republished meanwhile) is dead: pull again.
+    if (old && old.session && info?.session && old.session !== info.session) this.unwatchSfu(streamId);
+    else if (old) return;
+    const entry = { pending: true, userId, mids: [], session: info?.session };
     this.sfuStreams.set(streamId, entry);
     try {
       const got = await this.#getSfu().pull(info.session, [info.video, info.audio].filter(Boolean));
@@ -716,9 +887,11 @@ export class VoiceEngine extends EventTarget {
         if (this.settings.outputId) el.setSinkId?.(this.settings.outputId).catch(() => {});
         el.play().catch(() => {});
         entry.el = el;
-        this.#level(el, el.srcObject, this.settings.streamVolumes?.[userId] ?? 1);
+        this.#level(el, el.srcObject, this.#sfuLiveVol(entry));
       }
       entry.pending = false;
+      // Its copy decodes: a direct link held for this live (#liveHold) may now be retired.
+      if (this.mode === 'sfu' && this.sfuAvailable) this.#pushState();
       this.#emit('change');
     } catch (e) {
       this.sfuStreams.delete(streamId);
@@ -766,7 +939,8 @@ export class VoiceEngine extends EventTarget {
   setDeafened(v) {
     this.deafened = !!v;
     for (const p of this.peers.values()) this.#applyVolume(p);
-    for (const e of this.sfuStreams.values()) if (e.el) this.#level(e.el, e.el.srcObject, this.settings.streamVolumes?.[e.userId] ?? 1);
+    for (const e of this.sfuPeers.values()) this.#applySfuVolume(e);
+    for (const e of this.sfuStreams.values()) if (e.el) this.#level(e.el, e.el.srcObject, this.#sfuLiveVol(e));
     this.mic?.getAudioTracks().forEach((t) => (t.enabled = this.#micOpen()));
     this.#pushState();
     this.#emit('change');
@@ -775,13 +949,15 @@ export class VoiceEngine extends EventTarget {
   setUserVolume(userId, vol) {
     this.settings.volumes[userId] = vol;
     for (const p of this.peers.values()) if (p.userId === userId) this.#applyVolume(p);
+    const e = this.sfuPeers.get(userId);
+    if (e) this.#applySfuVolume(e);
   }
 
   // Volume of a friend's screen-share audio, separate from their mic.
   setStreamVolume(userId, vol) {
     (this.settings.streamVolumes ||= {})[userId] = vol;
     for (const p of this.peers.values()) if (p.userId === userId) this.#applyVolume(p);
-    for (const e of this.sfuStreams.values()) if (e.el && e.userId === userId) this.#level(e.el, e.el.srcObject, vol);
+    for (const e of this.sfuStreams.values()) if (e.el && e.userId === userId) this.#level(e.el, e.el.srcObject, this.#sfuLiveVol(e));
   }
 
   markScreen(streamId) {
@@ -844,6 +1020,7 @@ export class VoiceEngine extends EventTarget {
       // First mic of this call: add it to every link (renegotiates, like turning the camera on).
       // Still muted (joined listen-only), so the user unmutes on purpose.
       for (const p of this.peers.values()) this.#addStream(p, fresh, 'mic');
+      if (this.mode === 'sfu') this.#ensureMine().catch((e) => this.#sfuFail('push', e));
       this.#emit('change');
       return;
     }
@@ -852,6 +1029,10 @@ export class VoiceEngine extends EventTarget {
       const s = p.pc.getSenders().find((x) => x.track?.kind === 'audio' && p.senderStreams.get(x) === 'mic');
       if (s) senders.push(s);
     }
+    // The SFU mic sender too (same track object as the direct links). The 'silence' test fault
+    // keeps it empty on purpose.
+    const sm = this.sfuMine?.mic;
+    if (sm) { sm.track = track; if (this.sfuFault !== 'silence') senders.push(sm.sender); }
     // All at once and each failure swallowed: one closing peer must not leave the others on the
     // old mic, nor skip releasing it. replaceTrack is ordered per pc, so a newer pick still wins.
     try {
@@ -865,6 +1046,7 @@ export class VoiceEngine extends EventTarget {
     this.settings.outputId = deviceId;
     for (const p of this.peers.values()) for (const el of p.audioEls.values()) el.setSinkId?.(deviceId || '').catch(() => {});
     for (const e of this.sfuStreams.values()) e.el?.setSinkId?.(deviceId || '').catch(() => {});
+    for (const e of this.sfuPeers.values()) e.mic?.el?.setSinkId?.(deviceId || '').catch(() => {});
     this.playCtx?.setSinkId?.(deviceId || '').catch(() => {});
   }
 
@@ -956,7 +1138,8 @@ export class VoiceEngine extends EventTarget {
     const cap = this.screen.source?.getVideoTracks()[0] || vt;
     try { await cap.applyConstraints({ width: { max: preset.width }, height: { max: preset.height }, frameRate: { ideal: preset.fps, max: preset.fps } }); } catch {}
     for (const p of this.peers.values()) this.#tune(p);
-    if (this.sfu?.pc) for (const s of this.sfu.pc.getSenders()) if (s.track === vt) tuneScreenSender(s, preset);
+    const ss = this.sfuMine?.scr;
+    if (ss) tuneScreenSender(ss.sender, softCap(preset), ss.track.getSettings?.().height || 0);
     this.#emit('change');
   }
 
@@ -997,11 +1180,17 @@ export class VoiceEngine extends EventTarget {
     // Asked for audio but the new capture brought none: keep the old track. Windows loopback is
     // the whole PC's sound, not the window's, so it is still right. (stopScreen stops live's tracks.)
     const keepA = !!withAudio && !!oldA && !na;
-    const senders = [...[...this.peers.values()].flatMap((p) => p.pc.getSenders()), ...(this.sfu?.pc?.getSenders() || [])];
+    const senders = [...[...this.peers.values()].flatMap((p) => p.pc.getSenders()), ...(this.sfuPub?.pc?.getSenders() || [])];
     for (const s of senders) {
       if (oldV && s.track === oldV) await s.replaceTrack(nv).catch(() => {});
       else if (oldA && !keepA && s.track === oldA) await s.replaceTrack(na).catch(() => {});
     }
+    // The SFU leg sends the raw capture even on the GPU path (oldV is null there): move it to the
+    // new capture before the old one is stopped below.
+    const ss = this.sfuMine?.scr;
+    if (ss && ss.track !== nv) { await ss.sender.replaceTrack(nv).catch(() => {}); ss.track = nv; }
+    const sa = this.sfuMine?.scra;
+    if (sa && oldA && !keepA && sa.track === oldA) { sa.track = na; }
     if (oldV) { live.removeTrack(oldV); live.addTrack(nv); oldV.stop(); }
     if (oldA && !keepA) { live.removeTrack(oldA); oldA.stop(); if (na) live.addTrack(na); }
     live.source?.getTracks().forEach((t) => t !== nv && t !== na && !(keepA && t === oldA) && t.stop());
@@ -1053,7 +1242,8 @@ export class VoiceEngine extends EventTarget {
     try { await vt.applyConstraints({ frameRate: { ideal: preset.fps, max: preset.fps }, width: { max: preset.width }, height: { max: preset.height } }); } catch {}
     // GPU path when the PC has a hardware H.264 encoder (settings.liveGpu === false forces VP8/CPU).
     // Checked before touching the current live, so a stale start changes nothing.
-    const gpu = this.settings.liveGpu !== false && (await gpuH264Available(preset));
+    // In an SFU call the live goes VP8 from the start: GPU H.264 doesn't decode through Cloudflare.
+    const gpu = this.settings.liveGpu !== false && this.mode !== 'sfu' && (await gpuH264Available(preset));
     if (stale(stream)) throw new Error('Saiu da call');
     vt.addEventListener('ended', () => this.stopScreen());
     if (this.screen) this.stopScreen(true);
@@ -1071,7 +1261,10 @@ export class VoiceEngine extends EventTarget {
       if (stale(stream)) throw new Error('Saiu da call');
     }
     this.screenAudience = 0;
-    this.pipe = gpu ? makeCanvasPipe(new MediaStream([vt]), () => this.screenPreset, () => this.screenAudience > 0) : null;
+    // Drawn only while a direct link can carry it: in an SFU call the live goes up as VP8 from the raw
+    // capture (publishScreenToSfu) and the pipe idles at its keyframe refresh.
+    this.pipe = gpu ? makeCanvasPipe(new MediaStream([vt]), () => this.screenPreset, () => this.screenAudience > 0 && this.peers.size > 0) : null;
+    this.screenSfuStart = this.mode === 'sfu' && this.settings.liveGpu !== false;
     if (this.pipe) this.pipe.track.contentHint = preset.content;
     const out = this.pipe ? new MediaStream([this.pipe.track, ...stream.getAudioTracks()]) : stream;
     out.source = stream; // original capture, stopped together
@@ -1097,7 +1290,7 @@ export class VoiceEngine extends EventTarget {
     stream.source?.getTracks().forEach((t) => t.stop());
     window.bando.boost?.(false);
     for (const p of this.peers.values()) this.#removeStream(p, 'screen');
-    if (this.sfuScreen) { this.sfu?.close(this.sfuScreen.mids); this.sfuScreen = null; }
+    this.#closeMine('scr'); this.#closeMine('scra');
     if (!silent) { this.#pushState(); this.#emit('change'); }
   }
 
@@ -1143,8 +1336,7 @@ export class VoiceEngine extends EventTarget {
       const sender = [...p.senderStreams].find(([s, k]) => k === 'screen' && s.track?.kind === 'video')?.[0];
       if (sender) senders.push(sender);
     }
-    const vt = this.screen?.getVideoTracks()[0];
-    for (const s of this.sfu?.pc?.getSenders() || []) if (vt && s.track === vt) senders.push(s);
+    if (this.sfuMine?.scr) senders.push(this.sfuMine.scr.sender);
     return senders;
   }
 
@@ -1234,6 +1426,7 @@ export class VoiceEngine extends EventTarget {
     // advertising camera-on with a dead black sender. The guard ignores an old camera's late 'ended'.
     cam.getVideoTracks()[0]?.addEventListener('ended', () => { if (this.cam === cam) this.stopCamera(); });
     for (const p of this.peers.values()) this.#addStream(p, this.cam, 'cam');
+    if (this.mode === 'sfu') this.#ensureMine().catch((e) => this.#sfuFail('push', e));
     this.#pushState();
     this.#emit('change');
   }
@@ -1243,13 +1436,19 @@ export class VoiceEngine extends EventTarget {
     this.cam.getTracks().forEach((t) => t.stop());
     this.cam = null;
     for (const p of this.peers.values()) this.#removeStream(p, 'cam');
+    this.#closeMine('cam');
     this.#pushState();
     this.#emit('change');
   }
 
   // Remote stream lookup for the UI (participant.video / participant.screen hold stream ids).
+  // A friend heard through the SFU shows the SFU camera (named after the same stream id).
   remoteStream(socketId, streamId) {
-    return this.sfuStreams.get(streamId)?.stream || this.peers.get(socketId)?.streams.get(streamId) || null;
+    const sl = this.sfuStreams.get(streamId);
+    if (sl?.stream && !sl.pending) return sl.stream; // still checking for a decoded frame: keep the direct one
+    const e = this.sfuPeers.get(this.sidUser?.get(socketId));
+    if (e?.active === 'sfu' && e.cam && e.cam.name === 'cam-' + id8(streamId)) return e.cam.stream;
+    return this.peers.get(socketId)?.streams.get(streamId) || null;
   }
 
   // ---------- surviving a server reconnect ----------
@@ -1303,7 +1502,10 @@ export class VoiceEngine extends EventTarget {
     }
     for (const x of res.peers) {
       if (x.userId) this.bindUser(x.socketId, x.userId);
-      if (!this.#adopt(x.socketId, x.userId)) this.#peer(x.socketId);
+      // In an SFU call, friends heard through the SFU need no direct link: their state (resent
+      // right after their own reconnect) re-keys the SFU entry by userId.
+      const viaSfu = this.mode === 'sfu' && (parseRtc(x.sfu)?.cap || this.sfuPeers.has(x.userId));
+      if (!this.#adopt(x.socketId, x.userId) && !viaSfu) this.#peer(x.socketId);
       // Still in the room under the same socket (only we reconnected): keep them.
       const p = this.peers.get(x.socketId);
       if (p) { clearTimeout(p.orphan); p.orphan = null; }
@@ -1311,6 +1513,10 @@ export class VoiceEngine extends EventTarget {
     // Our own socket id changed: the polite/impolite roles depend on it and must match what the
     // friends compute (they re-key us with the new id), or a renegotiation can deadlock.
     for (const p of this.peers.values()) p.polite = this.socket.id > p.socketId;
+    // A server restart drops every socket at once and the room comes back one by one, each state
+    // without its SFU info at first. The Cloudflare media never stopped: don't leave the SFU over it.
+    if (this.mode === 'sfu') this.resumeHoldUntil = Date.now() + 20000;
+    this.syncRoom([...res.peers, { socketId: this.socket.id, userId: this.myUserId }]);
     this.#pushState(); // camera / live / watching / sfu info
     this.#emit('change');
     return true;
@@ -1367,7 +1573,8 @@ export class VoiceEngine extends EventTarget {
         if (this.settings.outputId) el.setSinkId?.(this.settings.outputId).catch(() => {});
         p.audioEls.set(stream.id, el);
         el.play().catch(() => {});
-        if (!p.meterStream && !this.screenIds.has(stream.id)) { p.meterStream = stream.id; this.#meter(socketId, stream); }
+        // The speaking meter follows whichever path is active for this friend (SFU or this link).
+        if (!p.meterStream && !this.screenIds.has(stream.id)) { p.meterStream = stream.id; if (!this.#sfuOn(p.userId)) this.#meter(p.socketId, stream); }
         this.#applyVolume(p);
       }
       // An ended live leaves an empty stream: drop it and its audio chain, or every live a friend
@@ -1386,6 +1593,7 @@ export class VoiceEngine extends EventTarget {
       this.#emit('change');
     };
     pc.onconnectionstatechange = () => {
+      if (p.retiring) return; // closed on purpose (the SFU carries this friend now): never revive it
       if (pc.connectionState === 'failed') pc.restartIce();
       watchIce();
       this.#emit('change');
@@ -1400,7 +1608,7 @@ export class VoiceEngine extends EventTarget {
       clearTimeout(p.iceTimer);
       if (pc.connectionState === 'connected' || pc.connectionState === 'closed') { if (pc.connectionState === 'connected') iceTries = 0; return; }
       p.iceTimer = setTimeout(() => {
-        if (this.peers.get(p.socketId) !== p || pc.connectionState === 'connected') return;
+        if (p.retiring || this.peers.get(p.socketId) !== p || pc.connectionState === 'connected') return;
         if (!p.polite && (p.rebuilds || 0) < 3) return this.#rebuild(p.socketId);
         if (pc.signalingState === 'stable' && pc.remoteDescription && iceTries < 4) { iceTries++; pc.restartIce(); }
         watchIce();
@@ -1415,7 +1623,8 @@ export class VoiceEngine extends EventTarget {
   }
 
   #applyVolume(p) {
-    const mic = (p.userId && this.settings.volumes[p.userId]) ?? 1;
+    // Standby: this friend's voice already plays through the SFU; the link's element stays playing, silent.
+    const mic = this.#sfuOn(p.userId) ? 0 : (p.userId && this.settings.volumes[p.userId]) ?? 1;
     const live = (p.userId && this.settings.streamVolumes?.[p.userId]) ?? 1;
     for (const [streamId, el] of p.audioEls) this.#level(el, el.srcObject, this.screenIds.has(streamId) ? live : mic);
   }
@@ -1502,10 +1711,14 @@ export class VoiceEngine extends EventTarget {
     }
   }
 
-  async #onSignal(from, { description, candidate, sfuNeed }) {
+  async #onSignal(from, { description, candidate }) {
     if (!this.roomId) return;
     if (!this.peers.has(from)) this.#adopt(from, this.sidUser?.get(from));
-    if (sfuNeed) return this.publishScreenToSfu();
+    // SFU call: a friend that is itself in SFU mode ('s') had its direct link dropped on purpose (or
+    // never made). Its late offers/candidates must not bring it back. A friend NOT in SFU mode (it went
+    // back to P2P, e.g. while my reconnect hold keeps me here) needs that link: always accepted, as
+    // are non-capable peers. A friend that leaves SFU mode pushes that state before signalling.
+    if (this.mode === 'sfu' && !this.peers.has(from) && this.#rtcOfSid(from)?.sfu) return;
     const p = this.#peer(from);
     const pc = p.pc;
     try {
@@ -1579,9 +1792,528 @@ export class VoiceEngine extends EventTarget {
     p.pc.close();
     this.peers.delete(socketId);
     this.#retuneCams();
-    this.#unmeter(socketId);
-    this.speaking.delete(socketId);
+    // A friend heard through the SFU keeps its meter under the same socket id: closing the direct
+    // link (retire after the switch) must not take that meter down with it.
+    if (!this.#sfuOn(p.userId)) { this.#unmeter(socketId); this.speaking.delete(socketId); }
     this.#emit('change');
+  }
+
+  // ---------- SFU call mode (3+ people) ----------
+  // Rule (owner, 2026-10-07): 2 people stay P2P; 3+ where EVERYONE can do it go through the SFU
+  // (one upload each instead of N-1). Any failure falls back to P2P. Every client runs the same
+  // rule on the same shared state; links are moved per friend, make-before-break.
+
+  // "I can do SFU calls right now". LS bando.voice.sfu = false is the owner's escape hatch.
+  get sfuCap() {
+    const now = Date.now();
+    return !!this.sfuAvailable && !!this.sfuApi && this.settings.sfu !== false && now >= (this.sfuBackoffUntil || 0) && now >= (this.sfuFlapUntil || 0);
+  }
+  get myUserId() { return this.sidUser?.get(this.socket.id) || this.userId || null; }
+
+  #rtcWire() {
+    if (!this.sfuAvailable) return null; // friends without SFU access send exactly what 0.2.24 sends
+    const m = this.sfuMine;
+    const pub = !!(m && (m.mic || m.cam || m.scr));
+    // Hear: friends whose voice plays through the SFU, minus a sharer whose live I watch on the direct
+    // link while its SFU copy isn't decoding yet (listing them would let them close that link).
+    const heard = [...this.sfuPeers.values()].filter((e) => e.active === 'sfu' && !this.#liveHold(e)).map((e) => e.userId);
+    const hear = encodeHear(heard, heard.filter((u) => this.#peerOf(u)));
+    const flags = (this.sfuCap ? 'c' : '') + (this.sfuFailed ? 'f' : '') + (m?.mic ? 'm' : '') + (this.mic ? '' : 'n') + (m?.scra ? 'a' : '')
+      + (this.mode === 'sfu' ? 's' : '') + (hear.over ? 'o' : '');
+    return { session: (pub && this.sfuPub?.sessionId) || '', video: `v1;${flags};${m?.cam?.id8 || ''};${m?.scr?.id8 || ''}`, audio: hear.str };
+  }
+  // The rtc a friend advertises, by socket id (or the same user under an older socket).
+  #rtcOfSid(sid) {
+    const uid = this.sidUser?.get(sid);
+    return (this.room || []).find((p) => p.socketId === sid || (uid && p.userId === uid))?.rtc || null;
+  }
+  // I watch a live this friend sends me on the direct link, and its SFU copy hasn't decoded a frame
+  // yet: that link must stay (closing it now would blank the live).
+  #liveHold(e) {
+    const p = this.#peerOf(e.userId);
+    if (!p || p.pc.connectionState === 'closed') return false;
+    for (const id of this.watchSet.keys()) {
+      if (!p.streams.has(id) && !p.recvByStream.has(id)) continue;
+      const s = this.sfuStreams.get(id);
+      if (!s?.stream || s.pending) return true;
+    }
+    return false;
+  }
+
+  // The room as everyone sees it, with MY entry built from my live state (the server's echo lags).
+  #roomNow() {
+    const me = this.socket.id, myU = this.myUserId;
+    const others = (this.room || []).filter((p) => p.socketId !== me && (!myU || p.userId !== myU));
+    return [...others, { socketId: me, userId: myU, rtc: parseRtc(this.#rtcWire()) }];
+  }
+  #capableSid(sid) {
+    const uid = this.sidUser?.get(sid);
+    return (this.room || []).some((p) => (p.socketId === sid || (uid && p.userId === uid)) && p.rtc?.cap);
+  }
+  #sfuSkips(sid) {
+    if (!this.#capableSid(sid)) return false;
+    return this.mode === 'sfu' || targetMode(this.#roomNow()).mode === 'sfu';
+  }
+  #sfuOn(uid) { return !!uid && this.sfuPeers.get(uid)?.active === 'sfu'; }
+  #peerOf(uid) { for (const p of this.peers.values()) if (uid && p.userId === uid) return p; return null; }
+
+  // Called by the app on every voice:update of my room (participants deduped, raw voice state).
+  syncRoom(list) {
+    if (!this.roomId) return;
+    this.room = (list || []).map((p) => ({ socketId: p.socketId, userId: p.userId, rtc: p.rtc !== undefined ? p.rtc : parseRtc(p.sfu) }));
+    this.#decideMode();
+    if (this.mode === 'sfu' || this.sfuPeers.size) this.#reconcileSfu();
+  }
+
+  // Hysteresis: p2p -> sfu after 1.5 s stable; sfu -> p2p at once when someone can't (or I'm
+  // alone), after 3 s when someone's state lacks rtc (a reconnect resends it), after 10 s at 2.
+  #decideMode() {
+    clearTimeout(this.modeTimer);
+    if (!this.roomId) return;
+    const room = this.#roomNow(), now = Date.now(), c = this.sfuCfg;
+    // In an SFU call a friend whose socket dropped still counts (with their last SFU info) until
+    // their 20 s orphan grace ends or they really leave: the Cloudflare media is likely still up.
+    if (this.mode === 'sfu') for (const e of this.sfuPeers.values()) if (e.lastRtc?.cap && !room.some((p) => p.userId === e.userId)) room.push({ socketId: e.sid, userId: e.userId, rtc: e.lastRtc });
+    const t = targetMode(room);
+    const later = (at) => { this.modeTimer = setTimeout(() => this.#decideMode(), Math.max(20, at - now + 20)); };
+    if (this.mode !== 'sfu') {
+      this.toP2pAt = 0;
+      if (t.mode !== 'sfu') { this.toSfuAt = 0; return; }
+      if (!this.toSfuAt) this.toSfuAt = now + c.toSfu;
+      if (now < this.toSfuAt) return later(this.toSfuAt);
+      this.toSfuAt = 0;
+      return this.#enterSfu();
+    }
+    this.toSfuAt = 0;
+    if (t.mode === 'sfu') { this.toP2pAt = 0; return; }
+    let wait = t.why === 'nocap' || t.why === 'alone' ? 0 : t.why === 'norc' ? c.norc : c.toP2p;
+    // Right after a reconnect only a real "can't" (cap false) moves the call; the rest waits it out.
+    if (t.why !== 'nocap' && now < (this.resumeHoldUntil || 0)) wait = Math.max(wait, this.resumeHoldUntil - now);
+    if (!this.toP2pAt || now + wait < this.toP2pAt) this.toP2pAt = now + wait;
+    if (now < this.toP2pAt) return later(this.toP2pAt);
+    this.toP2pAt = 0;
+    this.#leaveSfu({ fail: room.some((p) => p.rtc?.fail) });
+  }
+
+  // Flap limit: 4 normal switches in 120 s turn SFU off locally for 5 min (no toast). Returns true
+  // when that just happened. Fallbacks don't count: they have their own backoff.
+  #noteSwitch() {
+    const now = Date.now(), c = this.sfuCfg;
+    this.modeLog = (this.modeLog || []).filter((t) => now - t < c.flapWin);
+    this.modeLog.push(now);
+    if (this.modeLog.length < c.flapN) return false;
+    this.modeLog = [];
+    this.sfuFlapUntil = now + c.flapHold;
+    this.#capLater(c.flapHold);
+    this.#pushState();
+    return true;
+  }
+  #capLater(ms) {
+    clearTimeout(this.capTimer);
+    this.capTimer = setTimeout(() => { if (this.roomId) { this.#pushState(); this.#decideMode(); } }, ms + 50);
+  }
+
+  #enterSfu(joining = false) {
+    if (!joining && this.#noteSwitch()) return;
+    this.mode = 'sfu'; this.sfuPhase = 'switch'; this.sfuSince = Date.now();
+    // Back in SFU before a leftover SFU live copy was dropped: it carries the live again, so it
+    // can't stay ducked (silent) from the P2P spell.
+    for (const s of this.sfuStreams.values()) if (s.ducked) { s.ducked = false; if (s.el) this.#level(s.el, s.el.srcObject, this.#sfuLiveVol(s)); }
+    this.#emit('mode', { mode: 'sfu', why: 'ok' });
+    this.#pushState(); // 's': friends may now drop/retire my direct link
+    this.#ensureMine().catch((e) => this.#sfuFail('push', e));
+    this.#startHealth();
+    this.#reconcileSfu();
+    this.#emit('change');
+  }
+
+  // fail: someone's SFU failed (the app shows a notice). self: it was MINE (no handshake, my SFU
+  // isn't trusted any more: dial everyone now and take P2P as soon as it flows). quiet: the server
+  // took my SFU access away ('sfu off'): no notice, no backoff, not a flap.
+  #leaveSfu({ fail = false, self = false, quiet = false } = {}) {
+    if (this.mode !== 'sfu') return;
+    if (!fail && !quiet) this.#noteSwitch();
+    this.mode = 'p2p'; this.sfuPhase = 'switch'; this.p2pSince = Date.now(); this.sfuSelfFail = self;
+    // Known limit: a live started inside the SFU call stays software VP8 until it is restarted
+    // (swapping to the GPU pipe mid-live changes the stream id every viewer is keyed on).
+    if (this.screen && !this.pipe && this.screenSfuStart) console.warn('sfu live stays VP8 in P2P until restarted');
+    this.#emit('mode', { mode: 'p2p', fail, self });
+    // No 's' any more, told BEFORE any offer goes out (the server keeps one socket's messages in
+    // order): friends still in SFU mode then accept my direct link instead of dropping it.
+    this.#pushState();
+    const me = this.socket.id;
+    // Lower socket id dials at once; the other waits for its offer (and dials after 3 s, #healthP2p).
+    for (const x of this.#roomNow()) {
+      if (x.socketId === me || this.peers.has(x.socketId)) continue;
+      this.gone?.delete(x.socketId);
+      if (self || me < x.socketId) this.#peer(x.socketId);
+    }
+    this.#startHealth();
+    this.#emit('change');
+  }
+
+  // A failure on MY side: back off (30 s, 2, 5, 15 min), say I can't, go P2P at once.
+  #sfuFail(reason, err) {
+    if (err?.sfuOff) return this.#sfuOff(reason);
+    if (this.mode !== 'sfu' || !this.roomId) return;
+    console.warn('sfu fail', reason, err?.message || '');
+    const c = this.sfuCfg, n = this.sfuFails || 0;
+    const ms = c.backoffS[Math.min(n, c.backoffS.length - 1)] * 1000;
+    this.sfuFails = n + 1;
+    this.sfuBackoffUntil = Date.now() + ms;
+    this.sfuFailed = true;
+    this.sfuFailReason = reason;
+    clearTimeout(this.sfuFailTimer);
+    this.sfuFailTimer = setTimeout(() => { this.sfuFailed = false; if (this.roomId) { this.#pushState(); this.#decideMode(); } }, ms + 50);
+    this.#leaveSfu({ fail: true, self: true });
+    this.#pushState();
+    this.#emit('sfufail', { reason });
+  }
+
+  // The server answered 'sfu off' (503): my SFU access is gone. Quietly P2P, no toast, no backoff;
+  // from now on I send sfu:null (like any friend without access) until a join reads /api/turn again.
+  #sfuOff(reason) {
+    if (!this.roomId) return;
+    console.warn('sfu off', reason);
+    const was = this.sfuAvailable;
+    this.sfuAvailable = false;
+    if (this.mode === 'sfu') this.#leaveSfu({ self: true, quiet: true });
+    else if (was) this.#pushState();
+  }
+
+  // The app gave up on a live inside an SFU call (pull failed twice): same as any SFU failure.
+  sfuLiveFailed(err) { this.#sfuFail('pull live', err); }
+
+  // Push what I have that isn't up yet (mic, camera) in one call. Queued: never two at once.
+  #ensureMine() {
+    const run = () => this.#doEnsureMine();
+    const p = (this.mineQ || Promise.resolve()).then(run, run);
+    this.mineQ = p.catch(() => {});
+    return p;
+  }
+  async #doEnsureMine() {
+    if (this.mode !== 'sfu' || !this.roomId) return;
+    const gen = this.callGen;
+    if (this.sfuFault === 'push') { this.sfuFault = null; throw new Error('falha simulada no push'); }
+    const m = (this.sfuMine ||= {});
+    const items = [];
+    const mt = this.mic?.getAudioTracks()[0];
+    if (mt && !m.mic) items.push({ key: 'mic', track: mt, name: 'mic', stream: this.mic, tune: (s) => tuneAudioSender(s, 96_000, true) });
+    const cam = this.cam, ct = cam?.getVideoTracks()[0];
+    // Camera: VP8 (Chromium's default first codec; no preference set, see publishScreenToSfu).
+    // Hardware H.264 decodes 0 frames through Cloudflare (step 1).
+    if (ct && !m.cam) items.push({ key: 'cam', track: ct, name: 'cam-' + id8(cam.id), id8: id8(cam.id), src: cam, stream: cam, tune: tuneSfuCam });
+    if (!items.length) return;
+    const pub = this.#getPub(); // the close below must hit THIS client, never a newer one
+    const r = await pub.push(items);
+    if (gen !== this.callGen || this.sfuMine !== m || this.sfuPub !== pub) return pub.close(r.mids);
+    items.forEach((it, i) => { m[it.key] = { name: it.name, mid: r.mids[i], sender: r.senders[i], track: it.track, id8: it.id8, src: it.src }; });
+    // The mic changed while the push was in flight (setInput found no SFU sender to move and
+    // released the old track): send the current one.
+    const cur = this.mic?.getAudioTracks()[0] || null;
+    if (m.mic && m.mic.track !== cur) { m.mic.track = cur; if (this.sfuFault !== 'silence') m.mic.sender.replaceTrack(cur).catch(() => {}); }
+    // Camera turned off (or swapped) meanwhile; a new one queued its own #ensureMine after this.
+    if (m.cam && m.cam.src !== this.cam) this.#closeMine('cam');
+    if (m.mic && this.sfuFault === 'silence') m.mic.sender.replaceTrack(null).catch(() => {});
+    this.#pushState();
+  }
+  #closeMine(key) {
+    const x = this.sfuMine?.[key];
+    if (!x) return;
+    this.sfuMine[key] = null;
+    this.sfuPub?.close([x.mid]);
+  }
+
+  // Pull bookkeeping, per friend: pull the names their state advertises, drop what vanished.
+  #reconcileSfu() {
+    if (!this.roomId) return;
+    const now = Date.now(), seen = new Set();
+    for (const x of this.#roomNow()) {
+      if (x.socketId === this.socket.id || !x.userId) continue;
+      seen.add(x.userId);
+      let e = this.sfuPeers.get(x.userId);
+      const want = this.mode === 'sfu' && !!x.rtc?.cap;
+      if (!e) {
+        if (!want) continue;
+        e = { userId: x.userId, sid: x.socketId, session: null, mic: null, cam: null, active: null, since: now, pullFails: 0, pulling: new Set() };
+        this.sfuPeers.set(x.userId, e);
+      }
+      clearTimeout(e.orphan); e.orphan = null;
+      if (x.rtc) e.lastRtc = x.rtc;
+      if (e.sid !== x.socketId) {
+        // Same friend, new socket (server reconnect): re-key the meter, keep the pulls.
+        if (this.meters.has(e.sid) && e.active === 'sfu') { this.meters.set(x.socketId, this.meters.get(e.sid)); this.meters.delete(e.sid); }
+        this.speaking.delete(e.sid);
+        e.sid = x.socketId;
+      }
+      if (!want || !x.rtc) continue; // going back to P2P: #healthP2p closes it once the direct link carries the voice
+      const r = x.rtc;
+      if (r.s !== e.session) { this.#dropPulls(e); e.session = r.s; e.pullFails = 0; }
+      if (e.mic && e.mic.name !== r.mic) this.#dropPull(e, 'mic');
+      if (e.cam && e.cam.name !== r.cam) { this.#dropPull(e, 'cam'); this.#emit('change'); }
+      if (!e.session || e.retryAt > now) continue;
+      const names = [];
+      if (r.mic && !e.mic && !e.pulling.has(r.mic)) names.push(['mic', r.mic]);
+      if (r.cam && !e.cam && !e.pulling.has(r.cam) && !(e.camRetryAt > now)) names.push(['cam', r.cam]);
+      if (names.length) this.#pull(e, names);
+    }
+    for (const [uid, e] of this.sfuPeers) if (!seen.has(uid) && !e.orphan) e.orphan = setTimeout(() => { this.#dropSfuPeer(uid); this.#decideMode(); }, 20000);
+  }
+
+  async #pull(e, names) {
+    const c = this.#getSfu(), session = e.session, gen = this.callGen;
+    names.forEach(([, n]) => e.pulling.add(n));
+    try {
+      const got = await c.pull(session, names.map(([, n]) => n));
+      if (gen !== this.callGen || this.sfuPeers.get(e.userId) !== e || e.session !== session || this.sfu !== c) return c.close(got.map((g) => g.mid));
+      got.forEach((g, i) => {
+        const kind = names.find(([, n]) => n === g.name)?.[0] || names[i]?.[0];
+        if (!kind || e[kind]) return c.close([g.mid]);
+        const stream = new MediaStream([g.track]);
+        const t = { name: names.find(([k]) => k === kind)[1], mid: g.mid, track: g.track, stream, pk: null, grew: false, growAt: Date.now() };
+        e[kind] = t;
+        if (kind === 'mic') {
+          e.pullFails = 0;
+          const el = new Audio();
+          el.autoplay = true;
+          el.srcObject = stream;
+          if (this.settings.outputId) el.setSinkId?.(this.settings.outputId).catch(() => {});
+          el.play().catch(() => {});
+          t.el = el;
+          this.#applySfuVolume(e);
+          if (e.active === 'sfu') this.#meter(e.sid, stream);
+        }
+      });
+      this.#emit('change');
+    } catch (err) {
+      if (gen !== this.callGen || this.sfuPeers.get(e.userId) !== e) return;
+      console.warn('sfu pull', err?.message);
+      // A name their state no longer advertises (closed meanwhile) is not a failure.
+      const x = this.#roomNow().find((p) => p.userId === e.userId);
+      const still = names.filter(([k, n]) => x?.rtc?.s === session && x.rtc[k] === n);
+      if (err?.sfuOff) return this.#sfuOff('pull');
+      if (!still.length) return;
+      if (still.some(([k]) => k === 'mic')) {
+        if (++e.pullFails >= 2 && this.mode === 'sfu') return this.#sfuFail('pull', err);
+        e.retryAt = Date.now() + 2000;
+      } else e.camRetryAt = Date.now() + 5000; // a camera that won't come never kills the call's voice
+    } finally {
+      names.forEach(([, n]) => e.pulling.delete(n));
+    }
+  }
+
+  #dropPull(e, kind) {
+    const t = e[kind];
+    if (!t) return;
+    e[kind] = null;
+    if (t.el) { this.#level(t.el, null, 0); t.el.srcObject = null; }
+    if (kind === 'mic' && e.active === 'sfu') { this.#unmeter(e.sid); this.speaking.delete(e.sid); }
+    this.sfu?.close([t.mid]);
+  }
+  #dropPulls(e) { this.#dropPull(e, 'mic'); this.#dropPull(e, 'cam'); }
+  #dropSfuPeer(uid) {
+    const e = this.sfuPeers.get(uid);
+    if (!e) return;
+    clearTimeout(e.orphan);
+    if (e.active === 'sfu') this.#setActive(e, null);
+    this.#dropPulls(e);
+    this.sfuPeers.delete(uid);
+    this.#pushState();
+    this.#emit('change');
+  }
+
+  #applySfuVolume(e) {
+    if (!e.mic?.el) return;
+    this.#level(e.mic.el, e.mic.stream, e.active === 'sfu' ? (this.settings.volumes[e.userId] ?? 1) : 0);
+  }
+
+  // Which path plays this friend's voice (and feeds the meter / camera tile): 'sfu' or null (P2P).
+  #setActive(e, via) {
+    if (e.active === via) return;
+    e.active = via;
+    const p = this.#peerOf(e.userId);
+    if (via === 'sfu') {
+      if (e.mic) this.#meter(e.sid, e.mic.stream); else this.#unmeter(e.sid);
+    } else {
+      const s = p?.meterStream && p.streams.get(p.meterStream);
+      if (s) this.#meter(p.socketId, s); else { this.#unmeter(e.sid); this.speaking.delete(e.sid); }
+    }
+    this.#applySfuVolume(e);
+    if (p) this.#applyVolume(p);
+    this.#pushState(); // my 'hear' list changed
+    this.#emit('change');
+  }
+
+  #startHealth() { if (!this.healthTimer) this.healthTimer = setInterval(() => this.#healthTick(), 1000); }
+  #stopHealth() { clearInterval(this.healthTimer); this.healthTimer = null; }
+  async #healthTick() {
+    if (this.healthBusy || !this.roomId) return;
+    this.healthBusy = true;
+    try { await this.#health(); } catch (e) { console.warn('sfu health', e); } finally { this.healthBusy = false; }
+  }
+  // Audio flows = inbound packetsReceived grew since the last tick (a muted friend still sends
+  // Opus silence: DTX is off).
+  async #flow(src, pc, track, now) {
+    if (!pc || !track) return;
+    let n = null;
+    (await pc.getStats(track).catch(() => null))?.forEach((s) => { if (s.type === 'inbound-rtp' && s.kind === 'audio') n = Math.max(n ?? 0, s.packetsReceived || 0); });
+    if (n == null) return;
+    if (src.pk != null && n > src.pk) { src.grew = true; src.growAt = now; }
+    src.pk = n;
+  }
+  #flowing(src, now) { return !!src?.grew && now - src.growAt < 1600; }
+
+  async #health() {
+    const now = Date.now();
+    if (this.sfuFault === 'silence' && this.sfuMine?.mic?.sender?.track) await this.sfuMine.mic.sender.replaceTrack(null).catch(() => {});
+    this.#reconcileSfu();
+    for (const e of [...this.sfuPeers.values()]) {
+      if (e.mic) await this.#flow(e.mic, this.sfu?.pc, e.mic.track, now);
+      const p = this.#peerOf(e.userId);
+      const pt = p?.meterStream && p.streams.get(p.meterStream)?.getAudioTracks()[0];
+      if (p && pt) {
+        if (p.flow?.track !== pt) p.flow = { track: pt, pk: null, grew: false, growAt: now };
+        await this.#flow(p.flow, p.pc, pt, now);
+      }
+    }
+    if (!this.roomId) return;
+    if (this.mode !== 'sfu') await this.#duckSfuLives(now);
+    const room = this.#roomNow().filter((x) => x.socketId !== this.socket.id);
+    this.mode === 'sfu' ? this.#healthSfu(room, now) : this.#healthP2p(room, now);
+    // The hear list also changes without an event (a live hold ending): resend when it did.
+    if (this.roomId && this.sfuAvailable && JSON.stringify(this.#rtcWire()) !== this.lastWire) this.#pushState();
+  }
+
+  // Back to P2P while watching a live: the SFU copy keeps its picture until the direct one decodes
+  // (app decode watchdog), but its SOUND goes silent as soon as the direct live's audio arrives, or
+  // both would play. Checked every 250 ms while such a copy exists (the 1 s tick is too slow).
+  async #duckSfuLives(now) {
+    let left = false;
+    for (const [id, s] of this.sfuStreams) {
+      if (!s.el || s.ducked) continue;
+      const p = [...this.peers.values()].find((x) => x.audioEls.has(id) && x.pc.connectionState !== 'closed');
+      const t = p?.streams.get(id)?.getAudioTracks()[0];
+      left = true;
+      if (!t) continue;
+      if (s.dflow?.track !== t) s.dflow = { track: t, pk: null, grew: false, growAt: now };
+      await this.#flow(s.dflow, p.pc, t, now);
+      if (this.#flowing(s.dflow, now)) { s.ducked = true; this.#level(s.el, s.el.srcObject, 0); }
+    }
+    clearTimeout(this.duckTimer);
+    if (left && this.mode !== 'sfu' && this.roomId) this.duckTimer = setTimeout(() => this.#duckSfuLives(Date.now()).catch(() => {}), 250);
+  }
+  #sfuLiveVol(s) { return s.ducked ? 0 : this.settings.streamVolumes?.[s.userId] ?? 1; }
+
+  #healthSfu(room, now) {
+    const c = this.sfuCfg, myId = this.myUserId;
+    let links = 0;
+    // The pull pc fell out of 'connected' without failing (a transport change leaves it 'new' and
+    // silent; 'failed'/'disconnected' have their own path): nothing reaches me, so it is a failure.
+    const pst = this.sfu?.pc?.connectionState;
+    if (pst && pst !== 'connected' && [...this.sfuPeers.values()].some((e) => e.mic)) {
+      this.sfuPcBad ||= now;
+      if (now - this.sfuPcBad > c.silence + 2000) { this.sfuPcBad = 0; return this.#sfuFail('pc ' + pst); }
+    } else this.sfuPcBad = 0;
+    for (const x of room) {
+      const e = this.sfuPeers.get(x.userId);
+      if (!e || !x.rtc?.cap) continue;
+      const p = this.#peerOf(x.userId);
+      // Ready = their voice reaches me through the SFU. A friend that hasn't published yet is not
+      // ready; one without a mic (listen-only) has nothing to wait for.
+      const ready = x.rtc.mic ? this.#flowing(e.mic, now) : x.rtc.nomic;
+      if (window.__sfuDebug) console.warn('sfu tick', uid8(x.userId), e.active, x.rtc.mic, e.mic ? `${e.mic.pk}/${now - e.mic.growAt}` : '-', x.rtc.hear.join('+'), x.rtc.sfu ? 's' : '', this.#peerOf(x.userId) ? 'link' : '');
+      const p2pFlow = !!p && this.#flowing(p.flow, now);
+      // A friend not in SFU mode (back in P2P while I'm still here, e.g. my reconnect hold) whose
+      // voice flows on the direct link always plays from there: its SFU copy is about to close, and
+      // waiting for it to go quiet first leaves the friend unheard for ~2 s.
+      if (!x.rtc.sfu && p2pFlow) { if (e.active === 'sfu') this.#setActive(e, null); }
+      else if (e.active !== 'sfu' && ready) this.#setActive(e, 'sfu');
+      if (e.active === 'sfu') {
+        if (e.mic?.grew && now - e.mic.growAt < 1600) e.repulled = false;
+        // Both ends hear each other through the SFU and the friend is in SFU mode itself: the direct
+        // link can go. Not while a live I watch on it has no SFU copy yet. A friend whose hear list
+        // overflowed (19+ people) can't name everyone: past the deadline its own silence check
+        // already proved it hears us, so the link goes anyway (sfuPhase must not stay 'switch').
+        const listed = hearsUid(x.rtc, myId) || (x.rtc.over && now - Math.max(this.sfuSince, e.since) > c.deadline + 2000);
+        if (p && x.rtc.sfu && listed && !this.#liveHold(e)) { p.retiring = true; this.#dropPeer(p.socketId); }
+        // Their voice stopped for 6 s while our SFU link is up: pull it again once, then give up.
+        if (e.mic && x.rtc.mic && this.sfu?.pc?.connectionState === 'connected' && now - e.mic.growAt > c.silence) {
+          if (e.repulled) return this.#sfuFail('silence');
+          e.repulled = true;
+          this.#dropPull(e, 'mic');
+        }
+      } else if ((x.rtc.sfu || !p2pFlow) && now - Math.max(this.sfuSince, e.since) > c.deadline) return this.#sfuFail('silence');
+      if (this.peers.has(p?.socketId)) links++;
+    }
+    if (this.sfuPhase === 'switch' && !links) { this.sfuPhase = 'stable'; this.#emit('change'); }
+    if (this.sfuPhase === 'stable' && now - this.sfuSince > c.healthyReset) this.sfuFails = 0;
+  }
+
+  #healthP2p(room, now) {
+    const c = this.sfuCfg, myId = this.myUserId, since = now - this.p2pSince;
+    const up = (p) => !!p && (this.#flowing(p.flow, now) || (p.pc.connectionState === 'connected' && !p.meterStream && since > 4000));
+    // A friend still in SFU mode ('s') that hears me through it, with no direct voice between us yet
+    // (say its reconnect hold keeps it there): it refuses my direct link, so the SFU is the only path.
+    // Keep it (my pulls and my session) until the friend leaves SFU mode or the direct link carries
+    // voice. Bounded, so a friend stuck in SFU mode can't keep my session forever.
+    const holds = (x) => since < c.retireSelf * 4 && !!x.rtc?.sfu && hearsUid(x.rtc, myId) && !up(this.#peerOf(x.userId));
+    for (const x of room) {
+      // The side with the higher socket id waits for the offer, then dials itself.
+      if (!this.peers.has(x.socketId) && !this.#peerOf(x.userId) && since > c.offerWait && !this.gone?.has(x.socketId)) this.#peer(x.socketId);
+      const e = this.sfuPeers.get(x.userId);
+      if (!e) continue;
+      const p2pUp = up(this.#peerOf(x.userId));
+      if (e.active === 'sfu' && (p2pUp || (since > c.retireSelf && !holds(x)))) this.#setActive(e, null);
+      if (e.active !== 'sfu') this.#dropSfuPeer(x.userId);
+    }
+    if (this.sfu || this.sfuPub) {
+      const heardBy = room.some((x) => hearsUid(x.rtc, myId));
+      const done = this.sfuSelfFail ? !this.sfuPeers.size || since > c.retireSelfFail : (!this.sfuPeers.size && !heardBy) || since > c.retireSelf;
+      // A live still shown from its SFU copy: the app drops that copy once the direct one decodes
+      // (decode watchdog); closing the session first would blank the picture meanwhile.
+      const liveWait = !this.sfuSelfFail && this.sfuStreams.size > 0 && since < c.retireSelf * 2;
+      if (done && !liveWait && !room.some(holds)) this.#closeSfuSession();
+    }
+    if (!this.sfu && !this.sfuPub && !this.sfuPeers.size) {
+      this.#stopHealth();
+      if (this.sfuPhase === 'switch') { this.sfuPhase = null; this.#emit('change'); }
+    }
+  }
+
+  #closeSfuSession() {
+    for (const id of [...this.sfuStreams.keys()]) this.unwatchSfu(id);
+    for (const uid of [...this.sfuPeers.keys()]) this.#dropSfuPeer(uid);
+    this.sfu?.destroy();
+    this.sfu = null;
+    this.sfuPub?.destroy();
+    this.sfuPub = null;
+    this.sfuMine = null;
+    this.#pushState();
+    this.#emit('change');
+  }
+
+  #resetSfu() {
+    this.#stopHealth();
+    for (const t of [this.modeTimer, this.sfuFailTimer, this.capTimer, this.duckTimer]) clearTimeout(t);
+    for (const e of this.sfuPeers.values()) { clearTimeout(e.orphan); this.#dropPulls(e); }
+    this.sfuPeers.clear();
+    this.sfuMine = null;
+    this.mode = 'p2p'; this.sfuPhase = null; this.room = [];
+    this.toSfuAt = this.toP2pAt = 0; this.resumeHoldUntil = 0; this.livePushFails = 0; this.sfuPcBad = 0;
+    this.sfuFails = 0; this.sfuBackoffUntil = 0; this.sfuFailed = false; this.sfuFlapUntil = 0; this.modeLog = [];
+  }
+
+  // What each friend's voice comes through right now (tests; later the call report).
+  audioPaths() {
+    const out = [];
+    for (const x of this.#roomNow()) {
+      if (x.socketId === this.socket.id) continue;
+      const e = this.sfuPeers.get(x.userId);
+      if (e?.active === 'sfu') { out.push({ socketId: x.socketId, userId: x.userId, via: 'sfu', pc: this.sfu?.pc || null, track: e.mic?.track || null }); continue; }
+      const p = this.#peerOf(x.userId) || this.peers.get(x.socketId);
+      out.push({ socketId: x.socketId, userId: x.userId, via: p ? 'p2p' : null, pc: p?.pc || null, track: (p?.meterStream && p.streams.get(p.meterStream)?.getAudioTracks()[0]) || null });
+    }
+    return out;
   }
 
   // ---------- speaking detection ----------

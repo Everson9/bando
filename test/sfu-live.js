@@ -1,5 +1,7 @@
-// A live with two viewers: the 1st watches directly, the 2nd too (or through the SFU with EXPECT_SFU=1, published only when
-// asked). No keyboard input at all — safe to run while the owner's Bando is open in a call.
+// A live with two viewers in a 3-person call. Default: the SFU switched off on the three clients
+// (settings.sfu = false), so the call is P2P and both viewers watch directly. EXPECT_SFU=1: the
+// call is in SFU mode (3+ people, rtc.js), so both viewers pull the live from the SFU, published
+// only while someone watches. No keyboard input at all — safe to run while the owner's Bando is open in a call.
 // Needs the real server (only it has SFU keys). Run: npx electron test/sfu-live.js
 const { app, BrowserWindow, session, desktopCapturer, ipcMain } = require('electron');
 const { quiet, quietShow, pickScreen, screensFirst } = require('./_quiet');
@@ -19,7 +21,7 @@ ipcMain.handle('hotkeys:status', () => ({}));
 ipcMain.handle('asset:read', async (_, name) => { const b = require('fs').readFileSync(path.join(__dirname, '..', 'app', 'renderer', 'vendor', 'noise', name)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); });
 for (const ch of ['app:badge', 'perf:boost', 'app:attention', 'hotkeys:set', 'overlay:state']) ipcMain.on(ch, () => {});
 const KIND = process.env.WINDOW ? 'window' : 'screen';
-let animWin = null;
+let animWin = null, testGuild = null;
 ipcMain.handle('screen:sources', async () => screensFirst(await desktopCapturer.getSources({ types: [KIND], thumbnailSize: { width: 160, height: 90 } })).filter((s) => KIND === 'screen' || s.name === 'janela-teste-live').map((s) => ({ id: s.id, name: s.name, kind: KIND, thumb: s.thumbnail.toDataURL(), icon: null })));
 let pending = null;
 ipcMain.handle('screen:select', (_, sel) => { pending = sel; });
@@ -57,20 +59,23 @@ app.whenReady().then(async () => {
     // Fixed test accounts (zzsfu_*): sign in, create only the first time (sign-ups are capped per IP).
     // SFU_USERS=a,b,c SFU_PW=...: reuse existing test accounts instead of creating new ones.
     const u = process.env.SFU_USERS ? process.env.SFU_USERS.split(',')[i] : 'zzsfu_' + names[i].toLowerCase();
-    const r = await js(W[i], `const auth = await window.__bandoE2E.authKey(${JSON.stringify(u)}, ${JSON.stringify(pw)}); let r = await window.__bandoNet.request('auth:login', { username: ${JSON.stringify(u)}, auth }); if (!r.ok) r = await window.__bandoNet.request('auth:register', { username: ${JSON.stringify(u)}, auth, name: ${JSON.stringify(names[i])}, terms: true }); if (r.ok) { localStorage.setItem('bando.token', JSON.stringify(r.token)); ${process.env.EXPECT_SFU ? "localStorage.setItem('bando.p2pViewers', '1');" : "localStorage.removeItem('bando.p2pViewers');"} location.reload(); } return r.ok || r.error`);
+    const r = await js(W[i], `const auth = await window.__bandoE2E.authKey(${JSON.stringify(u)}, ${JSON.stringify(pw)}); let r = await window.__bandoNet.request('auth:login', { username: ${JSON.stringify(u)}, auth }); if (!r.ok) r = await window.__bandoNet.request('auth:register', { username: ${JSON.stringify(u)}, auth, name: ${JSON.stringify(names[i])}, terms: true }); if (r.ok) { localStorage.setItem('bando.token', JSON.stringify(r.token)); localStorage.removeItem('bando.p2pViewers'); location.reload(); } return r.ok || r.error`);
     if (r !== true) throw new Error('entrar ' + u + ': ' + r);
     await wait(3500);
   }
   await wait(2000);
   try {
-    const g = await js(W[0], `const g = (await window.__bandoNet.request('guild:create', { name: 'sfu live' })).guild; window.__bando.S.guilds.set(g.id, g); return g`);
+    const g = (testGuild = await js(W[0], `const g = (await window.__bandoNet.request('guild:create', { name: 'sfu live' })).guild; window.__bando.S.guilds.set(g.id, g); return g`));
     for (const w of W.slice(1)) await js(w, `const r = await window.__bandoNet.request('guild:join', { code: ${JSON.stringify(g.invite)} }); r.users.forEach((u) => window.__bando.S.users.set(u.id, u)); window.__bando.S.guilds.set(r.guild.id, r.guild); return 1`);
     const room = g.channels.find((c) => c.type === 'voice').id;
     // Join through the app (same path as clicking the room), so its voice:update handlers run.
-    for (const w of W) { await js(w, `window.__bando.engine.settings.noise = 'off'; window.__bandoGo(${JSON.stringify(g.id)}); return 1`); }
+    for (const w of W) { await js(w, `window.__bando.engine.settings.noise = 'off'; window.__bando.engine.settings.sfu = ${process.env.EXPECT_SFU ? 'true' : 'false'}; window.__bandoGo(${JSON.stringify(g.id)}); return 1`); }
     for (const w of W) { await js(w, `await window.__bandoJoinVoice(${JSON.stringify(room)}); window.__bandoGo(${JSON.stringify(g.id)}, ${JSON.stringify(room)}); return 1`); await wait(2500); }
     await wait(4000);
-    ok(await js(W[0], `return !!window.__bando.engine.roomId && window.__bando.engine.peers.size === 2`), 'os três na call');
+    if (process.env.EXPECT_SFU) {
+      for (let i = 0; i < 30 && !(await js(W[0], `const e = window.__bando.engine; return e.mode === 'sfu' && e.peers.size === 0`)); i++) await wait(500);
+      ok(await js(W[0], `const e = window.__bando.engine; return !!e.roomId && e.mode === 'sfu' && e.peers.size === 0`), 'os três na call, pelo servidor de voz');
+    } else ok(await js(W[0], `const e = window.__bando.engine; return !!e.roomId && e.mode === 'p2p' && e.peers.size === 2`), 'os três na call, direto');
 
     // The badges checked below are the technical ones ("Mostrar detalhes da live").
     for (const w of W) await js(w, "localStorage.setItem('bando.liveDetails', 'true'); return 1");
@@ -92,7 +97,7 @@ app.whenReady().then(async () => {
     await js(W[0], `document.querySelector('[data-go]').click(); return 1`);
     await wait(5000);
     ok(await js(W[0], `return !!window.__bando.engine.screen`), 'Ana está ao vivo');
-    ok(await js(W[0], `return !window.__bando.engine.sfuScreen`), 'sem ninguém assistindo, nada sobe pro servidor de live');
+    ok(await js(W[0], `return !window.__bando.engine.sfuMine?.scr`), 'sem ninguém assistindo, nada sobe pro servidor de live');
 
     await js(W[1], `document.querySelector('[data-act="watch"]').click(); return 1`);
     await wait(8000);
@@ -109,43 +114,51 @@ app.whenReady().then(async () => {
       const c = await js(W[1], VIEW); await wait(2000); const d = await js(W[1], VIEW);
       ok(d.frames > c.frames && d.w === size0, 'janela minimizada e restaurada: imagem volta', `${c.frames}→${d.frames}, w ${d.w}`);
     }
-    ok(beto.via === 'p2p' && beto.frames > 30, 'Beto (1º) assiste direto', JSON.stringify(beto));
-    ok(await js(W[0], `return !window.__bando.engine.sfuScreen`), 'com 1 assistindo direto, ainda não sobe cópia pro servidor');
+    if (process.env.EXPECT_SFU) {
+      ok(beto.via === 'sfu' && beto.sfu === 1 && beto.frames > 30, 'Beto (1º) assiste pelo servidor', JSON.stringify(beto));
+      ok(await js(W[0], `return !!window.__bando.engine.sfuMine?.scr`), 'a live subiu pro servidor quando o Beto assistiu');
+    } else {
+      ok(beto.via === 'p2p' && beto.frames > 30, 'Beto (1º) assiste direto', JSON.stringify(beto));
+      ok(await js(W[0], `return !window.__bando.engine.sfuMine?.scr`), 'call direta: nada sobe pro servidor');
+    }
 
     await js(W[2], `document.querySelector('[data-act="watch"]').click(); return 1`);
     await wait(14000);
     const caio = await js(W[2], VIEW);
     if (!process.env.EXPECT_SFU) {
-      // SFU is off (P2P_VIEWERS 99, SFU viewers got 0 frames): the 2nd viewer also watches directly.
+      // P2P call: the 2nd viewer also watches directly.
       ok(caio.via === 'p2p' && caio.frames > 30, 'Caio (2º) também assiste direto', JSON.stringify(caio));
-      ok(await js(W[0], 'return !window.__bando.engine.sfuScreen'), 'nada sobe pro servidor de live');
+      ok(await js(W[0], 'return !window.__bando.engine.sfuMine?.scr'), 'nada sobe pro servidor de live');
       throw 'done';
     }
 
     ok(caio.via === 'sfu' && caio.sfu === 1 && caio.frames > 30, 'Caio (2º) assiste pelo servidor de live', JSON.stringify(caio));
-    ok(await js(W[0], `return !!window.__bando.engine.sfuScreen`), 'a cópia pro servidor subiu quando o Caio pediu');
+    ok(await js(W[0], `return !!window.__bando.engine.sfuMine?.scr`), 'a live segue no servidor com dois assistindo');
     const SDP_LINES = "const NL = String.fromCharCode(10); const sec = (sdp) => (sdp || '').split('m=').find((m) => m.startsWith('video')) || ''; const keep = (s) => s.split(NL).map((l) => l.trim()).filter((l) => /^a=(rtpmap|fmtp|mid)/.test(l)).slice(0, 12);";
     console.log('CODEC Caio', JSON.stringify(await js(W[2], SDP_LINES + " const pc = window.__bando.engine.sfu.pc; const c = []; (await pc.getStats()).forEach((s) => { if (s.type === 'codec') c.push(s.payloadType + ' ' + s.mimeType + ' ' + (s.sdpFmtpLine || '')); if (s.type === 'inbound-rtp' && s.kind === 'video') c.push('IN codecId=' + s.codecId); }); return { c, remote: keep(sec(pc.remoteDescription?.sdp)), local: keep(sec(pc.localDescription?.sdp)) };")));
-    console.log('CODEC Ana', JSON.stringify(await js(W[0], SDP_LINES + " const pc = window.__bando.engine.sfu.pc; const c = []; (await pc.getStats()).forEach((s) => { if (s.type === 'codec') c.push(s.payloadType + ' ' + s.mimeType + ' ' + (s.sdpFmtpLine || '')); if (s.type === 'outbound-rtp' && s.kind === 'video') c.push('OUT codecId=' + s.codecId); }); return { c, local: keep(sec(pc.localDescription?.sdp)), remote: keep(sec(pc.remoteDescription?.sdp)) };")));
+    console.log('CODEC Ana', JSON.stringify(await js(W[0], SDP_LINES + " const pc = window.__bando.engine.sfuPub.pc; const c = []; (await pc.getStats()).forEach((s) => { if (s.type === 'codec') c.push(s.payloadType + ' ' + s.mimeType + ' ' + (s.sdpFmtpLine || '')); if (s.type === 'outbound-rtp' && s.kind === 'video') c.push('OUT codecId=' + s.codecId); }); return { c, local: keep(sec(pc.localDescription?.sdp)), remote: keep(sec(pc.remoteDescription?.sdp)) };")));
     console.log('DIAG Caio', JSON.stringify(await js(W[2], `const e = window.__bando.engine; const vids = [...document.querySelectorAll('.tile video')].map((v) => ({ src: !!v.srcObject, tracks: v.srcObject?.getTracks().map((t) => t.kind + ':' + t.readyState + ':muted=' + t.muted), rs: v.readyState, paused: v.paused, w: v.videoWidth })); const st = []; (await e.sfu.pc.getStats()).forEach((s) => { if (s.type === 'inbound-rtp' && s.kind === 'video') st.push({ bytes: s.bytesReceived, pkts: s.packetsReceived, lost: s.packetsLost, fr: s.framesReceived, fd: s.framesDecoded, kf: s.keyFramesDecoded, pli: s.pliCount, fir: s.firCount, nack: s.nackCount, dec: s.decoderImplementation, codec: s.codecId }); }); const ent = [...e.sfuStreams.values()].map((x) => ({ pending: x.pending, tracks: x.stream?.getTracks().map((t) => t.kind + ':' + t.readyState + ':' + t.muted) })); return { vids, st, ent, tiles: [...document.querySelectorAll('.tile')].map((t) => t.dataset.stats + '|' + (t.querySelector('.tile-body')?.dataset.kind || '')) }`)));
-    console.log('DIAG Ana sfu', JSON.stringify(await js(W[0], `const e = window.__bando.engine; const o = []; for (const s of e.sfu?.pc?.getSenders() || []) { (await s.getStats()).forEach((x) => { if (x.type === 'outbound-rtp') o.push({ kind: x.kind, bytes: x.bytesSent, fe: x.framesEncoded, kf: x.keyFramesEncoded, pli: x.pliCount, impl: x.encoderImplementation, w: x.frameWidth, lim: x.qualityLimitationReason }); }); } return { o, pc: e.sfu?.pc?.connectionState }`)));
+    console.log('DIAG Ana sfu', JSON.stringify(await js(W[0], `const e = window.__bando.engine; const o = []; for (const s of e.sfuPub?.pc?.getSenders() || []) { (await s.getStats()).forEach((x) => { if (x.type === 'outbound-rtp') o.push({ kind: x.kind, bytes: x.bytesSent, fe: x.framesEncoded, kf: x.keyFramesEncoded, pli: x.pliCount, impl: x.encoderImplementation, w: x.frameWidth, lim: x.qualityLimitationReason }); }); } return { o, pc: e.sfuPub?.pc?.connectionState }`)));
     await wait(2500);
     const sharerBadge = await js(W[0], `return document.querySelector('.tile .stats')?.textContent || ''`);
     const caioBadge = (await js(W[2], VIEW)).badge;
-    ok(/\d+×\d+ · \d+fps/.test(sharerBadge) && !/0fps/.test(sharerBadge), 'selo de quem transmite mostra fps', sharerBadge);
+    ok(/\d+×\d+ · \d+fps/.test(sharerBadge) && !/(^|\D)0fps/.test(sharerBadge), 'selo de quem transmite mostra fps', sharerBadge);
     ok(/via servidor/.test(caioBadge) && !/\?×\?/.test(caioBadge), 'selo de quem assiste pelo servidor completo', caioBadge);
 
-    // Caio stops watching: after 15 s the server copy comes down.
+    // Caio stops watching: Beto still watches, so the live stays up and keeps reaching him.
     await js(W[2], `document.querySelector('.tile [data-act="unwatch"]')?.click(); return 1`);
-    await wait(20000);
-    ok(await js(W[0], `return !window.__bando.engine.sfuScreen`), 'sem ninguém pelo servidor por 15 s, a cópia desce');
+    await wait(18000);
+    ok(await js(W[0], `return !!window.__bando.engine.sfuMine?.scr`), 'Caio parou, Beto segue: a live continua no servidor');
     const beto2 = await js(W[1], VIEW);
     await wait(3000);
     const beto3 = await js(W[1], VIEW);
-    ok(beto3.frames > beto2.frames, 'Beto continua assistindo direto', `${beto2.frames} → ${beto3.frames}`);
+    ok(beto3.frames > beto2.frames, 'Beto continua assistindo pelo servidor', `${beto2.frames} → ${beto3.frames}`);
   } catch (e) { if (e !== 'done') ok(false, 'roteiro', String(e).slice(0, 200)); }
 
   try { animWin?.cmd?.('quit'); animWin?.kill?.(); } catch {}
+  // Don't pile test bandos up on the real server: the owner leaving deletes it.
+  for (const w of W) await js(w, 'await window.__bando.engine.leave(); return 1').catch(() => {});
+  if (testGuild) await js(W[0], `return (await window.__bandoNet.request('guild:leave', { guildId: ${JSON.stringify(testGuild.id)} }))?.ok`).catch(() => {});
   console.log(fails ? `\n${fails} FALHA(S)` : '\nTUDO OK');
   app.exit(fails ? 1 : 0);
 }).catch((e) => { console.log('FAIL entrar ' + String(e).slice(0, 200)); app.exit(1); });

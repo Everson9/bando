@@ -1,5 +1,5 @@
 import { Net } from './net.js';
-import { VoiceEngine, SCREEN_PRESETS } from './rtc.js';
+import { VoiceEngine, SCREEN_PRESETS, parseRtc } from './rtc.js';
 import * as e2e from './e2e.js';
 
 const DEFAULT_SERVER = 'https://bando.ej061222.workers.dev';
@@ -108,6 +108,7 @@ const S = {
   focusKey: null,
   watching: new Set(), // remote screen stream ids I chose to watch
   watchVia: new Map(), // streamId -> 'p2p' | 'sfu'
+  sfuPulling: new Set(), // live stream ids being pulled from the SFU right now
   decodeWatch: new Map(), // streamId -> { frames, since, tries } (direct-watch decode watchdog)
   seenVoiceUsers: new Set(), // roomId+socketId already drawn (so only arrivals animate)
   seenScreens: new Set(),
@@ -153,11 +154,8 @@ engine.sfuApi = async (op, sessionId, body) => (await fetch(S.server + '/api/sfu
   headers: { 'x-token': S.token || '', 'content-type': 'application/json' },
   body: JSON.stringify({ op, sessionId, body }),
 })).json();
-// How many friends watch a live directly (P2P) before new viewers go through the SFU.
-// Everyone watches directly. 2026-10-06: viewers through the SFU got 0 frames (packets arrive,
-// nothing decodes — see test/sfu-live.js), so it stays off until fixed. To keep the sharer light
-// with many viewers, the live's bitrate/fps per viewer drop as the audience grows (rtc.js #liveLoad).
-const P2P_VIEWERS = LS.get('p2pViewers', 99);
+// Lives follow the call's mode: P2P call -> watched directly; SFU call (3+ people, rtc.js) -> pulled
+// from the SFU. In a P2P call the live's bitrate/fps per viewer drop as the audience grows (#liveLoad).
 engine.muted = LS.get('muted', false);
 engine.deafened = LS.get('deafened', false);
 const saveVoiceSettings = () => LS.set('voice', engine.settings);
@@ -614,6 +612,7 @@ function dedupeVoice(list) {
 }
 net.on('voice:update', ({ roomId, participants: raw }) => {
   const participants = dedupeVoice(raw);
+  for (const p of participants) p.rtc = parseRtc(p.sfu); // SFU-call info each client advertises (rtc.js)
   const before = S.voice[roomId] || [];
   if (participants.length) S.voice[roomId] = participants; else delete S.voice[roomId];
   if (roomId === engine.roomId) {
@@ -629,6 +628,7 @@ net.on('voice:update', ({ roomId, participants: raw }) => {
     }
   }
   for (const p of participants) engine.bindUser(p.socketId, p.userId);
+  if (roomId === engine.roomId) engine.syncRoom(participants); // P2P <-> SFU decision and SFU pulls
   if (roomId === engine.roomId) {
     const was = new Set(before.map((p) => p.socketId));
     const now = new Set(participants.map((p) => p.socketId));
@@ -661,19 +661,19 @@ net.on('voice:update', ({ roomId, participants: raw }) => {
       // not watching yet, so a rejoin re-announces the watch to the sharer.
       const via = engine.watchSet.has(p.screen) ? S.watchVia.get(p.screen) : undefined;
       if (S.watching.has(p.screen) && !via) startWatching({ sid: p.socketId, streamId: p.screen });
-      else if (via === 'sfu') { if (p.sfu && !engine.sfuStreams.has(p.screen)) pullSfu(p, p.screen); }
+      else if (via === 'sfu') { if (p.rtc?.scr && !engine.sfuStreams.has(p.screen) && !S.sfuPulling.has(p.screen)) pullSfu(p, p.screen); }
       else engine.setWatching(p.screen, S.watching.has(p.screen));
     }
-    // Sharer side. The SFU copy goes up only when a viewer asks for it (sfuNeed) — publishing it
-    // "in advance" ran a 2nd encode + upload for the whole live. It comes down again when nobody
-    // has watched through it for 15 s. Viewer count also tells the live pipe how hard to work.
+    // Sharer side. In an SFU call the live goes up to the SFU only while someone watches (the watch
+    // list is the request) and comes down 15 s after the last viewer stops. Viewer count also tells
+    // the live pipe how hard to work.
     if (engine.screen) {
       const watchers = participants.filter((p) => p.socketId !== net.id && watches(p, engine.screen.id));
       engine.setScreenAudience(watchers.length);
-      const viaSfu = watchers.filter((p) => p.via === 'sfu').length;
-      clearTimeout(S.sfuIdle);
-      if (engine.sfuScreen && !viaSfu) S.sfuIdle = setTimeout(() => {
-        const now = (S.voice[engine.roomId] || []).filter((p) => p.socketId !== net.id && watches(p, engine.screen?.id) && p.via === 'sfu').length;
+      if (engine.mode === 'sfu' && watchers.length) { clearTimeout(S.sfuIdle); S.sfuIdle = null; engine.publishScreenToSfu(); }
+      else if (engine.sfuMine?.scr && !watchers.length && !S.sfuIdle) S.sfuIdle = setTimeout(() => {
+        S.sfuIdle = null;
+        const now = (S.voice[engine.roomId] || []).filter((p) => p.socketId !== net.id && watches(p, engine.screen?.id)).length;
         if (!now) engine.unpublishScreenFromSfu();
       }, 15000);
     }
@@ -743,7 +743,7 @@ net.on('voice:kicked', async ({ reason }) => {
   await engine.leave();
   disposeStageTiles();
   S.screenBy.clear();
-  S.watchVia.clear(); S.decodeWatch.clear(); // engine.leave() dropped the watch set; S.watching stays (rejoin resumes it)
+  S.watchVia.clear(); S.decodeWatch.clear(); S.sfuPulling.clear(); // engine.leave() dropped the watch set; S.watching stays (rejoin resumes it)
   stopMusic();
   releaseModMute();
   S.serverMuted = false;
@@ -759,7 +759,7 @@ engine.addEventListener('change', () => {
   if (liveId !== S.liveQFor) { S.liveQFor = liveId; S.liveQ = null; }
   // Out of the call by any path (incl. a failed resume inside the engine): the watch transports are
   // gone, so a rejoin must replay startWatching -> setWatchState. S.watching (the opt-in) stays.
-  if (!engine.roomId) S.watchVia.clear();
+  if (!engine.roomId) { S.watchVia.clear(); S.sfuPulling.clear(); }
   mark('sidebar', 'rail', 'voicepanel', 'user', 'stage'); syncGlobalKeys();
 });
 // Ctrl+Shift+M / D also work with a game in focus, but only while in a call.
@@ -893,6 +893,24 @@ engine.addEventListener('livegpufail', async () => {
   }
 });
 engine.addEventListener('error', (e) => toast(e.detail, true));
+// The call switched between P2P and the SFU (3+ people): every watched live moves to the new path,
+// make-before-break. To P2P: the SFU copy keeps playing until the direct one decodes a frame (decode
+// watchdog below) or the SFU session closes. To the SFU: the direct copy stays on until the SFU pull
+// shows a frame (pullSfu). A normal switch shows nothing; a failure says so (mine: 'falhou';
+// someone else's: 'voltou').
+engine.addEventListener('mode', (e) => {
+  const { mode, fail, self } = e.detail;
+  for (const id of [...S.watchVia.keys()]) {
+    if (!S.watching.has(id)) continue;
+    const sharer = (S.voice[engine.roomId] || []).find((p) => p.socketId !== net.id && p.screen === id);
+    S.watchVia.delete(id); S.decodeWatch.delete(id); S.sfuPulling.delete(id);
+    if (sharer) startWatching({ sid: sharer.socketId, streamId: id }, true);
+    else if (mode === 'p2p') engine.unwatchSfu(id);
+  }
+  if (mode === 'sfu' && engine.screen && (S.voice[engine.roomId] || []).some((p) => p.socketId !== net.id && watches(p, engine.screen.id))) engine.publishScreenToSfu();
+  if (mode === 'p2p' && fail) toast(self ? 'Servidor de voz falhou, voltei pro direto' : 'A call voltou pro modo direto', !!self);
+  mark('stage', 'voicepanel');
+});
 engine.addEventListener('device', (e) => {
   saveVoiceSettings();
   const name = (e.detail.label || '').replace(/^(Padrão|Default)\s*-\s*/i, '');
@@ -1184,7 +1202,7 @@ async function leaveVoice() {
   await engine.leave();
   disposeStageTiles();
   S.screenBy.clear();
-  S.watchVia.clear(); S.decodeWatch.clear(); // engine.leave() dropped the watch set; S.watching stays (rejoin resumes it)
+  S.watchVia.clear(); S.decodeWatch.clear(); S.sfuPulling.clear(); // engine.leave() dropped the watch set; S.watching stays (rejoin resumes it)
   releaseModMute();
   S.serverMuted = false; // same as voice:kicked: a moderator mute doesn't follow you out of the call
   sound.leave();
@@ -2447,30 +2465,29 @@ function tileAction(act, t, e) {
   }
 }
 
-// Hybrid live: up to P2P_VIEWERS watch directly; after that, new viewers pull from the SFU
-// (the sharer then uploads one extra copy to Cloudflare instead of one per viewer).
+// Lives are watched directly in a P2P call and through the SFU in an SFU call (engine.mode).
 // A participant's 'watch' is a comma-joined list of the lives they receive (several can be on stage).
 function watches(p, id) { return !!id && !!p.watch && p.watch.split(',').includes(id); }
-function startWatching(t) {
+// switching: called by a P2P<->SFU switch, so the current copy keeps playing until the new one shows.
+function startWatching(t, switching = false) {
   const room = S.voice[engine.roomId] || [];
   const sharer = room.find((p) => p.socketId === t.sid);
-  const p2pViewers = room.filter((p) => p.socketId !== net.id && watches(p, t.streamId) && p.via === 'p2p').length;
-  const useSfu = engine.sfuAvailable && p2pViewers >= P2P_VIEWERS;
+  const useSfu = engine.mode === 'sfu';
   S.watchVia.set(t.streamId, useSfu ? 'sfu' : 'p2p');
   engine.setWatchState(t.streamId, useSfu ? 'sfu' : 'p2p');
   if (!useSfu) return engine.setWatching(t.streamId, true);
-  engine.setWatching(t.streamId, false);
-  if (sharer?.sfu) return pullSfu(sharer, t.streamId);
-  engine.requestSfu(t.sid); // sharer publishes, then voice:update brings sharer.sfu
-  // The request can get lost (sharer reconnecting): ask once more, then watch directly.
-  const retry = (n) => setTimeout(() => {
-    if (S.watchVia.get(t.streamId) !== 'sfu' || engine.sfuStreams.has(t.streamId)) return;
-    if (n < 1) { engine.requestSfu(t.sid); return retry(n + 1); }
-    S.watchVia.set(t.streamId, 'p2p');
-    engine.setWatchState(t.streamId, 'p2p');
-    engine.setWatching(t.streamId, true);
-  }, 6000);
-  retry(0);
+  if (!switching) engine.setWatching(t.streamId, false);
+  // Not published yet: the sharer publishes when it sees us in its watch list, and the next
+  // voice:update (sharer.rtc.scr) pulls it. If it never shows up, say so (the sharer's own push
+  // failure drops the call to P2P, which brings the live back).
+  if (sharer?.rtc?.scr && !S.sfuPulling.has(t.streamId)) pullSfu(sharer, t.streamId);
+  clearTimeout(S.sfuWaitTimers?.get(t.streamId));
+  (S.sfuWaitTimers ||= new Map()).set(t.streamId, setTimeout(() => {
+    S.sfuWaitTimers.delete(t.streamId);
+    if (!S.watching.has(t.streamId) || S.watchVia.get(t.streamId) !== 'sfu' || engine.mode !== 'sfu' || engine.sfuStreams.has(t.streamId) || S.sfuPulling.has(t.streamId)) return;
+    const s = (S.voice[engine.roomId] || []).find((p) => p.socketId !== net.id && p.screen === t.streamId);
+    if (s && !s.rtc?.scr) toast(`A live de ${user(s.userId).name} não chegou pelo servidor`, true);
+  }, 12000));
 }
 function stopWatching(streamId) {
   engine.setWatching(streamId, false);
@@ -2493,6 +2510,8 @@ setInterval(async () => {
     if (!sharer) continue;
     const prog = await engine.p2pDecodeProgress(sharer.socketId, id).catch(() => null);
     if (!prog || S.watchVia.get(id) !== 'p2p') continue; // no track yet / ICE not up: the ICE watchdog owns that
+    // Back from the SFU: its copy played until now; the direct one shows frames, let it go.
+    if (prog.frames > 0 && engine.sfuStreams.has(id)) engine.unwatchSfu(id);
     const now = Date.now();
     let w = S.decodeWatch.get(id);
     if (!w) { S.decodeWatch.set(id, { frames: prog.frames, bytes: prog.bytes, since: now, tries: 0, seen: prog.frames > 0 }); continue; }
@@ -2515,13 +2534,25 @@ setInterval(async () => {
     }
   }
 }, 2000);
-function pullSfu(sharer, streamId) {
-  engine.watchSfu(streamId, sharer.userId, sharer.sfu).catch((e) => {
+// Inside an SFU call there is no direct link to fall back to: retry once, and if the sharer still
+// advertises the live after that, it counts as an SFU failure (the call goes back to P2P).
+function pullSfu(sharer, streamId, retried = false) {
+  const info = { session: sharer.rtc.s, video: sharer.rtc.scr, audio: sharer.rtc.scra };
+  S.sfuPulling.add(streamId);
+  engine.watchSfu(streamId, sharer.userId, info).then(() => {
+    S.sfuPulling.delete(streamId);
+    if (S.watchVia.get(streamId) === 'sfu') engine.setWatching(streamId, false); // direct copy no longer needed
+  }, (e) => {
     console.warn('sfu pull', e);
-    toast('Servidor de live falhou, assistindo direto', true);
-    S.watchVia.set(streamId, 'p2p');
-    engine.setWatchState(streamId, 'p2p');
-    engine.setWatching(streamId, true);
+    if (e?.sfuOff) { S.sfuPulling.delete(streamId); return engine.sfuLiveFailed(e); } // access withdrawn: quietly P2P, no toast
+    const again = () => {
+      const now = (S.voice[engine.roomId] || []).find((p) => p.socketId !== net.id && p.screen === streamId);
+      return S.watching.has(streamId) && S.watchVia.get(streamId) === 'sfu' && engine.mode === 'sfu' && now?.rtc?.scr ? now : null;
+    };
+    if (!again()) return S.sfuPulling.delete(streamId);
+    if (retried) { S.sfuPulling.delete(streamId); return engine.sfuLiveFailed(); }
+    toast('Live não chegou pelo servidor, tentando de novo', true);
+    setTimeout(() => { const s = again(); if (s && !engine.sfuStreams.has(streamId)) pullSfu(s, streamId, true); else S.sfuPulling.delete(streamId); }, 2000);
   });
 }
 
