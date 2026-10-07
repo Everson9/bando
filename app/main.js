@@ -19,7 +19,8 @@ app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(
 let win = null;
 let tray = null;
 let quitting = false;
-const ownAudioExcludable = () => process.platform === 'win32' && +require('os').release().split('.')[2] >= 20348;
+// Live PC sound without Bando's own playback + the getDisplayMedia handler: app/capture.js.
+const { ownAudioExcludable, makeDisplayMediaHandler } = require('./capture');
 ipcMain.handle('audio:excludable', () => ownAudioExcludable());
 let pendingSource = null; // { id, audio, audioMode } chosen in our own picker before getDisplayMedia()
 

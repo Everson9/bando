@@ -13,8 +13,8 @@ app.commandLine.appendSwitch('mute-audio');
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-background-timer-throttling');
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
-app.commandLine.appendSwitch('enable-features', ['MediaFoundationH264Encoding', 'MediaFoundationH264CbpEncoding', 'UseMediaFoundationVideoEncodeAcceleratorForH264',
-  'RtcHardwareVideoEncoding', 'MediaFoundationVideoEncodeAccelerator', 'PlatformH264Encoder', 'AllowWgcScreenCapturer'].join(','));
+// The product's Chromium flags (GPU H.264 encode etc.), so the live takes the real app's encoder path.
+require('../app/switches').apply(app);
 for (const ch of ['update:state', 'update:check']) ipcMain.handle(ch, () => ({ status: 'manual' }));
 ipcMain.handle('audio:excludable', () => false);
 ipcMain.handle('hotkeys:status', () => ({}));

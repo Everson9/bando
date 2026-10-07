@@ -69,6 +69,22 @@ try {
   const devs = await run(`const d = await navigator.mediaDevices.enumerateDevices(); return d.length`);
   ok(typeof devs === 'number', 'consegue listar microfone/câmera', String(devs));
   ok(await run(`return !!document.querySelector('#rail') && !document.querySelector('#app').hidden`), 'tela principal aberta');
+  // Windows: the live capture through the REAL main process (app/capture.js handler) with PC sound,
+  // the way rtc.js starts a live (app/renderer/live-audio.js). Hosted Macs can't capture the screen.
+  if (process.platform === 'win32') {
+    const cap = await run(`const srcs = (await window.bando.screenSources()).filter((s) => s.kind === 'screen');
+      if (!srcs.length) return { error: 'no screen' };
+      const { captureScreen } = await import('./live-audio.js');
+      const excludable = await window.bando.audioExcludable();
+      const r = await captureScreen({ sourceId: srcs[srcs.length - 1].id, audio: true, excludable, select: (sel) => window.bando.selectScreen(sel),
+        video: { width: { max: 640 }, height: { max: 360 }, frameRate: { max: 5 } } });
+      const a = r.stream.getAudioTracks()[0], v = r.stream.getVideoTracks()[0];
+      const out = { excludable, mode: r.audioMode, fellBack: r.fellBack, video: v?.readyState, audio: a?.readyState, device: a?.getSettings().deviceId, tried: r.tried };
+      r.stream.getTracks().forEach((t) => t.stop());
+      return out;`);
+    ok(cap?.video === 'live' && cap?.audio === 'live' && cap?.mode === (cap?.excludable ? 'exclude' : 'loopback') && !cap?.fellBack,
+      'live com som do PC pelo main real', JSON.stringify(cap).slice(0, 300));
+  }
   // SHOTS=<dir>: screenshot every settings tab, closed and with "Opções avançadas" open (no keys).
   if (process.env.SHOTS) {
     const fs = await import('node:fs');

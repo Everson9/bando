@@ -116,8 +116,10 @@ window.stop = () => { window.cur?.getTracks().forEach((t) => t.stop()); window.c
 
 const PLAYER = `<!doctype html><meta charset="utf-8"><body>bando playback<script>${TONE}</script>`;
 
+// Heard = clearly above the spectrum AND at a real level: an excluded tone can leave a residue far
+// above a digital-silence floor (snr 70 dB) that is still ~-120 dBFS, i.e. nothing.
 const heard = (m, hz) => !!m && m[hz].snr >= 25 && m[hz].db > -95;
-const fmt = (m) => [SELF_HZ, OTHER_HZ, EXT_HZ].map((f) => `${f} Hz ${m?.[f] ? `${m[f].snr} dB snr` : '-'}`).join(' | ');
+const fmt = (m) => [SELF_HZ, OTHER_HZ, EXT_HZ].map((f) => `${f} Hz ${m?.[f] ? `${m[f].db} dBFS (snr ${m[f].snr})` : '-'}`).join(' | ');
 
 app.whenReady().then(async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bando-echo-'));
@@ -179,13 +181,13 @@ app.whenReady().then(async () => {
     const ex = await run('no-echo attempt', null, true);
     if (ex.r.audioMode === 'exclude') {
       check(ex.r.settings?.deviceId === 'loopbackWithoutChrome', `no-echo capture uses loopbackWithoutChrome (got ${ex.r.settings?.deviceId})`);
-      check(!heard(ex.m, SELF_HZ), `no-echo: sound of the sharing window (${SELF_HZ} Hz, call voices) is NOT in the live (${ex.m?.[SELF_HZ]?.snr} dB)`);
+      check(!heard(ex.m, SELF_HZ), `no-echo: sound of the sharing window (${SELF_HZ} Hz, call voices) is NOT in the live (${ex.m?.[SELF_HZ]?.db} dBFS)`);
       if (ADD_BACK) {
-        console.log(`NOTE: with Chromium's add-back on, another Bando window's sound is ${heard(ex.m, OTHER_HZ) ? 'BACK in' : 'still out of'} the live (${ex.m?.[OTHER_HZ]?.snr} dB)`);
+        console.log(`NOTE: with Chromium's add-back on, another Bando window's sound is ${heard(ex.m, OTHER_HZ) ? 'BACK in' : 'still out of'} the live (${ex.m?.[OTHER_HZ]?.db} dBFS)`);
       } else {
-        check(!heard(ex.m, OTHER_HZ), `no-echo: sound of another Bando window (${OTHER_HZ} Hz) is NOT in the live (${ex.m?.[OTHER_HZ]?.snr} dB)`);
+        check(!heard(ex.m, OTHER_HZ), `no-echo: sound of another Bando window (${OTHER_HZ} Hz) is NOT in the live (${ex.m?.[OTHER_HZ]?.db} dBFS)`);
       }
-      if (extOk) check(heard(ex.m, EXT_HZ), `no-echo: the game sound (${EXT_HZ} Hz) still IS in the live (${ex.m?.[EXT_HZ]?.snr} dB)`);
+      if (extOk) check(heard(ex.m, EXT_HZ), `no-echo: the game sound (${EXT_HZ} Hz) still IS in the live (${ex.m?.[EXT_HZ]?.db} dBFS)`);
       check(ex.r.fellBack === false, 'no fallback flagged');
       if (!macProbe) check(excludable, 'the gate (app/capture.js) agrees: this Windows can exclude');
     } else {

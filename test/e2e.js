@@ -11,11 +11,10 @@ app.commandLine.appendSwitch('use-fake-device-for-media-stream');
 app.commandLine.appendSwitch('use-fake-ui-for-media-stream');
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 app.commandLine.appendSwitch('mute-audio');
-// Same media switches as app/main.js, so the live takes the same encoder path as the real app.
-app.commandLine.appendSwitch('enable-features', ['WebRtcHideLocalIpsWithMdns', 'AllowWgcScreenCapturer', 'AllowWgcWindowCapturer',
-  'MediaFoundationH264Encoding', 'MediaFoundationH264CbpEncoding', 'UseMediaFoundationVideoEncodeAcceleratorForH264',
-  'RtcHardwareVideoEncoding', 'MediaFoundationVideoEncodeAccelerator', 'PlatformH264Encoder', ...(process.env.FEAT ? [process.env.FEAT] : [])].join(','));
-app.commandLine.appendSwitch('disable-features', 'HardwareMediaKeyHandling,MediaSessionService,WebRtcScreenshareSwEncoding,CalculateNativeWinOcclusion');
+// Same media switches as app/main.js (app/switches.js), so the live takes the same encoder path as
+// the real app. FEAT=<Feature> adds one more feature on top (the last --enable-features wins).
+require('./../app/switches').apply(app);
+if (process.env.FEAT) app.commandLine.appendSwitch('enable-features', app.commandLine.getSwitchValue('enable-features') + ',' + process.env.FEAT);
 
 ipcMain.handle('screen:sources', async () => {
   const s = screensFirst(await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 320, height: 180 } }));
