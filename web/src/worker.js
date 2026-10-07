@@ -25,6 +25,14 @@ const newId = () => hex(8);
 const inviteCode = () => hex(4).toUpperCase();
 const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'x-token, x-filename, content-type' };
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', ...cors } });
+// A link to a file from /upload ("/f/<id>.<ext>"): bounded, so nobody stores megabyte "urls".
+const isFileUrl = (u) => typeof u === 'string' && u.length <= 64 && /^\/f\/[\w.\-]+$/.test(u);
+// Rate limits are keyed by IP, but the IP itself is not kept at rest: a salted SHA-256 tag.
+async function ipTag(ip) {
+  if (!ip) return '?';
+  const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('bando-ip:' + ip));
+  return [...new Uint8Array(h)].slice(0, 12).map((b) => b.toString(16).padStart(2, '0')).join('');
+}
 
 async function hashPassword(password, saltHex) {
   const salt = saltHex ? Uint8Array.from(saltHex.match(/../g).map((h) => parseInt(h, 16))) : crypto.getRandomValues(new Uint8Array(16));
@@ -259,6 +267,7 @@ export class Hub extends DurableObject {
       CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, user_id TEXT NOT NULL, created INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, channel TEXT NOT NULL, ts INTEGER NOT NULL, data TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS messages_channel_ts ON messages (channel, ts);
+      CREATE TABLE IF NOT EXISTS limits (k TEXT PRIMARY KEY, n INTEGER NOT NULL, until INTEGER NOT NULL);
     `);
     this.users = {}; this.guilds = {}; this.dms = {};
     for (const row of this.sql.exec('SELECT k, v FROM kv')) {
@@ -287,20 +296,38 @@ export class Hub extends DurableObject {
     const token = hex(24);
     this.sql.exec('DELETE FROM sessions WHERE created < ?', Date.now() - SESSION_TTL);
     this.sql.exec('INSERT INTO sessions (token, user_id, created) VALUES (?, ?, ?)', token, userId, Date.now());
+    this.sql.exec('DELETE FROM limits WHERE until < ?', Date.now());
     return token;
   }
+
+  // Security counters (logins, registrations, invite guesses) live in SQLite, not in Maps:
+  // hibernation rebuilds the object and would reset them. A row counts until `until`.
+  limGet(k) {
+    const r = [...this.sql.exec('SELECT n, until FROM limits WHERE k = ?', k)][0];
+    return r && Date.now() < r.until ? { n: r.n, until: r.until } : null;
+  }
+  limSet(k, n, until) { this.sql.exec('INSERT OR REPLACE INTO limits (k, n, until) VALUES (?, ?, ?)', k, n, until); }
+  limDel(k) { this.sql.exec('DELETE FROM limits WHERE k = ?', k); }
 
   // Uploaded files referenced by `urls`, deleted from R2 only when `ownerId` uploaded them:
   // anyone can put any /f/ link in a message, and deleting it must not erase someone else's file.
   async dropFiles(urls, ownerId) {
     const keys = [...new Set(urls.filter((u) => typeof u === 'string' && u.startsWith('/f/')).map((u) => 'u/' + u.slice(3).replace(/[^\w.\-]/g, '')))];
-    const mine = [];
+    // A transient R2 error must not silently keep a "deleted" file online forever: retry, and
+    // what still fails is written down as an orphan (admin op 'orphans' sweeps it later).
+    const retry = async (fn) => { for (let n = 0; n < 3; n++) { try { return { ok: true, v: await fn() }; } catch {} } return { ok: false }; };
+    const mine = [], failed = [];
     for (let i = 0; i < keys.length; i += 50) {
       const part = keys.slice(i, i + 50);
-      const heads = await Promise.all(part.map((k) => this.env.FILES.head(k).catch(() => null)));
-      heads.forEach((h, j) => { if (h && h.customMetadata?.owner === ownerId) mine.push(part[j]); });
+      const heads = await Promise.all(part.map((k) => retry(() => this.env.FILES.head(k))));
+      heads.forEach((h, j) => { if (!h.ok) failed.push(part[j]); else if (h.v?.customMetadata?.owner === ownerId) mine.push(part[j]); });
     }
-    for (let i = 0; i < mine.length; i += 1000) await this.env.FILES.delete(mine.slice(i, i + 1000)).catch(() => {});
+    for (let i = 0; i < mine.length; i += 1000) {
+      const chunk = mine.slice(i, i + 1000);
+      if (!(await retry(() => this.env.FILES.delete(chunk))).ok) failed.push(...chunk);
+    }
+    for (const k of failed) this.sql.exec('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', 'orphan:' + k, JSON.stringify({ owner: ownerId, ts: Date.now() }));
+    if (failed.length) console.error('dropFiles: R2 failures', failed);
   }
   // Files of a batch of messages, each checked against its own author.
   async dropMessageFiles(messages) {
@@ -317,6 +344,8 @@ export class Hub extends DurableObject {
     await this.dropMessageFiles(msgs);
   }
   async deleteGuild(g) {
+    // Calls in it end too, before the guild goes (audience() still finds its members).
+    for (const ch of g.channels) if (ch.type === 'voice') this.closeVoiceRoom(ch.id, 'O bando foi apagado');
     this.toUsers(g.members, 'guild:delete', { guildId: g.id });
     delete this.guilds[g.id]; this.unstore('guild', g.id);
     for (const ch of g.channels) await this.deleteChannelMessages(ch.id);
@@ -335,6 +364,20 @@ export class Hub extends DurableObject {
   }
 
   async deleteAccount(u, ws) {
+    // Quiesce first: while the cleanup below awaits R2, nothing this user sends may create new
+    // messages or guilds (webSocketMessage treats them as signed out). In memory only.
+    const deleting = (this.deleting ||= new Set());
+    if (deleting.has(u.id)) return;
+    deleting.add(u.id);
+    try {
+      await this.deleteAccountNow(u, ws);
+    } finally {
+      deleting.delete(u.id);
+    }
+  }
+  async deleteAccountNow(u, ws) {
+    this.sql.exec('DELETE FROM sessions WHERE user_id = ?', u.id);
+    for (const s of this.sockets()) if (s.att.userId === u.id && s.ws !== ws) { this.send(s.ws, 'auth:ended', {}); try { s.ws.close(4001, 'deleted'); } catch {} }
     const related = this.relatedIds(u.id);
     for (const g of Object.values(this.guilds)) {
       if (!g.members.includes(u.id)) continue;
@@ -346,6 +389,16 @@ export class Hub extends DurableObject {
         if (g.roles) delete g.roles[heir];
       }
       this.removeMember(g, u.id);
+    }
+    // Their sounds, emotes and stickers leave the bandos too (the files go in the sweep below).
+    for (const g of Object.values(this.guilds)) {
+      if (!g.media) continue;
+      let changed = false;
+      for (const k of Object.keys(g.media)) {
+        const keep = g.media[k].filter((x) => x.by !== u.id);
+        if (keep.length !== g.media[k].length) { g.media[k] = keep; changed = true; }
+      }
+      if (changed) { this.store('guild', g); this.toUsers(g.members, 'guild:update', g); }
     }
     // DMs go whole: with one side gone there is no conversation left.
     for (const dm of Object.values(this.dms)) {
@@ -360,21 +413,33 @@ export class Hub extends DurableObject {
     for (const m of mine) this.toUsers(this.audience(m.channelId), 'msg:delete', { channelId: m.channelId, messageId: m.id });
     await this.dropMessageFiles(mine);
     if (u.avatar) await this.dropFiles([u.avatar], u.id);
+    // Every other file they uploaded, attached or not. Icons of bandos that live on (passed to an
+    // heir) stay. A failed page leaves files behind, no worse than before.
+    const keepIcons = new Set(Object.values(this.guilds).map((g) => g.icon).filter(Boolean).map((x) => 'u/' + x.slice(3)));
+    let cursor;
+    do {
+      const page = await this.env.FILES.list({ prefix: 'u/', cursor, include: ['customMetadata'] }).catch(() => null);
+      if (!page) break;
+      const keys = page.objects.filter((o) => o.customMetadata?.owner === u.id && !keepIcons.has(o.key)).map((o) => o.key);
+      for (let i = 0; i < keys.length; i += 1000) await this.env.FILES.delete(keys.slice(i, i + 1000)).catch(() => {});
+      cursor = page.truncated ? page.cursor : undefined;
+    } while (cursor);
     this.sql.exec('DELETE FROM sessions WHERE user_id = ?', u.id);
     this.sql.exec('DELETE FROM kv WHERE k = ?', 'quota:' + u.id);
     delete this.users[u.id]; this.unstore('user', u.id);
     related.delete(u.id);
     this.toUsers(related, 'user:update', { id: u.id, name: 'Conta excluída', username: '', color: '#5C6370', avatar: null, status: '' });
     this.toUsers(related, 'presence', { userId: u.id, online: false });
-    for (const s of this.sockets()) if (s.att.userId === u.id && s.ws !== ws) { this.send(s.ws, 'auth:ended', {}); try { s.ws.close(4001, 'deleted'); } catch {} }
     if (ws) { this.disconnect(ws); this.setAtt(ws, { closed: false }); }
   }
 
-  // Owner tools (scripts/admin.js), behind the same secret as /api/release: list accounts, delete
-  // accounts (same path as "Excluir minha conta"). Used to clean up test accounts.
+  // Owner tools (scripts/admin.js): list accounts, delete accounts (same path as "Excluir minha
+  // conta"). Used to clean up test accounts. Own secret ADMIN_KEY, so the release automation's
+  // key can't delete accounts; falls back to RELEASE_KEY until ADMIN_KEY is set.
   async admin(req) {
     const key = req.headers.get('x-release-key') || '';
-    if (req.method !== 'POST' || !this.env.RELEASE_KEY || !safeEqual(key, this.env.RELEASE_KEY)) return json({ ok: false }, 403);
+    const adminKey = this.env.ADMIN_KEY || this.env.RELEASE_KEY;
+    if (req.method !== 'POST' || !adminKey || !safeEqual(key, adminKey)) return json({ ok: false }, 403);
     const d = await req.json().catch(() => ({}));
     if (d.op === 'users') {
       return json({ ok: true, users: Object.values(this.users).map((u) => ({
@@ -390,10 +455,27 @@ export class Hub extends DurableObject {
       for (const id of ids) {
         const u = this.users[id];
         if (!u) continue;
+        console.log('admin delete', u.id, u.username); // audit trail in Workers logs
         await this.deleteAccount(u, null);
         done.push(u.username);
       }
       return json({ ok: true, deleted: done });
+    }
+    // Files dropFiles couldn't delete (R2 errors). The owner is re-checked: a key whose head
+    // failed back then was never verified, and someone else's file must never go.
+    if (d.op === 'orphans') {
+      let removed = 0, left = 0;
+      for (const row of [...this.sql.exec("SELECT k, v FROM kv WHERE k LIKE 'orphan:%'")]) {
+        const key = row.k.slice(7);
+        const { owner } = JSON.parse(row.v);
+        try {
+          const h = await this.env.FILES.head(key);
+          if (h && h.customMetadata?.owner === owner) await this.env.FILES.delete(key);
+          this.sql.exec('DELETE FROM kv WHERE k = ?', row.k);
+          removed++;
+        } catch { left++; }
+      }
+      return json({ ok: true, removed, left });
     }
     return json({ ok: false, error: 'op' }, 400);
   }
@@ -410,7 +492,7 @@ export class Hub extends DurableObject {
     };
     const messages = [...this.sql.exec("SELECT data FROM messages WHERE json_extract(data, '$.authorId') = ? ORDER BY ts", user.id)]
       .map((r) => JSON.parse(r.data))
-      .map((m) => ({ quando: new Date(m.ts).toISOString(), onde: where(m.channelId), texto: m.content, anexos: (m.attachments || []).map((a) => ({ nome: a.name, link: new URL(a.url, req.url).href })), editada: m.edited ? new Date(m.edited).toISOString() : undefined }));
+      .map((m) => ({ quando: new Date(m.ts).toISOString(), onde: where(m.channelId), texto: m.content, cifrada: m.enc || undefined, anexos: (m.attachments || []).map((a) => ({ nome: a.name, link: new URL(a.url, req.url).href })), editada: m.edited ? new Date(m.edited).toISOString() : undefined }));
     const out = {
       geradoEm: new Date().toISOString(),
       perfil: { ...profile, criadaEm: new Date(user.created).toISOString(), avatar: user.avatar ? new URL(user.avatar, req.url).href : null },
@@ -467,6 +549,19 @@ export class Hub extends DurableObject {
       this.leftVoice(s.att.sid, roomId);
       this.send(s.ws, 'voice:kicked', { roomId, reason });
     }
+  }
+  // A deleted voice room: everyone in it is out and its music goes, or the "deleted" call would
+  // keep working (rtc:signal only checks that both sockets share a roomId).
+  closeVoiceRoom(roomId, reason) {
+    let had = false;
+    for (const s of this.sockets()) {
+      if (s.att.voice?.roomId !== roomId) continue;
+      had = true;
+      this.setAtt(s.ws, { voice: null });
+      this.send(s.ws, 'voice:kicked', { roomId, reason });
+    }
+    if (had) this.broadcastVoice(roomId); // members' sidebars drop the participants
+    this.sql.exec('DELETE FROM kv WHERE k = ?', 'music:' + roomId);
   }
 
   // ---------- music ("Rádio do bando") ----------
@@ -578,7 +673,7 @@ export class Hub extends DurableObject {
     if (url.pathname === '/api/admin') return this.admin(req);
     if (url.pathname === '/api/release') {
       // Called by scripts/publicar.js right after a release goes up.
-      if (req.method !== 'POST' || !this.env.RELEASE_KEY || req.headers.get('x-release-key') !== this.env.RELEASE_KEY) return json({ ok: false }, 403);
+      if (req.method !== 'POST' || !this.env.RELEASE_KEY || !safeEqual(req.headers.get('x-release-key') || '', this.env.RELEASE_KEY)) return json({ ok: false }, 403);
       const { version, platform } = await req.json().catch(() => ({}));
       this.toAll('app:release', { version: String(version || '').slice(0, 16), platform: platform === 'mac' ? 'mac' : 'win' });
       return json({ ok: true, notified: this.onlineIds().length });
@@ -597,7 +692,8 @@ export class Hub extends DurableObject {
     const user = this.userByToken(req.headers.get('x-token'));
     if (!user) return json({ ok: false, error: 'login' }, 401);
     const stun = [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }];
-    const sfu = !!(this.env.SFU_APP_ID && this.env.SFU_APP_TOKEN);
+    // SFU only when explicitly switched on (SFU_ENABLED=1): it is off on purpose for now.
+    const sfu = this.env.SFU_ENABLED === '1' && !!(this.env.SFU_APP_ID && this.env.SFU_APP_TOKEN);
     if (!this.env.TURN_KEY_ID || !this.env.TURN_KEY_TOKEN) return json({ ok: true, iceServers: stun, relay: false, sfu });
     const r = await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${this.env.TURN_KEY_ID}/credentials/generate-ice-servers`, {
       method: 'POST',
@@ -617,6 +713,10 @@ export class Hub extends DurableObject {
     if (req.method !== 'POST') return json({ ok: false }, 405);
     const user = this.userByToken(req.headers.get('x-token'));
     if (!user) return json({ ok: false, error: 'login' }, 401);
+    // Off on the server too while the SFU is disabled: sessions have no owner check yet (any
+    // signed-in user could close or renegotiate someone else's session by its id). Add one
+    // before setting SFU_ENABLED=1.
+    if (this.env.SFU_ENABLED !== '1') return json({ ok: false, error: 'sfu off' }, 503);
     if (!this.env.SFU_APP_ID || !this.env.SFU_APP_TOKEN) return json({ ok: false, error: 'sfu off' }, 503);
     const { op, sessionId, body } = await req.json().catch(() => ({}));
     if (sessionId && !/^[\w-]{1,100}$/.test(sessionId)) return json({ ok: false, error: 'bad session' }, 400);
@@ -688,7 +788,8 @@ export class Hub extends DurableObject {
     const handler = this.handlers[t];
     if (!handler) return reply({ ok: false, error: 'evento desconhecido' });
     const att = this.att(ws);
-    const me = att.userId ? this.users[att.userId] : null;
+    // An account being deleted counts as signed out (see deleteAccount).
+    const me = att.userId && !this.deleting?.has(att.userId) ? this.users[att.userId] : null;
     if (!handler.open && !me) return reply({ ok: false, error: 'not authenticated' });
     try {
       const out = await handler.call(this, { ws, att, me, d });
@@ -737,6 +838,10 @@ export class Hub extends DurableObject {
   }
 
   login(ws, user, token, version) {
+    // Signing a socket in as someone else: the old identity leaves first (call, presence), as on
+    // auth:logout, or it would stay in a call it may no longer belong to under the new name.
+    const prev = this.att(ws);
+    if (prev.userId && prev.userId !== user.id) { this.disconnect(ws); this.setAtt(ws, { closed: false }); }
     const wasOnline = this.isOnline(user.id);
     this.setAtt(ws, { userId: user.id, token, ver: typeof version === 'string' ? version.slice(0, 16) : null });
     if (!wasOnline) this.toUsers(this.relatedIds(user.id), 'presence', { userId: user.id, online: true });
@@ -756,17 +861,19 @@ export class Hub extends DurableObject {
         if (!/^[a-z0-9_.]{3,20}$/.test(username)) return { ok: false, error: 'Usuário: 3 a 20 letras, números, _ ou .' };
         if (!auth && password.length < MIN_PASSWORD) return { ok: false, error: `Senha precisa de ${MIN_PASSWORD}+ caracteres` };
         if (Object.values(this.users).some((u) => u.username === username)) return { ok: false, error: 'Esse usuário já existe' };
+        const tag = await ipTag(this.att(ws).ip);
+        // Read the attachment after the await: a parallel register on this socket may have counted.
         const att = this.att(ws);
         if ((att.regs || 0) >= 3) return { ok: false, error: 'Muitas contas criadas daqui. Tenta mais tarde.' };
-        // Per IP too (in memory, per day): reconnecting the socket must not reset the cap.
+        // Per IP too (per day, in SQLite): reconnecting the socket or the hub sleeping must not reset the cap.
         const day = Math.floor(Date.now() / 86400000);
-        const ipKey = att.ip || '?';
-        const ipc = (this.regIps ||= new Map()).get(ipKey);
-        const ipN = ipc?.day === day ? ipc.n : 0;
+        const ipN = this.limGet('reg:' + tag)?.n || 0;
         if (att.ip && ipN >= 6) return { ok: false, error: 'Muitas contas criadas daqui hoje. Tenta amanhã.' };
         this.setAtt(ws, { regs: (att.regs || 0) + 1 });
-        this.regIps.set(ipKey, { day, n: ipN + 1 });
+        this.limSet('reg:' + tag, ipN + 1, (day + 1) * 86400000);
         const { salt, hash } = await hashPassword(auth || (await authKeyOf(username, password)));
+        // Checked again after the hashing: two registrations of the same name may both have passed above.
+        if (Object.values(this.users).some((u) => u.username === username)) return { ok: false, error: 'Esse usuário já existe' };
         const colors = ['#C8F25A', '#5AD7F2', '#F2A65A', '#F25AA8', '#9C8CFF', '#5AF2B4'];
         const u = { id: newId(), username, name: name || username, color: /^#[0-9a-f]{6}$/i.test(d.color) ? d.color : colors[Math.floor(Math.random() * colors.length)], salt, hash, v2: true, created: Date.now() };
         // When this account accepted the privacy policy (apps from 0.2.20 on ask before creating it).
@@ -775,24 +882,26 @@ export class Hub extends DurableObject {
         return this.login(ws, u, this.newSession(u.id), d.v);
       }, true),
 
-      'auth:login': H(async function ({ ws, d }) {
+      'auth:login': H(async function ({ ws, att, d }) {
         const username = String(d.username || '').trim().toLowerCase();
-        // Brute-force brake: 5 wrong passwords per username locks it for a minute.
-        const f = (this.fails ||= new Map()).get(username);
-        if (f && f.n >= 5 && Date.now() < f.until) return { ok: false, error: 'Muitas tentativas. Espera 1 minuto.' };
-        const fail = () => {
-          const cur = this.fails.get(username) || { n: 0, until: 0 };
-          cur.n = Date.now() > cur.until && cur.n >= 5 ? 1 : cur.n + 1;
-          cur.until = Date.now() + 60_000;
-          this.fails.set(username, cur);
-          return { ok: false, error: 'Usuário ou senha errados' };
+        const tag = await ipTag(att.ip);
+        // Brute-force brake: 5 attempts a minute per IP+username, 20 per IP. Keyed by source too,
+        // so guessing from elsewhere can't lock the owner out of their own account.
+        const now = Date.now();
+        const bump = (k, max) => { // reserves the attempt synchronously, before any await
+          const c = this.limGet(k);
+          if (c && c.n >= max) return false;
+          this.limSet(k, (c?.n || 0) + 1, c?.until || now + 60_000);
+          return true;
         };
+        const kUser = 'fail:' + tag + '|' + username;
+        if (!bump('ip:' + tag, 20) || !bump(kUser, 5)) return { ok: false, error: 'Muitas tentativas. Espera 1 minuto.' };
         const u = Object.values(this.users).find((x) => x.username === username);
-        if (!u) return fail();
+        if (!u) return { ok: false, error: 'Usuário ou senha errados' };
         const ok = await this.checkSecret(u, d);
         if (ok === 'need-password') return { ok: false, needPassword: true };
-        if (!ok) return fail();
-        this.fails.delete(username);
+        if (!ok) return { ok: false, error: 'Usuário ou senha errados' };
+        this.limDel(kUser);
         return this.login(ws, u, this.newSession(u.id), d.v);
       }, true),
 
@@ -811,43 +920,54 @@ export class Hub extends DurableObject {
       // Confirms the password of the signed-in account (before the app wraps a new key with it,
       // so a typo can't lock the conversations away). Moves an old account to `auth` on the way.
       'auth:check': H(async function ({ me, d }) {
-        const c = (this.checks ||= new Map()).get(me.id);
-        if (c && c.n >= 8 && Date.now() < c.until) return { ok: false, error: 'Muitas tentativas. Espera 1 minuto.' };
+        const c = this.limGet('chk:' + me.id);
+        if (c && c.n >= 8) return { ok: false, error: 'Muitas tentativas. Espera 1 minuto.' };
         const ok = await this.checkSecret(me, d);
         if (ok === 'need-password') return { ok: false, needPassword: true };
         if (!ok) {
-          const cur = c && Date.now() < c.until ? c : { n: 0 };
-          this.checks.set(me.id, { n: cur.n + 1, until: Date.now() + 60_000 });
+          this.limSet('chk:' + me.id, (this.limGet('chk:' + me.id)?.n || 0) + 1, Date.now() + 60_000);
           return { ok: false, error: 'Senha errada' };
         }
-        this.checks.delete(me.id);
+        this.limDel('chk:' + me.id);
       }),
 
       'auth:password': H(async function ({ att, me, d }) {
         // App 0.2.21+: currentAuth/nextAuth (+ the conversation key wrapped again under the new
         // password). Older apps: current/next in the clear.
-        const cur = isAuth(d.currentAuth) ? { auth: d.currentAuth } : { password: String(d.current || '') };
-        const okCur = await this.checkSecret(me, cur);
-        if (okCur === 'need-password') return { ok: false, needPassword: true };
-        if (okCur !== true) return { ok: false, error: 'Senha atual errada' };
-        let next;
-        if (isAuth(d.nextAuth)) {
-          if (me.keyBox) {
-            const box = cleanBox(d.box);
-            if (!box || box.pub !== me.pub) return { ok: false, error: 'Não deu pra proteger suas conversas com a senha nova' };
-            me.keyBox = box;
+        // One change at a time per account: two interleaved across the hashing awaits could store
+        // one request's hash next to the other's key box, locking the DM key away for good.
+        const busy = (this.pwBusy ||= new Set());
+        if (busy.has(me.id)) return { ok: false, error: 'Troca de senha em andamento' };
+        busy.add(me.id);
+        try {
+          const cur = isAuth(d.currentAuth) ? { auth: d.currentAuth } : { password: String(d.current || '') };
+          const okCur = await this.checkSecret(me, cur);
+          if (okCur === 'need-password') return { ok: false, needPassword: true };
+          if (okCur !== true) return { ok: false, error: 'Senha atual errada' };
+          let next, newBox = null;
+          if (isAuth(d.nextAuth)) {
+            if (me.keyBox) {
+              const box = cleanBox(d.box);
+              if (!box || box.pub !== me.pub) return { ok: false, error: 'Não deu pra proteger suas conversas com a senha nova' };
+              newBox = box;
+            }
+            next = d.nextAuth;
+          } else {
+            if (String(d.next || '').length < MIN_PASSWORD) return { ok: false, error: `Senha nova precisa de ${MIN_PASSWORD}+ caracteres` };
+            // The conversation key is wrapped under the old password; only a new app can re-wrap it.
+            if (me.keyBox) return { ok: false, error: 'Atualize o Bando pra trocar a senha (suas conversas protegidas dependem dela)' };
+            next = await authKeyOf(me.username, String(d.next));
           }
-          next = d.nextAuth;
-        } else {
-          if (String(d.next || '').length < MIN_PASSWORD) return { ok: false, error: `Senha nova precisa de ${MIN_PASSWORD}+ caracteres` };
-          // The conversation key is wrapped under the old password; only a new app can re-wrap it.
-          if (me.keyBox) return { ok: false, error: 'Atualize o Bando pra trocar a senha (suas conversas protegidas dependem dela)' };
-          next = await authKeyOf(me.username, String(d.next));
+          const h = await hashPassword(next);
+          // Hash and box change together, with no await in between.
+          Object.assign(me, h, { v2: true });
+          if (newBox) me.keyBox = newBox;
+          this.store('user', me);
+          // New password = every other PC signs in again (someone who knew the old one is out).
+          this.endOtherSessions(me.id, att.token);
+        } finally {
+          busy.delete(me.id);
         }
-        Object.assign(me, await hashPassword(next), { v2: true });
-        this.store('user', me);
-        // New password = every other PC signs in again (someone who knew the old one is out).
-        this.endOtherSessions(me.id, att.token);
       }),
 
       'auth:logout-others': H(function ({ att, me }) {
@@ -878,7 +998,7 @@ export class Hub extends DurableObject {
       'profile:update': H(function ({ me, d }) {
         if (typeof d.name === 'string' && d.name.trim()) me.name = d.name.trim().slice(0, 32);
         if (/^#[0-9a-f]{6}$/i.test(d.color || '')) me.color = d.color;
-        if (d.avatar === null || (typeof d.avatar === 'string' && d.avatar.startsWith('/f/'))) me.avatar = d.avatar;
+        if (d.avatar === null || isFileUrl(d.avatar)) me.avatar = d.avatar;
         if (typeof d.status === 'string') me.status = d.status.slice(0, 80);
         this.store('user', me);
         this.toUsers(this.relatedIds(me.id), 'user:update', this.publicUser(me));
@@ -891,7 +1011,7 @@ export class Hub extends DurableObject {
         if (!name) return { ok: false, error: 'Dá um nome pro bando' };
         const g = {
           id: newId(), name, ownerId: me.id, invite: inviteCode(), members: [me.id], created: Date.now(),
-          icon: typeof d.icon === 'string' && d.icon.startsWith('/f/') ? d.icon : null,
+          icon: isFileUrl(d.icon) ? d.icon : null,
           channels: [
             { id: newId(), name: 'geral', type: 'text' },
             { id: newId(), name: 'memes', type: 'text' },
@@ -906,12 +1026,11 @@ export class Hub extends DurableObject {
       'guild:join': H(function ({ me, d }) {
         const code = String(d.code || '').trim().toUpperCase().replace(/.*\//, '');
         // Guessing codes: 10 wrong ones in 10 minutes and this account waits.
-        const jf = (this.joinFails ||= new Map()).get(me.id);
-        if (jf && jf.n >= 10 && Date.now() < jf.until) return { ok: false, error: 'Muitos códigos errados. Espera uns minutos.' };
+        const jf = this.limGet('join:' + me.id);
+        if (jf && jf.n >= 10) return { ok: false, error: 'Muitos códigos errados. Espera uns minutos.' };
         const g = Object.values(this.guilds).find((x) => x.invite === code);
         if (!g) {
-          const cur = jf && Date.now() < jf.until ? jf : { n: 0 };
-          this.joinFails.set(me.id, { n: cur.n + 1, until: Date.now() + 10 * 60_000 });
+          this.limSet('join:' + me.id, (jf?.n || 0) + 1, Date.now() + 10 * 60_000);
           return { ok: false, error: 'Esse código não existe' };
         }
         if (g.bans?.[me.id]) return { ok: false, error: 'Você foi banido desse bando' };
@@ -930,7 +1049,7 @@ export class Hub extends DurableObject {
         const g = this.guilds[d.guildId];
         if (this.rank(g, me.id) < 2) return { ok: false, error: 'Só dono ou admin' };
         if (typeof d.name === 'string' && d.name.trim()) g.name = d.name.trim().slice(0, 40);
-        if (d.icon === null || (typeof d.icon === 'string' && d.icon.startsWith('/f/'))) g.icon = d.icon;
+        if (d.icon === null || isFileUrl(d.icon)) g.icon = d.icon;
         this.store('guild', g);
         this.toUsers(g.members, 'guild:update', g);
       }),
@@ -1053,6 +1172,7 @@ export class Hub extends DurableObject {
         const g = this.guilds[d.guildId];
         if (this.rank(g, me.id) < 2) return { ok: false, error: 'Só dono ou admin' };
         if (!g.channels.some((c) => c.id === d.channelId)) return { ok: false, error: 'Canal não existe' };
+        this.closeVoiceRoom(String(d.channelId), 'A sala foi apagada');
         g.channels = g.channels.filter((c) => c.id !== d.channelId); this.store('guild', g);
         this.toUsers(g.members, 'guild:update', g);
         await this.deleteChannelMessages(String(d.channelId));
@@ -1060,7 +1180,7 @@ export class Hub extends DurableObject {
 
       // ----- DMs -----
       'dm:open': H(function ({ me, d }) {
-        if (!this.users[d.userId] || d.userId === me.id) return { ok: false, error: 'Usuário inválido' };
+        if (!this.users[d.userId] || d.userId === me.id || this.deleting?.has(d.userId)) return { ok: false, error: 'Usuário inválido' };
         let dm = Object.values(this.dms).find((x) => x.members.includes(me.id) && x.members.includes(d.userId));
         if (!dm) {
           dm = { id: newId(), members: [me.id, d.userId], created: Date.now() };
@@ -1089,9 +1209,9 @@ export class Hub extends DurableObject {
         const enc = a.dm ? cleanEnc(d.enc) : null;
         const content = enc ? SEALED_NOTE : String(d.content || '').slice(0, 4000);
         const attachments = (Array.isArray(d.attachments) ? d.attachments : [])
-          .filter((x) => x && typeof x.url === 'string' && x.url.startsWith('/f/'))
+          .filter((x) => x && isFileUrl(x.url))
           .slice(0, 10)
-          .map((x) => ({ url: x.url, name: String(x.name || '').slice(0, 80), type: String(x.type || ''), size: +x.size || 0 }));
+          .map((x) => ({ url: x.url, name: String(x.name || '').slice(0, 80), type: String(x.type || '').slice(0, 100), size: Math.max(0, Math.min(+x.size || 0, 1e9)) }));
         const sticker = d.sticker && a.guild ? (a.guild.media?.sticker || []).find((x) => x.id === d.sticker) : null;
         if (!content.trim() && !attachments.length && !sticker) return { ok: false, error: 'vazio' };
         const m = { id: newId(), channelId: d.channelId, authorId: me.id, content, attachments, ts: Date.now(), reactions: {} };
@@ -1123,6 +1243,8 @@ export class Hub extends DurableObject {
         const m = this.getMessage(String(d.messageId || ''));
         if (!m) return { ok: false, error: 'Não existe' };
         const a = this.access(me.id, m.channelId);
+        // Only current members: a kicked or banned user can't reach back in to delete.
+        if (!a) return { ok: false, error: 'Não pode' };
         if (m.authorId !== me.id && !(a?.guild && this.rank(a.guild, me.id) >= 1 && this.rank(a.guild, me.id) > this.rank(a.guild, m.authorId))) return { ok: false, error: 'Não pode' };
         this.sql.exec('DELETE FROM messages WHERE id = ?', m.id);
         this.toUsers(this.audience(m.channelId), 'msg:delete', { channelId: m.channelId, messageId: m.id });
@@ -1232,7 +1354,7 @@ export class Hub extends DurableObject {
         const g = this.guilds[d.guildId];
         const kind = ['sound', 'emote', 'sticker'].includes(d.kind) ? d.kind : null;
         if (!g?.members.includes(me.id) || !kind) return { ok: false, error: 'Sem acesso' };
-        if (typeof d.url !== 'string' || !d.url.startsWith('/f/')) return { ok: false, error: 'Arquivo inválido' };
+        if (!isFileUrl(d.url)) return { ok: false, error: 'Arquivo inválido' };
         let name = String(d.name || '').trim().slice(0, 32);
         if (kind === 'emote') name = name.toLowerCase().replace(/[^a-z0-9_]/g, '');
         if (name.length < 2) return { ok: false, error: kind === 'emote' ? 'Nome: 2+ letras, números ou _' : 'Dá um nome' };
@@ -1251,7 +1373,7 @@ export class Hub extends DurableObject {
         const g = this.guilds[d.guildId];
         const list = g?.media?.[d.kind];
         const item = list?.find((x) => x.id === d.id);
-        if (!item) return { ok: false, error: 'Não existe' };
+        if (!item || !g.members.includes(me.id)) return { ok: false, error: 'Não existe' };
         if (item.by !== me.id && this.rank(g, me.id) < 1) return { ok: false, error: 'Só quem subiu ou um moderador' };
         g.media[d.kind] = list.filter((x) => x.id !== d.id);
         this.store('guild', g);
@@ -1277,6 +1399,8 @@ export class Hub extends DurableObject {
 
       'music:add': H(async function ({ att, me, d }) {
         if (att.voice?.roomId !== d.roomId) return { ok: false, error: 'Entre na call pra pôr música' };
+        // Cheap early answer before any YouTube/Spotify lookup; the check in withMusic stays the real guard.
+        if (this.musicGet(d.roomId).queue.length >= MUSIC_QUEUE) return { ok: false, error: `Fila cheia (${MUSIC_QUEUE})` };
         const url = String(d.url || '').trim().slice(0, 500);
         const given = Array.isArray(d.items) ? d.items.slice(0, MUSIC_QUEUE).filter((x) => x && /^[\w-]{11}$/.test(x.id)) : [];
         if (url.length < 2 && !given.length) return { ok: false, error: 'Digite o nome da música ou cole um link' };
@@ -1292,8 +1416,19 @@ export class Hub extends DurableObject {
         const ytVideo = /(?:youtu\.be\/|youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/|live\/|embed\/))([\w-]{11})/.exec(url);
         if (items) { /* list from the app */ } else if (!spot && /spotify\.link\/|spoti\.fi\//.test(url)) {
           // Short share link: follow it to the real open.spotify.com address.
-          const r = await fetch(url.startsWith('http') ? url : 'https://' + url, { headers: BROWSER, redirect: 'follow' }).catch(() => null);
-          const body = r ? r.url + ' ' + (await r.text().catch(() => '')) : '';
+          // Only Spotify's own short-link hosts (the regex alone also matches "evil.example/spotify.link/"),
+          // with a timeout and at most 256 KB read: the landing page carries the address early.
+          let u = null;
+          try { u = new URL(url.startsWith('http') ? url : 'https://' + url); } catch {}
+          if (!u || u.protocol !== 'https:' || !['spotify.link', 'spoti.fi', 'spotify.app.link'].includes(u.hostname.toLowerCase())) return { ok: false, error: 'Não consegui abrir esse link do Spotify' };
+          const r = await fetch(u.href, { headers: BROWSER, redirect: 'follow', signal: AbortSignal.timeout(8000) }).catch(() => null);
+          let body = r ? r.url + ' ' : '';
+          if (r?.body) {
+            const rd = r.body.getReader(), dec = new TextDecoder();
+            let n = 0;
+            try { while (n < 262144) { const { done, value } = await rd.read(); if (done) break; n += value.length; body += dec.decode(value, { stream: true }); } } catch {}
+            rd.cancel().catch(() => {});
+          }
           spot = /open\.spotify\.com\/(?:intl-[\w-]+\/)?(track|album|playlist|artist)\/([A-Za-z0-9]{10,40})/.exec(body);
           if (!spot) return { ok: false, error: 'Não consegui abrir esse link do Spotify' };
         }
