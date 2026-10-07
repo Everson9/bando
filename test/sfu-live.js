@@ -1,4 +1,4 @@
-// A live with two viewers: the 1st watches directly, the 2nd through the SFU (published only when
+// A live with two viewers: the 1st watches directly, the 2nd too (or through the SFU with EXPECT_SFU=1, published only when
 // asked). No keyboard input at all — safe to run while the owner's Bando is open in a call.
 // Needs the real server (only it has SFU keys). Run: npx electron test/sfu-live.js
 const { app, BrowserWindow, session, desktopCapturer, ipcMain } = require('electron');
@@ -89,6 +89,13 @@ app.whenReady().then(async () => {
     await js(W[2], `document.querySelector('[data-act="watch"]').click(); return 1`);
     await wait(14000);
     const caio = await js(W[2], VIEW);
+    if (!process.env.EXPECT_SFU) {
+      // SFU is off (P2P_VIEWERS 99, SFU viewers got 0 frames): the 2nd viewer also watches directly.
+      ok(caio.via === 'p2p' && caio.frames > 30, 'Caio (2º) também assiste direto', JSON.stringify(caio));
+      ok(await js(W[0], ), 'nada sobe pro servidor de live');
+      throw 'done';
+    }
+
     ok(caio.via === 'sfu' && caio.sfu === 1 && caio.frames > 30, 'Caio (2º) assiste pelo servidor de live', JSON.stringify(caio));
     ok(await js(W[0], `return !!window.__bando.engine.sfuScreen`), 'a cópia pro servidor subiu quando o Caio pediu');
     const SDP_LINES = "const NL = String.fromCharCode(10); const sec = (sdp) => (sdp || '').split('m=').find((m) => m.startsWith('video')) || ''; const keep = (s) => s.split(NL).map((l) => l.trim()).filter((l) => /^a=(rtpmap|fmtp|mid)/.test(l)).slice(0, 12);";
@@ -110,7 +117,7 @@ app.whenReady().then(async () => {
     await wait(3000);
     const beto3 = await js(W[1], VIEW);
     ok(beto3.frames > beto2.frames, 'Beto continua assistindo direto', `${beto2.frames} → ${beto3.frames}`);
-  } catch (e) { ok(false, 'roteiro', String(e).slice(0, 200)); }
+  } catch (e) { if (e !== 'done') ok(false, 'roteiro', String(e).slice(0, 200)); }
 
   console.log(fails ? `\n${fails} FALHA(S)` : '\nTUDO OK');
   app.exit(fails ? 1 : 0);
