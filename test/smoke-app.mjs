@@ -3,7 +3,7 @@
 // window loads, sign-up, DM key made, shortcuts module, no page errors.
 // Run (Node 22+): SERVER=http://localhost:8799 node test/smoke-app.mjs [path to app binary]
 // Without a binary it runs `electron .` from the repo.
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -20,7 +20,8 @@ const child = bin
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 let fails = 0;
 const ok = (c, label, extra = '') => { console.log((c ? 'PASS ' : 'FAIL ') + label + (extra ? '  ' + extra : '')); if (!c) fails++; };
-const done = (code) => { try { child.kill('SIGKILL'); } catch {} if (process.platform === 'win32' && child.pid) spawn('taskkill', ['/PID', String(child.pid), '/T', '/F']); setTimeout(() => process.exit(code), 500); };
+// Windows: take the tree down BEFORE killing the shell, or its electron children are orphaned and stay open.
+const done = (code) => { if (process.platform === 'win32' && child.pid) spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' }); try { child.kill('SIGKILL'); } catch {} setTimeout(() => process.exit(code), 500); };
 
 let page;
 for (let i = 0; i < 60 && !page; i++) {
