@@ -94,7 +94,15 @@ svg.i { width: 20px; height: 20px; flex: none; stroke: currentColor; fill: none;
 .auth-tabs button { height: 38px; border-radius: 4px; font-weight: 700; color: var(--muted); font-size: 17px; }
 .auth-tabs button.on { background: var(--raised); color: var(--text); }
 .advanced summary { color: var(--muted); font-size: 13px; cursor: pointer; }
-.advanced input { margin-top: 8px; width: 100%; height: 36px; padding: 0 10px; border-radius: var(--r-sm); background: var(--bg); border: 1px solid var(--line); font-size: 14px; }
+.advanced:not(.opts) input { margin-top: 8px; width: 100%; height: 36px; padding: 0 10px; border-radius: var(--r-sm); background: var(--bg); border: 1px solid var(--line); font-size: 14px; }
+/* Settings variant: "Opções avançadas" per settings surface. Opens instantly (frequent, simple action). */
+.advanced.opts { border-top: 1px solid var(--line); padding-top: 12px; }
+.advanced.opts > summary { font-size: 15px; font-weight: 700; color: var(--muted); list-style: none; display: flex; align-items: center; gap: 6px; height: 32px; cursor: pointer; }
+.advanced.opts > summary::-webkit-details-marker { display: none; }
+.advanced.opts > summary::before { content: '▸'; }
+.advanced.opts[open] > summary::before { content: '▾'; }
+.advanced.opts > summary:hover { color: var(--text); }
+.advanced.opts > .adv-body { display: flex; flex-direction: column; gap: 16px; margin-top: 12px; }
 
 /* ---------- app grid ---------- */
 .app { height: calc(100% - 34px); display: grid; grid-template-columns: 76px 256px 1fr auto; }
@@ -467,8 +475,10 @@ svg.i { width: 20px; height: 20px; flex: none; stroke: currentColor; fill: none;
 .cam-item:hover { background: var(--hover); }
 .cam-item.on { border-color: var(--accent); }
 .cam-item span { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.cam-tag { background: var(--hover); color: var(--accent); font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.08em; padding: 2px 8px; border-radius: 4px; }
+.cam-tag, .rec-tag { background: var(--hover); color: var(--accent); font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.08em; padding: 2px 8px; border-radius: 4px; }
+.rec-tag { margin-left: 8px; vertical-align: 2px; }
 .presets { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.presets.three { grid-template-columns: repeat(3, 1fr); }
 .preset { background: var(--raised); border: 2px solid transparent; border-radius: var(--r-sm); padding: 10px; text-align: left; }
 .preset b { display: block; font-size: 17px; }
 .preset small { color: var(--muted); font-size: 13px; }

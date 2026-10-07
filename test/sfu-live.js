@@ -69,6 +69,8 @@ app.whenReady().then(async () => {
     await wait(4000);
     ok(await js(W[0], `return !!window.__bando.engine.roomId && window.__bando.engine.peers.size === 2`), 'os três na call');
 
+    // The badges checked below are the technical ones ("Mostrar detalhes da live").
+    for (const w of W) await js(w, "localStorage.setItem('bando.liveDetails', 'true'); return 1");
     if (process.env.GPU === '0') await js(W[0], 'window.__bando.engine.settings.liveGpu = false; return 1');
     // Ana goes live at the default quality.
     await js(W[0], `document.querySelector('[data-screen]').click(); return 1`);

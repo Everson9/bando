@@ -150,6 +150,8 @@ app.whenReady().then(async () => {
     await wait(4000);
     await js(B, `window.__sfuDebug = true;`);
   }
+  // The live stats lines below are the technical ones ("Mostrar detalhes da live").
+  for (const w of [A, B]) await js(w, `localStorage.setItem('bando.liveDetails', 'true');`);
   if (process.env.GPU === '0') await js(A, `window.__bando.engine.settings.liveGpu = false;`);
   if (process.env.GPU === '1') await js(A, `window.__bando.engine.settings.liveGpu = true;`);
   // voice: both join "Resenha" (A without AI denoise so the fake beep isn't scrubbed; gate stays on)

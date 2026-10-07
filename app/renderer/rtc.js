@@ -18,7 +18,17 @@ export const SCREEN_PRESETS = {
   '720p30': { label: '720p · 30fps', hint: 'Internet fraca', width: 1280, height: 720, fps: 30, bitrate: 2_500_000, floor: 800_000, content: 'motion' },
   '1080p30': { label: '1080p · 30fps', hint: 'Texto, código, slides', width: 1920, height: 1080, fps: 30, bitrate: 6_000_000, floor: 2_500_000, content: 'detail' },
 };
-export const DEFAULT_PRESET = '720p60';
+export const DEFAULT_PRESET = '720p60'; // fallback key for a locked live (and unknown keys)
+
+// Automatic quality ('auto'): the live walks this ladder on its own, from what the encoder reports
+// (qualityLimitationReason durations). 540p30 is a hidden bottom rung for 'auto' only: the picker
+// lists its own keys, never Object.entries(SCREEN_PRESETS).
+SCREEN_PRESETS['540p30'] = { label: '540p · 30fps', hint: '', width: 960, height: 540, fps: 30, bitrate: 1_600_000, floor: 500_000, content: 'motion', hidden: true };
+export const LIVE_LADDER = ['720p60', '720p30', '540p30'];
+// Seconds. Down: 6 of the last 8 s limited (>= 0.5 s each). Up: 30 clean s, at most once per 60 s;
+// dropping again within 20 s of a step up holds that rung for 5 min (anti-yoyo). Starting values,
+// tune with test/live-bench.js.
+const AUTO = { window: 8, badNeeded: 6, badLimitedS: 0.5, cleanForUp: 30, upEveryS: 60, cooldownS: 10, warmupS: 5, yoyoS: 20, yoyoHoldS: 300, floor: 500_000, gpuDeadTicks: 5 };
 
 const CAMERA = { width: 1280, height: 720, fps: 30, bitrate: 1_800_000 };
 
@@ -378,7 +388,16 @@ export class VoiceEngine extends EventTarget {
       return out;
     } catch (e) {
       console.warn('noise suppression unavailable', e);
-      return Object.assign(raw, { release });
+      if (s.noise !== 'ai') return Object.assign(raw, { release });
+      // RNNoise didn't load (wasm/worklet): fall back to the browser's own suppression instead of
+      // sending the raw mic. Same device that just worked.
+      const dev = raw.getAudioTracks()[0]?.getSettings?.().deviceId || s.inputId;
+      release();
+      const c = constraints(dev);
+      let alt;
+      try { alt = await navigator.mediaDevices.getUserMedia({ audio: { ...c.audio, noiseSuppression: true } }); }
+      catch { alt = await navigator.mediaDevices.getUserMedia(c); }
+      return Object.assign(alt, { release: () => alt.getTracks().forEach((t) => t.stop()) });
     }
   }
 
@@ -719,13 +738,45 @@ export class VoiceEngine extends EventTarget {
     return { ...preset, key: SCREEN_PRESETS[presetKey] ? presetKey : DEFAULT_PRESET, mbps, priority };
   }
 
+  // Preset for the current rung of the automatic quality. Low floor so congestion control can
+  // always back off bitrate instead of dropping frames; the ladder handles resolution.
+  #autoPreset() {
+    const rung = LIVE_LADDER[this.liveRung] || DEFAULT_PRESET;
+    const pr = { ...SCREEN_PRESETS[rung], floor: AUTO.floor, keep: this.liveKeep === 'res' ? 'resolution' : 'framerate', key: 'auto', rung };
+    return this.screenCodec === 'VP8' ? softCap(pr) : pr;
+  }
+
+  // SDP min/max bitrate is fixed at negotiation and a rung change doesn't renegotiate: in auto mode
+  // negotiate the widest window (top ceiling, bottom floor). The per-rung ceiling comes from
+  // applyScreenParams (maxBitrate) on every step.
+  #sdpPreset() {
+    if (!this.liveAuto) return this.screenPreset;
+    return { ...this.screenPreset, bitrate: this.screenCodec === 'VP8' ? 2_500_000 : SCREEN_PRESETS['720p60'].bitrate, floor: AUTO.floor };
+  }
+
   #preferLive(tr) { return this.screenCodec === 'H264' ? preferH264(tr) : preferCodec(tr, 'video/VP8'); }
 
   // Change quality while live: new capture constraints + encoder caps, no renegotiation.
+  // presetKey 'auto' = automatic quality (see #autoLiveStep); anything else locks it.
   async retuneScreen(presetKey, mbps, priority) {
     if (!this.screen) return;
-    let preset = VoiceEngine.makePreset(presetKey, mbps, priority);
-    if (this.screenCodec === 'VP8') preset = softCap(preset);
+    let preset;
+    if (presetKey === 'auto') {
+      if (!this.liveAuto) { this.liveRung = this.liveTop ?? 0; this.#resetAuto(); }
+      this.liveAuto = true;
+      this.liveKeep = priority;
+      preset = this.#autoPreset();
+    } else {
+      this.liveAuto = false;
+      preset = VoiceEngine.makePreset(presetKey, mbps, priority);
+      if (this.screenCodec === 'VP8') preset = softCap(preset);
+    }
+    await this.#applyScreenPreset(preset);
+  }
+
+  // New capture constraints + encoder caps on every link, no renegotiation.
+  async #applyScreenPreset(preset) {
+    if (!this.screen) return;
     this.screenPreset = preset;
     const vt = this.screen.getVideoTracks()[0];
     const cap = this.screen.source?.getVideoTracks()[0] || vt;
@@ -772,8 +823,11 @@ export class VoiceEngine extends EventTarget {
     return { audioDropped: !!na && !oldA }; // adding PC audio mid-live needs a restart
   }
 
+  // presetKey 'auto' captures at the top rung's size (1280x720@60) so stepping up never needs a new
+  // capture, then starts on the top rung this PC can do.
   async startScreen(presetKey, sourceId, withAudio, mbps, priority) {
-    const preset = VoiceEngine.makePreset(presetKey, mbps, priority);
+    const auto = presetKey === 'auto';
+    const preset = VoiceEngine.makePreset(auto ? LIVE_LADDER[0] : presetKey, auto ? 0 : mbps, auto ? undefined : priority);
     this.screenSourceId = sourceId;
     this.screenPreset = preset;
     const capture = async (audio) => {
@@ -801,13 +855,18 @@ export class VoiceEngine extends EventTarget {
     try { await vt.applyConstraints({ frameRate: { ideal: preset.fps, max: preset.fps }, width: { max: preset.width }, height: { max: preset.height } }); } catch {}
     vt.addEventListener('ended', () => this.stopScreen());
     if (this.screen) this.stopScreen(true);
+    this.liveAuto = auto;
+    this.liveKeep = auto ? priority : undefined;
     // GPU path when the PC has a hardware H.264 encoder (settings.liveGpu === false forces VP8/CPU).
     const gpu = this.settings.liveGpu !== false && (await gpuH264Available(preset));
     this.screenCodec = gpu ? 'H264' : 'VP8';
     // No hardware encoder: the processor encodes the live while the game also needs it. 720p60
-    // there gave friends 1-2 fps; hold it to 720p30 and a lighter bitrate.
-    if (!gpu) {
-      this.screenPreset = softCap(this.screenPreset);
+    // there gave friends 1-2 fps; hold it to 720p30 and a lighter bitrate. In auto mode that is
+    // rung 1 (rungs 0 and 1 are identical after softCap).
+    this.liveTop = gpu ? 0 : 1;
+    if (auto) { this.liveRung = this.liveTop; this.screenPreset = this.#autoPreset(); }
+    else if (!gpu) this.screenPreset = softCap(this.screenPreset);
+    if (auto || !gpu) {
       try { await vt.applyConstraints({ frameRate: { ideal: this.screenPreset.fps, max: this.screenPreset.fps }, width: { max: this.screenPreset.width }, height: { max: this.screenPreset.height } }); } catch {}
     }
     this.screenAudience = 0;
@@ -820,12 +879,18 @@ export class VoiceEngine extends EventTarget {
     window.bando.boost?.(true);
     this.#pushState();
     this.#emit('change');
+    this.#resetAuto();
+    clearInterval(this.liveTimer);
+    this.liveTimer = setInterval(() => this.#autoLiveTick(), 1000);
   }
 
   stopScreen(silent) {
     if (!this.screen) return;
     const stream = this.screen;
     this.screen = null;
+    clearInterval(this.liveTimer); this.liveTimer = null;
+    // Camera lightening only lasts for the live that needed it.
+    if (this.camLight) { this.camLight = false; for (const p of this.peers.values()) this.#tune(p); }
     this.pipe?.stop(); this.pipe = null;
     stream.getTracks().forEach((t) => t.stop());
     stream.source?.getTracks().forEach((t) => t.stop());
@@ -833,6 +898,87 @@ export class VoiceEngine extends EventTarget {
     for (const p of this.peers.values()) this.#removeStream(p, 'screen');
     if (this.sfuScreen) { this.sfu?.close(this.sfuScreen.mids); this.sfuScreen = null; }
     if (!silent) { this.#pushState(); this.#emit('change'); }
+  }
+
+  // ---------- automatic live quality ----------
+  #resetAuto() {
+    const now = performance.now() / 1000;
+    this.auto = { bad: [], clean: 0, pauseUntil: now + AUTO.warmupS, warmUntil: now + AUTO.warmupS, lastUpAt: 0, lastUpInto: -1, holdUntil: 0, gpuDead: 0, idle: true, sig: '' };
+    this.downAt = null;
+    this.lastSample = null;
+  }
+
+  // One encoder sample per second, as deltas from the previous one. null when the busiest sender
+  // changed (its counters aren't comparable) or there's nothing to read yet.
+  async #liveSample() {
+    const s = await this.outboundStats();
+    if (!s?.id) { this.lastSample = null; return null; }
+    const cur = { id: s.id, enc: s.framesEncoded || 0, cpu: s.limDur.cpu || 0, net: s.limDur.bandwidth || 0 };
+    const prev = this.lastSample;
+    this.lastSample = cur;
+    if (!prev || prev.id !== cur.id) return null;
+    return { fps: s.fps, cpuS: Math.max(0, cur.cpu - prev.cpu), netS: Math.max(0, cur.net - prev.net), encodedD: cur.enc - prev.enc };
+  }
+
+  async #autoLiveTick() {
+    if (!this.screen || !this.auto || this.liveTicking) return;
+    this.liveTicking = true;
+    try { await this.#autoLiveStep(); } catch (e) { console.warn('live auto', e); } finally { this.liveTicking = false; }
+  }
+
+  // Reports the live's state every tick (locked or auto) and, in auto, steps the ladder:
+  // down after 6 of 8 limited seconds, up after 30 clean ones.
+  async #autoLiveStep() {
+    const a = this.auto, now = performance.now() / 1000;
+    const report = (state) => {
+      const sig = `${state}|${this.liveRung}|${this.liveAuto}`;
+      if (a.sig === sig) return;
+      a.sig = sig;
+      this.#emit('livequality', { state, rung: LIVE_LADDER[this.liveRung], auto: !!this.liveAuto });
+    };
+    // Nobody watching: the pipe draws ~5 fps, so the stats mean nothing.
+    if (!this.screenAudience) {
+      report('idle');
+      a.bad = []; a.clean = 0; a.idle = true; this.lastSample = null;
+      return;
+    }
+    if (a.idle) { a.idle = false; a.warmUntil = now + AUTO.warmupS; a.pauseUntil = Math.max(a.pauseUntil, a.warmUntil); }
+    const s = await this.#liveSample();
+    if (!s || !this.screen || this.auto !== a) return;
+    // GPU dead-man: the canvas pipe stalled (no frames encoded with a viewer watching).
+    if (this.pipe && now >= a.warmUntil && s.encodedD === 0) a.gpuDead++; else a.gpuDead = 0;
+    if (a.gpuDead === AUTO.gpuDeadTicks) { this.#emit('livegpufail'); return; }
+    // fps isn't used: a static screen legitimately sends few frames. Encoder drops under load show
+    // up as a 'cpu' limitation.
+    const isBad = s.cpuS + s.netS >= AUTO.badLimitedS;
+    a.bad.push({ isBad, reason: s.cpuS >= s.netS ? 'cpu' : 'net' });
+    if (a.bad.length > AUTO.window) a.bad.shift();
+    a.clean = isBad ? 0 : a.clean + 1;
+    const bads = a.bad.filter((x) => x.isBad);
+    const reason = bads.filter((x) => x.reason === 'cpu').length >= bads.length / 2 ? 'cpu' : 'net';
+    const trouble = bads.length >= AUTO.badNeeded;
+    report(trouble ? reason : this.downAt && now - this.downAt.at < 60 ? this.downAt.reason : 'ok');
+    if (!this.liveAuto || now < a.pauseUntil) return; // locked: report only
+    if (trouble) {
+      if (reason === 'cpu' && this.cam && !this.camLight) {
+        // Lighter camera first: it's a second encode the live competes with. Rung unchanged.
+        this.camLight = true;
+        for (const p of this.peers.values()) this.#tune(p);
+      } else if (this.liveRung < LIVE_LADDER.length - 1) {
+        if (this.liveRung === a.lastUpInto && now - a.lastUpAt < AUTO.yoyoS) a.holdUntil = now + AUTO.yoyoHoldS;
+        this.liveRung++;
+        this.downAt = { at: now, reason };
+        await this.#applyScreenPreset(this.#autoPreset());
+      }
+      a.pauseUntil = now + AUTO.cooldownS; a.bad = []; a.clean = 0;
+      return;
+    }
+    if (a.clean >= AUTO.cleanForUp && this.liveRung > this.liveTop && now - a.lastUpAt >= AUTO.upEveryS && now >= a.holdUntil) {
+      a.lastUpAt = now;
+      a.lastUpInto = --this.liveRung;
+      await this.#applyScreenPreset(this.#autoPreset());
+      a.pauseUntil = now + AUTO.cooldownS; a.clean = 0;
+    }
   }
 
   // Open a camera. Phone-as-webcam apps (Iriun, DroidCam, Camo) and OBS Virtual Camera show up as
@@ -1059,7 +1205,7 @@ export class VoiceEngine extends EventTarget {
     }
     for (const [id, set] of p.recvByStream) if (this.screenIds.has(id)) for (const tr of set) if (tr.mid) mids.add(tr.mid);
     const ids = new Set([this.screen?.id, ...this.screenIds].filter(Boolean));
-    const preset = this.screen ? this.screenPreset : SCREEN_PRESETS[DEFAULT_PRESET];
+    const preset = this.screen ? this.#sdpPreset() : SCREEN_PRESETS[DEFAULT_PRESET];
     return mungeSdp(sdp, (mid, msid) => mids.has(mid) || ids.has(msid), preset);
   }
 
@@ -1081,6 +1227,8 @@ export class VoiceEngine extends EventTarget {
           enc.scaleResolutionDownBy = n >= 4 ? 2 : n >= 3 ? 1.5 : 1; // 720p -> 480p -> 360p
           enc.maxFramerate = n >= 3 ? 15 : CAMERA.fps; // one encode per friend: halve them in bigger calls
           params.degradationPreference = 'balanced';
+          // PC at its limit during an auto live: the camera gives way first (see #autoLiveStep).
+          if (this.camLight) { enc.maxBitrate = Math.min(enc.maxBitrate, 700_000); enc.scaleResolutionDownBy = Math.max(enc.scaleResolutionDownBy || 1, 2); enc.maxFramerate = 15; }
         } else if (sender.track.kind === 'audio') {
           enc.maxBitrate = kind === 'screen' ? 160_000 : 96_000;
           enc.priority = enc.networkPriority = 'high';
@@ -1264,7 +1412,7 @@ export class VoiceEngine extends EventTarget {
       const stats = await sender.getStats().catch(() => null);
       stats?.forEach((s) => {
         if (s.type !== 'outbound-rtp') return;
-        const cur = { width: s.frameWidth, height: s.frameHeight, fps: Math.round(s.framesPerSecond || 0), encoder: s.encoderImplementation || '', limited: s.qualityLimitationReason };
+        const cur = { width: s.frameWidth, height: s.frameHeight, fps: Math.round(s.framesPerSecond || 0), encoder: s.encoderImplementation || '', limited: s.qualityLimitationReason, id: s.id, framesEncoded: s.framesEncoded, limDur: s.qualityLimitationDurations || {} };
         if (!best || cur.fps > best.fps) best = cur;
       });
     }

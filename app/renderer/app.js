@@ -1,5 +1,5 @@
 import { Net } from './net.js';
-import { VoiceEngine, SCREEN_PRESETS, DEFAULT_PRESET } from './rtc.js';
+import { VoiceEngine, SCREEN_PRESETS } from './rtc.js';
 import * as e2e from './e2e.js';
 
 const DEFAULT_SERVER = 'https://bando.ej061222.workers.dev';
@@ -115,6 +115,32 @@ const S = {
 const net = new Net(S.server);
 const engine = new VoiceEngine(net);
 Object.assign(engine.settings, LS.get('voice', {}));
+// Live quality (Transmitir). The three visible choices map to: Automática = 'auto', Mais leve =
+// '720p30' locked, Mais nítida = '1080p30' locked. '720p60' locked lives in Opções avançadas.
+const QUALITY = [
+  ['auto', 'Automática', 'Ajusta sozinha pro seu PC e sua internet'],
+  ['720p30', 'Mais leve', 'PC ou internet fracos'],
+  ['1080p30', 'Mais nítida', 'Texto, código, slides'],
+];
+const LIVE_CAP = { '720p60': [1, 9], '720p30': [1, 5], '1080p30': [2, 12] }; // "Limite de envio" range (Mbps), step 0.5
+const LIVE_KEEP = ['auto', 'fps', 'res'];
+const capOk = (q, v) => !!LIVE_CAP[q] && typeof v === 'number' && v >= LIVE_CAP[q][0] && v <= LIVE_CAP[q][1];
+// Settings v2 (simple settings): old saved values fall back to the new defaults, once.
+if (LS.get('cfgV', 1) < 2) {
+  // Old 'preset' was rewritten on every Transmitir: 720p60 (or anything unknown) was the default, not a choice.
+  const old = LS.get('preset', null);
+  LS.set('liveQuality', old === '720p30' || old === '1080p30' ? old : 'auto');
+  LS.del('preset');
+  // Old 'livePriority' was always written as the default 'fps': not a choice.
+  LS.del('livePriority');
+  // Old per-preset Mbps (3-25 slider): keep only values inside the new range (12-15 was the 10 fps bug).
+  const oldCap = LS.get('liveMbps', {}), cap = {};
+  for (const [k, v] of Object.entries(oldCap || {})) if (capOk(k, v)) cap[k] = v;
+  LS.set('liveCap', cap); LS.del('liveMbps');
+  LS.set('cfgV', 2);
+}
+// noise:'browser' shows as "Cortar barulho" on + "Leve": remember the kind so off/on keeps it.
+if (engine.settings.noise === 'browser' && LS.get('noiseKind', null) == null) LS.set('noiseKind', 'browser');
 engine.iceProvider = async () => (await fetch(S.server + '/api/turn', { headers: { 'x-token': S.token || '' } })).json();
 engine.sfuApi = async (op, sessionId, body) => (await fetch(S.server + '/api/sfu', {
   method: 'POST',
@@ -696,6 +722,17 @@ const DEFAULT_HOTKEYS = {
   overlay: null,
 };
 const hotkeyMap = () => ({ ...DEFAULT_HOTKEYS, ...LS.get('hotkeys', {}) });
+const sameKey = (x, got) => x && got && (x.m ? x.m === got.m : x.k === got.k && !!x.ctrl === !!got.ctrl && !!x.shift === !!got.shift && !!x.alt === !!got.alt && !!x.meta === !!got.meta);
+// Save a recorded shortcut (Atalhos, Voz e vídeo). Returns an error message, or null when saved / nothing recorded.
+function saveHotkey(id, got) {
+  if (got?.error) return got.error === 'permission' ? 'Falta a permissão de Acessibilidade' : 'Não deu pra gravar neste PC';
+  if (!got) return null;
+  const clash = HOTKEY_ACTIONS.find((a) => a.id !== id && sameKey(hotkeyMap()[a.id], got));
+  if (clash) return `${got.label} já é o atalho de "${clash.name}"`;
+  LS.set('hotkeys', { ...LS.get('hotkeys', {}), [id]: got });
+  syncGlobalKeys();
+  return null;
+}
 let lastKeysCfg = '';
 let hotkeysAvailable = false;
 async function refreshHotkeyStatus() {
@@ -773,6 +810,24 @@ function onHotkey(action, down) {
   if (action === 'overlay') { LS.set('overlay', !LS.get('overlay', true)); pushOverlay(); toast(LS.get('overlay', true) ? 'Sobreposição ligada' : 'Sobreposição desligada'); }
 }
 engine.addEventListener('speaking', () => updateSpeaking());
+// Live state for the sharer's tile line ('idle' | 'ok' | 'cpu' | 'net'). A cpu/net state in this
+// session also shows the "Live travando?" tip in Versão e desempenho.
+engine.addEventListener('livequality', (e) => { S.liveQ = e.detail; if (e.detail.state === 'cpu' || e.detail.state === 'net') S.liveTrouble = true; });
+// The GPU live pipe stalled (no frames encoded with someone watching): restart the live on the CPU
+// encoder, once per session, and remember it ("Usar a placa de vídeo" turns off).
+let gpuFellBack = false;
+engine.addEventListener('livegpufail', async () => {
+  if (gpuFellBack || !engine.screen) return;
+  gpuFellBack = true;
+  engine.settings.liveGpu = false; saveVoiceSettings();
+  const audio = engine.screen.getAudioTracks().length > 0;
+  const keep = LS.get('liveKeep', 'auto');
+  const q = engine.liveAuto ? 'auto' : engine.screenPreset.key;
+  try {
+    await engine.startScreen(q, engine.screenSourceId, audio, q === 'auto' ? 0 : engine.screenPreset.mbps || 0, keep === 'fps' || keep === 'res' ? keep : undefined);
+    toast('A live trocou pro modo leve pra não travar.');
+  } catch (err) { console.error(err); }
+});
 engine.addEventListener('error', (e) => toast(e.detail, true));
 engine.addEventListener('device', (e) => {
   saveVoiceSettings();
@@ -2336,18 +2391,33 @@ function layoutStage() {
   tiles.forEach((t) => { t.style.width = best.w + 'px'; t.style.height = best.h + 'px'; });
 }
 
+// Sharer's tile line, from the engine's livequality state. Auto mode already stepped down by itself;
+// a locked quality can only suggest the lighter choice.
+function liveLine(q) {
+  const st = q?.state || 'idle';
+  if (st === 'ok') return 'Live lisa';
+  if (st === 'cpu') return q.auto ? 'PC no limite: baixei um pouco pra não travar' : 'PC no limite: tenta "Mais leve"';
+  if (st === 'net') return q.auto ? 'Internet apertou: baixei um pouco pra não travar' : 'Internet apertou: tenta "Mais leve"';
+  return 'Ninguém assistindo ainda';
+}
 // Live quality readout on screen-share tiles (1s cadence, only while visible).
 setInterval(async () => {
   if (!engine.roomId) return;
   for (const el of $$('#stage .tile[data-stats]')) {
     const out = $('.stats', el);
     if (!out || !el.dataset.stats) continue;
+    const details = LS.get('liveDetails', false);
+    out.hidden = false;
     if (el.dataset.stats === 'me') {
+      // Plain words by default; the numbers only with "Mostrar detalhes da live".
+      if (!details) { out.textContent = liveLine(S.liveQ); continue; }
       const s = await engine.outboundStats();
       if (!s) continue;
       const hw = /MediaFoundation|NVENC|Nv|AMF|QSV|External|Hardware/i.test(s.encoder) ? 'GPU' : s.encoder ? 'CPU' : '';
-      out.textContent = `${s.width || '?'}×${s.height || '?'} · ${s.fps || 0}fps${hw ? ' · ' + hw : ''}${s.limited && s.limited !== 'none' ? ' · limitado: ' + ({ bandwidth: 'internet', cpu: 'CPU' }[s.limited] || s.limited) : ''}`;
+      out.textContent = `${s.width || '?'}×${s.height || '?'} · ${s.fps || 0}fps${hw ? ' · ' + hw : ''}${s.limited && s.limited !== 'none' ? ' · limitado: ' + ({ bandwidth: 'internet', cpu: 'PC' }[s.limited] || s.limited) : ''}`;
     } else {
+      // Viewers see no stats line unless they asked for details (skips the getStats call too).
+      if (!details) { out.hidden = true; continue; }
       const [sid, streamId] = el.dataset.stats.split('|');
       const s = await engine.inboundStats(sid, streamId);
       // Through the SFU, Chromium leaves size/fps out of the link report: read what the tile shows.
@@ -2807,9 +2877,9 @@ function openGuildSettings(g) {
           <div class="muted small">Clique no ícone pra trocar a imagem.</div>
         </div>
         <label class="field"><span>Nome</span><input name="name" maxlength="40" value="${esc(g.name)}"></label>
-        <div class="field"><span>Convite</span><div class="invite-code"><code>${esc(g.invite)}</code></div></div>
-        <div class="field"><span>Banidos do bando</span><div class="ban-list">${Object.entries(g.bans || {}).map(([id, b]) => `<div class="row between ban-row"><span>${esc(S.users.get(id)?.name || b.name || 'Alguém')}</span><button type="button" class="btn ghost" data-unban="${esc(id)}">Desbanir</button></div>`).join('') || '<small class="muted">Ninguém banido.</small>'}</div></div>
-        <div class="field"><span>Banidos das calls</span><div class="ban-list">${Object.keys(g.voiceBans || {}).map((id) => `<div class="row between ban-row"><span>${esc(user(id).name)}</span><button type="button" class="btn ghost" data-vunban="${esc(id)}">Desbanir</button></div>`).join('') || '<small class="muted">Ninguém banido das calls.</small>'}</div></div>
+        <div class="field"><span>Convite</span><div class="invite-code"><code>${esc(g.invite)}</code><button type="button" class="btn" data-copy>Copiar</button></div><small class="muted">Manda pros amigos entrarem.</small></div>
+        ${Object.keys(g.bans || {}).length ? `<div class="field"><span>Banidos do bando</span><div class="ban-list">${Object.entries(g.bans).map(([id, b]) => `<div class="row between ban-row"><span>${esc(S.users.get(id)?.name || b.name || 'Alguém')}</span><button type="button" class="btn ghost" data-unban="${esc(id)}">Desbanir</button></div>`).join('')}</div></div>` : ''}
+        ${Object.keys(g.voiceBans || {}).length ? `<div class="field"><span>Banidos das calls</span><div class="ban-list">${Object.keys(g.voiceBans).map((id) => `<div class="row between ban-row"><span>${esc(user(id).name)}</span><button type="button" class="btn ghost" data-vunban="${esc(id)}">Desbanir</button></div>`).join('')}</div></div>` : ''}
       </div>
       <div class="modal-foot">${g.ownerId === S.me.id ? '<button type="button" class="btn danger" data-del style="margin-right:auto">Excluir bando</button>' : ''}<button type="button" class="btn ghost" data-x>Cancelar</button><button class="btn primary">Salvar</button></div>
     </form>`);
@@ -2821,6 +2891,7 @@ function openGuildSettings(g) {
     catch (e) { toast(e.message, true); }
   };
   $('[data-x]', m.el).onclick = () => m.close();
+  $('[data-copy]', m.el).onclick = () => copyText(g.invite).then(() => toast('Convite copiado'));
   const del = $('[data-del]', m.el);
   if (del) del.onclick = async () => {
     if (await confirmDialog('Excluir bando?', `"${g.name}" e todas as mensagens somem pra todo mundo.`, 'Excluir')) { m.close(); net.emit('guild:leave', { guildId: g.id }, () => {}); }
@@ -2837,6 +2908,15 @@ function openGuildSettings(g) {
   };
 }
 
+// ---------- settings helpers ----------
+// "Recomendado" tag on the default choice; one "Opções avançadas" per surface, closed by default,
+// open/closed remembered per PC. Every tab calls wireAdvanced after each render.
+const REC = '<span class="rec-tag">Recomendado</span>';
+const advanced = (id, inner, summary = 'Opções avançadas') =>
+  `<details class="advanced opts" data-adv="${id}" ${LS.get('adv:' + id, false) ? 'open' : ''}><summary>${summary}</summary><div class="adv-body">${inner}</div></details>`;
+const wireAdvanced = (root) => $$('details[data-adv]', root).forEach((d) => d.addEventListener('toggle', () => LS.set('adv:' + d.dataset.adv, d.open)));
+const onOff = (attr, on, name, hint, label = name) => `<div class="row between"><div><b>${name}</b><br><small class="muted">${hint}</small></div><button class="toggle ${on ? 'on' : ''}" ${attr} aria-label="${esc(label)}"></button></div>`;
+
 // ---------- screen picker ----------
 async function openScreenPicker() {
   if (!engine.roomId) return;
@@ -2845,35 +2925,52 @@ async function openScreenPicker() {
   try { sources = await window.bando.screenSources(); } catch { return toast('Não consegui listar as telas', true); }
   let chosen = live && sources.some((s) => s.id === engine.screenSourceId) ? engine.screenSourceId : sources.find((s) => s.kind === 'screen')?.id;
   let kind = sources.find((s) => s.id === chosen)?.kind || 'screen';
-  let preset = live ? engine.screenPreset.key || LS.get('preset', DEFAULT_PRESET) : LS.get('preset', DEFAULT_PRESET);
-  if (!SCREEN_PRESETS[preset]) preset = DEFAULT_PRESET; // 1080p60 / 1440p60 saved by older versions
+  // Unknown / hand-edited values fall back to the defaults instead of breaking the picker.
+  let quality = live ? (engine.liveAuto ? 'auto' : engine.screenPreset.key) : LS.get('liveQuality', 'auto');
+  if (quality !== 'auto' && !LIVE_CAP[quality]) quality = 'auto';
   let audio = live ? engine.screen.getAudioTracks().length > 0 : LS.get('shareAudio', false);
-  let mbps = LS.get('liveMbps', {}); // per-preset override
-  let priority = LS.get('livePriority', 'fps');
-  const start = { chosen, preset, audio, mbps: JSON.stringify(mbps), priority };
+  let keep = LS.get('liveKeep', 'auto');
+  if (!LIVE_KEEP.includes(keep)) keep = 'auto';
+  let cap = {}; // per-quality upload limit override (Mbps)
+  for (const [k, v] of Object.entries(LS.get('liveCap', {}) || {})) if (capOk(k, v)) cap[k] = v;
+  const start = { chosen, quality, audio, cap: JSON.stringify(cap), keep };
+  const prio = () => (keep === 'auto' ? undefined : keep); // undefined => content rule in applyScreenParams
+  const mb = () => (quality === 'auto' ? 0 : cap[quality] || 0);
+  const mbText = (v) => String(v).replace('.', ',');
   const m = modal(`
     <div class="modal-head">${live ? '<h2><span class="live-tag">AO VIVO</span> Sua transmissão</h2><p>Troque de tela ou mude a qualidade sem derrubar a live.</p>' : '<h2>Transmitir</h2><p>Escolhe o que mostrar pra galera.</p>'}</div>
     <div class="modal-body">
       <div class="seg"><button data-k="screen">Telas</button><button data-k="window">Janelas</button></div>
       <div class="picker-grid"></div>
       <span class="label">Qualidade</span>
-      <div class="presets">${Object.entries(SCREEN_PRESETS).map(([k, p]) => `<button class="preset" data-p="${k}"><b>${p.label}</b><small>${p.hint}</small></button>`).join('')}</div>
-      <div class="field"><span>Se o PC não der conta, priorizar</span>
-        <div class="seg"><button data-prio="fps">Fluidez (mantém o fps)</button><button data-prio="res">Nitidez (mantém a resolução)</button></div>
-      </div>
-      <label class="field"><span>Banda da live: <b data-mbps-val></b></span>
-        <input type="range" min="3" max="25" step="1" data-mbps style="accent-color:var(--accent)">
-        <small class="muted">Mais alto = imagem firme em movimento rápido. Cada amigo assistindo direto puxa isso do seu upload. Com cabo e 250 Mb, 12 a 15 vai liso.</small>
-      </label>
-      ${window.bando.platform === 'win32' ? `<div class="row between"><div><b>Som do PC</b><br><small class="muted" data-audio-hint>Transmite o som do jogo/vídeo junto.</small></div><button class="toggle" data-audio aria-label="Som do PC"></button></div>` : ''}
+      <div class="presets three">${QUALITY.map(([k, name, hint]) => `<button class="preset" data-q="${k}"><b>${name}${k === 'auto' ? REC : ''}</b><small>${hint}</small></button>`).join('')}</div>
+      <small class="muted" data-q-locked hidden>Usando 720p · 60fps (Opções avançadas).</small>
+      ${window.bando.platform === 'win32' ? `<div class="row between"><div><b>Som do PC</b><br><small class="muted" data-audio-hint>Leva o som do jogo/vídeo junto.</small></div><button class="toggle" data-audio aria-label="Som do PC"></button></div>` : ''}
+      ${advanced('live', `
+        <div class="field"><span>Qualidade exata</span>
+          <div class="seg">${['720p60', '720p30', '1080p30'].map((k) => `<button data-p="${k}">${SCREEN_PRESETS[k].label}</button>`).join('')}</div>
+          <small class="muted">Trava a qualidade e desliga o ajuste automático.</small>
+        </div>
+        <div class="field"><span>Se o PC ou a internet apertar, segurar</span>
+          <div class="seg"><button data-keep="auto">Automático${REC}</button><button data-keep="fps">Fluidez</button><button data-keep="res">Nitidez</button></div>
+        </div>
+        <div class="field" data-cap-row><span>Limite de envio: <b data-cap-val></b></span>
+          <input type="range" step="0.5" data-cap style="accent-color:var(--accent)">
+          <small class="muted">Quanto da sua internet a live pode usar. Mais alto = imagem mais firme, mas pode travar pra quem assiste.</small>
+          <div><button class="btn ghost" data-cap-reset>Voltar ao padrão</button></div>
+        </div>
+        ${onOff('data-gpu', false, 'Usar a placa de vídeo', 'Deixa a live mais leve pro PC. Desliga só se a live ficar preta ou travando.')}
+        ${onOff('data-details', false, 'Mostrar detalhes da live', 'Resolução, fps e se tá usando a placa de vídeo. Bom pra achar problema com um amigo.')}
+      `)}
     </div>
     <div class="modal-foot">${live ? `<button class="btn danger" data-stop style="margin-right:auto">${icon('x')}Parar transmissão</button>` : ''}<button class="btn ghost" data-x>${live ? 'Fechar' : 'Cancelar'}</button><button class="btn primary" data-go>${icon('screen')}${live ? 'Aplicar' : 'Transmitir'}</button></div>`, { wide: true });
   const grid = $('.picker-grid', m.el);
+  wireAdvanced(m.el);
   window.bando.audioExcludable?.().then((ok) => {
     const h = $('[data-audio-hint]', m.el);
     if (!h) return;
     h.innerHTML = ok
-      ? 'Transmite o som do jogo/vídeo junto. A voz da call e a Rádio ficam de fora.'
+      ? 'Leva o som do jogo/vídeo junto. A voz da call e a Rádio ficam de fora.'
       : '<b style="color:#F2C14E">Windows 10:</b> o som do PC leva junto a voz da call e a Rádio, e o pessoal ouve eco atrasado. Use só se precisar mesmo (no Windows 11 isso não acontece).';
   });
   const draw = () => {
@@ -2883,17 +2980,38 @@ async function openScreenPicker() {
       <div class="thumb">${s.thumb ? `<img src="${s.thumb}" alt="">` : ''}</div>
       <span class="nm">${s.icon ? `<img src="${s.icon}" alt="">` : ''}${esc(s.name)}</span></button>`).join('') : '<p class="muted">Nada aqui.</p>';
     $$('[data-s]', grid).forEach((b) => (b.onclick = () => { chosen = b.dataset.s; draw(); }));
-    $$('[data-p]', m.el).forEach((b) => b.classList.toggle('on', b.dataset.p === preset));
-    $$('[data-prio]', m.el).forEach((b) => b.classList.toggle('on', b.dataset.prio === priority));
-    const cur = mbps[preset] || SCREEN_PRESETS[preset].bitrate / 1e6;
-    $('[data-mbps]', m.el).value = cur;
-    $('[data-mbps-val]', m.el).textContent = `até ${cur} Mbps · se a internet apertar, baixa até ${Math.round(cur * 0.35 * 10) / 10} pra manter o fps`;
+    $$('[data-q]', m.el).forEach((b) => b.classList.toggle('on', b.dataset.q === quality));
+    $('[data-q-locked]', m.el).hidden = quality !== '720p60';
+    $$('[data-p]', m.el).forEach((b) => b.classList.toggle('on', quality !== 'auto' && b.dataset.p === quality));
+    $$('[data-keep]', m.el).forEach((b) => b.classList.toggle('on', b.dataset.keep === keep));
+    // The upload limit only means something with a locked quality.
+    $('[data-cap-row]', m.el).hidden = quality === 'auto';
+    if (quality !== 'auto') {
+      const [lo, hi] = LIVE_CAP[quality];
+      const cur = cap[quality] ?? SCREEN_PRESETS[quality].bitrate / 1e6;
+      const r = $('[data-cap]', m.el);
+      r.min = lo; r.max = hi; r.value = cur;
+      $('[data-cap-val]', m.el).textContent = `até ${mbText(cur)} Mb`;
+      $('[data-cap-reset]', m.el).hidden = cap[quality] == null;
+    }
+    $('[data-gpu]', m.el).classList.toggle('on', engine.settings.liveGpu !== false);
+    $('[data-details]', m.el).classList.toggle('on', !!LS.get('liveDetails', false));
     $('[data-audio]', m.el)?.classList.toggle('on', audio);
   };
   $$('[data-k]', m.el).forEach((b) => (b.onclick = () => { kind = b.dataset.k; if (!sources.some((s) => s.id === chosen && s.kind === kind)) chosen = sources.find((s) => s.kind === kind)?.id; draw(); }));
-  $$('[data-p]', m.el).forEach((b) => (b.onclick = () => { preset = b.dataset.p; draw(); }));
-  $('[data-mbps]', m.el).oninput = (e) => { mbps = { ...mbps, [preset]: +e.target.value }; draw(); };
-  $$('[data-prio]', m.el).forEach((b) => (b.onclick = () => { priority = b.dataset.prio; draw(); }));
+  $$('[data-q]', m.el).forEach((b) => (b.onclick = () => { quality = b.dataset.q; draw(); }));
+  $$('[data-p]', m.el).forEach((b) => (b.onclick = () => { quality = b.dataset.p; draw(); }));
+  $$('[data-keep]', m.el).forEach((b) => (b.onclick = () => { keep = b.dataset.keep; draw(); }));
+  $('[data-cap]', m.el).oninput = (e) => { cap = { ...cap, [quality]: +e.target.value }; draw(); };
+  $('[data-cap-reset]', m.el).onclick = () => { cap = { ...cap }; delete cap[quality]; draw(); };
+  $('[data-gpu]', m.el).onclick = () => {
+    const on = engine.settings.liveGpu === false; // new state
+    engine.settings.liveGpu = on ? undefined : false;
+    saveVoiceSettings();
+    if (engine.screen) toast('Vale a partir da próxima live');
+    draw();
+  };
+  $('[data-details]', m.el).onclick = () => { LS.set('liveDetails', !LS.get('liveDetails', false)); draw(); };
   const a = $('[data-audio]', m.el);
   if (a) a.onclick = () => { audio = !audio; draw(); };
   $('[data-x]', m.el).onclick = () => m.close();
@@ -2901,18 +3019,18 @@ async function openScreenPicker() {
   if (stop) stop.onclick = () => { m.close(); stopLive(); };
   $('[data-go]', m.el).onclick = async () => {
     if (!chosen) return toast('Escolhe uma tela ou janela');
-    LS.set('preset', preset); LS.set('shareAudio', audio); LS.set('liveMbps', mbps); LS.set('livePriority', priority);
+    LS.set('liveQuality', quality); LS.set('liveKeep', keep); LS.set('liveCap', cap); LS.set('shareAudio', audio);
     m.close();
     try {
-      if (!engine.screen) { await engine.startScreen(preset, chosen, audio, mbps[preset], priority); sound.liveStart(); return; }
+      if (!engine.screen) { await engine.startScreen(quality, chosen, audio, mb(), prio()); sound.liveStart(); return; }
       // Already live: only touch what changed.
       if (chosen !== start.chosen || audio !== start.audio) {
         const r = await engine.switchScreen(chosen, audio);
         toast(r?.audioDropped ? 'Tela trocada. O som do PC entra quando você reiniciar a live.' : 'Tela trocada');
       }
-      if (preset !== start.preset || priority !== start.priority || JSON.stringify(mbps) !== start.mbps) {
-        await engine.retuneScreen(preset, mbps[preset], priority);
-        toast(`Qualidade: ${SCREEN_PRESETS[preset].label}`);
+      if (quality !== start.quality || keep !== start.keep || JSON.stringify(cap) !== start.cap) {
+        await engine.retuneScreen(quality, mb(), prio());
+        toast('Qualidade: ' + (QUALITY.find(([k]) => k === quality)?.[1] || SCREEN_PRESETS[quality].label));
       }
     } catch (e) { console.error(e); toast('Não deu: ' + (e.message || e.name), true); }
   };
@@ -2929,7 +3047,7 @@ function openSettings(tab = 'conta') {
         <button data-tab="atalhos">Atalhos</button>
         <button data-tab="notif">Notificações</button>
         <button data-tab="sobreposicao">Sobreposição</button>
-        <button data-tab="desempenho">Desempenho e versão</button>
+        <button data-tab="desempenho">Versão e desempenho</button>
         <button class="danger" data-logout>Sair da conta</button>
       </nav>
       <section id="settings-body"></section>
@@ -2964,16 +3082,19 @@ function tabAccount(body) {
     <label class="field"><span>Status</span><input data-status maxlength="80" placeholder="Jogando, estudando, dormindo…" value="${esc(S.me.status || '')}"></label>
     <div class="field"><span>Cor</span><div class="colors">${COLORS.map((c) => `<button data-color="${c}" style="background:${c}" class="${c === color ? 'on' : ''}"></button>`).join('')}</div></div>
     <div class="row">${S.me.avatar ? '<button class="btn ghost" data-rmav>Remover foto</button>' : ''}<button class="btn primary" data-save>Salvar</button></div>
-    <hr style="border:0;border-top:1px solid var(--line);width:100%">
-    <span class="label">Trocar senha</span>
-    <div class="row"><input class="input" type="password" data-cur placeholder="Senha atual" style="flex:1"><input class="input" type="password" data-next placeholder="Senha nova (8+)" style="flex:1"><button class="btn" data-pw>Trocar</button></div>
-    <small class="muted">Trocar a senha desconecta a conta dos outros PCs.</small>
-    <hr style="border:0;border-top:1px solid var(--line);width:100%">
-    <div class="privacy">
-      <span class="label">Privacidade e dados</span>
-      <p>Senha guardada embaralhada (nem o Bando vê). Voz e vídeo criptografados. Mensagens e arquivos ficam no servidor pra você ver o histórico em qualquer PC. <a href="#" data-policy>Ler a Política de Privacidade</a></p>
-      <div class="row" style="flex-wrap:wrap"><button class="btn" data-export>Baixar meus dados</button><button class="btn" data-others>Sair dos outros PCs</button><button class="btn danger" data-delacc>Excluir minha conta</button></div>
-    </div>`;
+    ${advanced('conta', `
+      <div class="field"><span>Trocar senha</span>
+        <div class="row"><input class="input" type="password" data-cur placeholder="Senha atual" style="flex:1"><input class="input" type="password" data-next placeholder="Senha nova (8+)" style="flex:1"><button class="btn" data-pw>Trocar</button></div>
+        <small class="muted">Trocar a senha desconecta a conta dos outros PCs.</small>
+      </div>
+      <div class="privacy">
+        <span class="label">Privacidade e dados</span>
+        <p>Senha guardada embaralhada (nem o Bando vê). Voz e vídeo criptografados. Mensagens e arquivos ficam no servidor pra você ver o histórico em qualquer PC. <a href="#" data-policy>Ler a Política de Privacidade</a></p>
+        <div class="row" style="flex-wrap:wrap"><button class="btn" data-export>Baixar meus dados</button><button class="btn" data-others>Sair dos outros PCs</button></div>
+        <div class="row" style="margin-top:8px"><button class="btn danger" data-delacc>Excluir minha conta</button></div>
+      </div>
+    `, 'Senha e dados')}`;
+  wireAdvanced(body);
   $$('[data-color]', body).forEach((b) => (b.onclick = () => {
     color = b.dataset.color;
     $$('[data-color]', body).forEach((x) => x.classList.toggle('on', x === b));
@@ -3052,61 +3173,120 @@ function tabAccount(body) {
 }
 
 function tabVoice(body) {
-  let testStream = null, timer = null;
+  let testStream = null, timer = null, recording = false, alive = true, autoRec = false;
   const s = engine.settings;
+  const darwin = window.bando.platform === 'darwin';
+  const sys = darwin ? 'Igual ao sistema' : 'Igual ao Windows';
+  const noiseOn = () => s.noise !== 'off' && s.noise !== false;
+  // One control for "when does my mic open": gate + input mode merged.
+  const micMode = () => (s.inputMode === 'ptt' ? 'ptt' : s.gate === false ? 'aberto' : 'falo');
+  const gateWord = (db) => (db <= -58 ? 'Pega tudo' : db <= -43 ? 'Normal' : 'Corta muito');
   const render = async () => {
     let devices = [];
     try { devices = await navigator.mediaDevices.enumerateDevices(); } catch {}
+    if (!alive) return;
     const ins = devices.filter((d) => d.kind === 'audioinput');
     const outs = devices.filter((d) => d.kind === 'audiooutput');
-    const sys = window.bando.platform === 'darwin' ? 'Padrão do sistema' : 'Padrão do Windows';
+    const cams = devices.filter((d) => d.kind === 'videoinput');
+    const camName = cams.find((d) => d.deviceId === s.camId)?.label;
     const defName = (list) => (list.find((d) => d.deviceId === 'default')?.label || '').replace(/^(Padrão|Default)\s*-\s*/i, '');
-    const opt = (list, cur) => `<option value="">${sys}${defName(list) ? ' · ' + esc(defName(list)) : ''} (segue o sistema)</option>${list.filter((d) => d.deviceId !== 'default' && d.deviceId !== 'communications').map((d) => `<option value="${esc(d.deviceId)}" ${d.deviceId === cur ? 'selected' : ''}>${esc(d.label || 'Dispositivo')}</option>`).join('')}`;
+    const opt = (list, cur) => `<option value="">${sys} (recomendado)${defName(list) ? ' · ' + esc(defName(list)) : ''}</option>${list.filter((d) => d.deviceId !== 'default' && d.deviceId !== 'communications').map((d) => `<option value="${esc(d.deviceId)}" ${d.deviceId === cur ? 'selected' : ''}>${esc(d.label || 'Dispositivo')}</option>`).join('')}`;
+    const mode = micMode();
+    const ptt = hotkeyMap().ptt;
+    const hint = mode === 'falo' ? 'Abre sozinho na sua voz. Respiração e barulho baixo não saem.'
+      : mode === 'aberto' ? 'Tudo que o microfone pega sai.'
+      : ptt ? `Segura <b>${esc(ptt.label)}</b> pra falar.` : 'Escolhe a tecla aqui embaixo. Até lá, o microfone abre na sua voz.';
+    const gateDb = s.gateDb ?? -50;
+    const nk = s.noise === 'browser' ? 'browser' : 'ai';
     body.innerHTML = `
       <h2>Voz e vídeo</h2>
-      <label class="field"><span>Microfone</span><select data-in>${opt(ins, s.inputId)}</select></label>
-      <div class="field"><span>Teste do microfone</span><div class="row"><button class="btn" data-test>Testar</button><div class="meter" style="flex:1"><i></i></div></div></div>
-      <label class="field"><span>Saída de áudio</span><select data-out>${opt(outs, s.outputId)}</select></label>
-      <div class="field"><span>Câmera</span><div class="row between"><span>${esc(devices.find((d) => d.kind === 'videoinput' && d.deviceId === s.camId)?.label || 'Nenhuma escolhida')}</span><button class="btn" data-cam-pick>Escolher câmera</button></div></div>
-      <div class="field"><span>Redução de ruído</span>
-        <div class="seg" data-noise>
-          <button data-n="ai" class="${s.noise === 'ai' || s.noise === true ? 'on' : ''}">IA (recomendado)</button>
-          <button data-n="browser" class="${s.noise === 'browser' ? 'on' : ''}">Simples</button>
-          <button data-n="off" class="${s.noise === 'off' || s.noise === false ? 'on' : ''}">Desligado</button>
-        </div>
-        <small class="muted">IA corta ventilador, teclado, cachorro e barulho de rua. Roda no seu PC.</small>
+      <div class="field"><span>Microfone</span>
+        <select data-in>${opt(ins, s.inputId)}</select>
+        <small class="muted">Troca sozinho se você trocar no ${darwin ? 'sistema' : 'Windows'}.</small>
+        <div class="row"><button class="btn" data-test>${testStream ? 'Parar' : 'Testar'}</button><div class="meter" style="flex:1"><i></i></div></div>
       </div>
-      <div class="row between"><div><b>Só transmitir quando eu falar</b><br><small class="muted">Portão de voz: respiração e ruído baixo não saem.</small></div><button class="toggle ${s.gate !== false ? 'on' : ''}" data-gate aria-label="Portão de voz"></button></div>
-      <label class="field" data-gate-row ${s.gate === false ? 'hidden' : ''}><span>Sensibilidade do portão: <b data-gate-val>${s.gateDb ?? -50} dB</b></span>
-        <input type="range" min="-70" max="-25" step="1" value="${s.gateDb ?? -50}" data-gate-db style="accent-color:var(--accent)">
-        <small class="muted">Mais pra esquerda = pega voz baixa. Mais pra direita = corta mais barulho. Use o Testar pra achar o ponto.</small>
-      </label>
-      <div class="row between"><div><b>Abrir lives sozinho</b><br><small class="muted">Desligado: a live de um amigo só chega até você quando você clica em Assistir.</small></div><button class="toggle ${S.autoWatch ? 'on' : ''}" data-autowatch aria-label="Abrir lives sozinho"></button></div>
+      <label class="field"><span>Onde você ouve</span><select data-out>${opt(outs, s.outputId)}</select></label>
+      <div class="field"><span>Quando seu microfone abre</span>
+        <div class="seg">${[['falo', `Quando eu falo${REC}`], ['aberto', 'Sempre aberto'], ['ptt', 'Apertar pra falar']].map(([k, n]) => `<button data-mic="${k}" class="${k === mode ? 'on' : ''}">${n}</button>`).join('')}</div>
+        <small class="muted">${hint}</small>
+        ${mode === 'ptt' ? `<div class="row between"><b>Tecla pra falar</b><div class="row" style="gap:8px"><span class="kbd ${ptt ? '' : 'none'} ${recording ? 'rec' : ''}">${recording ? 'Aperte a tecla… (Esc cancela)' : ptt ? esc(ptt.label) : 'Sem tecla'}</span><button class="btn" data-ptt-rec ${hotkeysAvailable ? '' : 'disabled'}>${recording ? 'Cancelar' : 'Escolher tecla'}</button></div></div>` : ''}
+      </div>
+      ${onOff('data-noise-on', noiseOn(), 'Cortar barulho de fundo', 'Some ventilador, teclado, cachorro e rua. Roda no seu PC.')}
+      <div class="field"><span>Câmera</span>
+        <div class="row between"><span>${!cams.length ? 'Nenhuma câmera ligada no PC.' : camName ? esc(camName) : 'Escolhe na primeira vez que ligar a câmera.'}</span>${cams.length ? `<button class="btn" data-cam-pick>${camName ? 'Trocar' : 'Escolher'}</button>` : ''}</div>
+      </div>
       <label class="field"><span>Sons do app: <b data-sfx-val>${LS.get('sfxVolume', 60)}%</b></span>
         <input type="range" min="0" max="100" step="5" value="${LS.get('sfxVolume', 60)}" data-sfx style="accent-color:var(--accent)">
-        <small class="muted">Entrar e sair da call, mutar, câmera, live, mensagem. Em 0 fica tudo mudo.</small>
+        <small class="muted">Entrar, sair, mutar, mensagem. Em 0 fica mudo.</small>
       </label>
-      <div class="field"><span>Modo do microfone</span>
-        <div class="seg" data-imode>
-          <button data-m="voice" class="${s.inputMode !== 'ptt' ? 'on' : ''}">Detectar voz</button>
-          <button data-m="ptt" class="${s.inputMode === 'ptt' ? 'on' : ''}">Apertar pra falar</button>
-        </div>
-        <small class="muted" data-imode-hint>${s.inputMode === 'ptt' ? (hotkeyMap().ptt ? `Segura <b>${esc(hotkeyMap().ptt.label)}</b> pra falar. Troca a tecla em Atalhos.` : 'Falta escolher a tecla em Configurações → Atalhos. Até lá, o microfone abre sozinho quando você fala.') : 'O microfone abre sozinho quando você fala.'}</small>
-      </div>`;
+      ${advanced('voz', `
+        ${mode === 'falo' ? `<label class="field"><span>Sensibilidade da voz: <b data-gate-val>${gateWord(gateDb)}</b> <small class="muted" data-gate-db-val style="text-transform:none">(${gateDb} dB)</small></span>
+          <input type="range" min="-70" max="-25" step="1" value="${gateDb}" data-gate-db style="accent-color:var(--accent)">
+          <small class="muted">Esquerda pega voz baixa, direita corta mais barulho. Usa o Testar lá em cima.</small>
+        </label>` : ''}
+        ${noiseOn() ? `<div class="field"><span>Tipo de corte</span>
+          <div class="seg"><button data-nk="ai" class="${nk === 'ai' ? 'on' : ''}">IA${REC}</button><button data-nk="browser" class="${nk === 'browser' ? 'on' : ''}">Leve</button></div>
+          ${nk === 'browser' ? '<small class="muted">Gasta menos o PC, corta menos.</small>' : ''}
+        </div>` : ''}
+        ${onOff('data-autowatch', S.autoWatch, 'Abrir a live dos amigos sozinho', 'Ligado, a live abre assim que alguém começa a transmitir. Gasta mais internet e PC.')}
+        <div><button class="btn ghost" data-reset>Voltar tudo pro padrão</button></div>
+      `)}`;
+    wireAdvanced(body);
     $('[data-in]', body).onchange = async (e) => { await engine.setInput(e.target.value); saveVoiceSettings(); if (testStream) startTest(); };
     $('[data-out]', body).onchange = (e) => { engine.setOutput(e.target.value); saveVoiceSettings(); };
-    $('[data-cam-pick]', body).onclick = () => openCameraPicker(false);
+    const cam = $('[data-cam-pick]', body);
+    if (cam) cam.onclick = () => openCameraPicker(false);
     $('[data-sfx]', body).oninput = (e) => { $('[data-sfx-val]', body).textContent = e.target.value + '%'; LS.set('sfxVolume', +e.target.value); };
     $('[data-sfx]', body).onchange = () => sound.join();
     const applyMic = async () => { saveVoiceSettings(); if (engine.roomId) await engine.reloadMic(); if (testStream) startTest(); };
-    $$('[data-n]', body).forEach((b) => (b.onclick = () => { s.noise = b.dataset.n; $$('[data-n]', body).forEach((x) => x.classList.toggle('on', x === b)); applyMic(); }));
-    $('[data-gate]', body).onclick = (e) => { s.gate = s.gate === false; e.currentTarget.classList.toggle('on', s.gate); $('[data-gate-row]', body).hidden = !s.gate; applyMic(); };
-    $('[data-gate-db]', body).oninput = (e) => { $('[data-gate-val]', body).textContent = e.target.value + ' dB'; };
-    $('[data-gate-db]', body).onchange = (e) => { s.gateDb = +e.target.value; applyMic(); };
     $('[data-test]', body).onclick = () => (testStream ? stopTest() : startTest());
-    $$('[data-m]', body).forEach((b) => (b.onclick = () => { engine.setInputMode(b.dataset.m); saveVoiceSettings(); render(); }));
-
+    $$('[data-mic]', body).forEach((b) => (b.onclick = async () => {
+      const k = b.dataset.mic;
+      if (k === micMode()) return;
+      // The gate node lives in the mic chain: rebuild it before switching mode. PTT leaves it as is.
+      const gateBefore = s.gate !== false;
+      if (k !== 'ptt') s.gate = k === 'falo';
+      saveVoiceSettings();
+      if (engine.roomId && gateBefore !== (s.gate !== false)) await engine.reloadMic();
+      engine.setInputMode(k === 'ptt' ? 'ptt' : 'voice');
+      saveVoiceSettings();
+      if (testStream && gateBefore !== (s.gate !== false)) startTest();
+      await render();
+      // First time in push-to-talk with no key: go straight to picking one.
+      if (k === 'ptt' && !hotkeyMap().ptt && hotkeysAvailable && !autoRec) { autoRec = true; recPtt(); }
+    }));
+    const pr = $('[data-ptt-rec]', body);
+    if (pr) pr.onclick = recPtt;
+    $('[data-noise-on]', body).onclick = () => { s.noise = noiseOn() ? 'off' : LS.get('noiseKind', 'ai'); applyMic(); render(); };
+    $$('[data-nk]', body).forEach((b) => (b.onclick = () => { s.noise = b.dataset.nk; LS.set('noiseKind', b.dataset.nk); applyMic(); render(); }));
+    const gate = $('[data-gate-db]', body);
+    if (gate) {
+      gate.oninput = (e) => { $('[data-gate-val]', body).textContent = gateWord(+e.target.value); $('[data-gate-db-val]', body).textContent = `(${e.target.value} dB)`; };
+      gate.onchange = (e) => { s.gateDb = +e.target.value; applyMic(); };
+    }
     $('[data-autowatch]', body).onclick = (e) => { S.autoWatch = !S.autoWatch; LS.set('autoWatch', S.autoWatch); e.currentTarget.classList.toggle('on', S.autoWatch); };
+    $('[data-reset]', body).onclick = async () => {
+      if (!(await confirmDialog('Voltar pro padrão?', 'Microfone, saída, corte de barulho e sensibilidade voltam pro recomendado.', 'Voltar', false))) return;
+      Object.assign(s, { outputId: '', noise: 'ai', gate: true, gateDb: -50 });
+      delete s.liveGpu;
+      LS.del('noiseKind');
+      LS.set('sfxVolume', 60);
+      await engine.setInput(''); // rebuilds the mic chain with the settings above when in a call
+      engine.setOutput('');
+      engine.setInputMode('voice');
+      saveVoiceSettings();
+      if (testStream) startTest();
+      render();
+    };
+  };
+  const recPtt = async () => {
+    if (recording) { window.bando.hotkeys?.cancel?.(); return; }
+    recording = true; await render();
+    const got = await recordShortcut();
+    recording = false;
+    const err = saveHotkey('ptt', got);
+    if (err) toast(err, true);
+    if (alive) render();
   };
   const startTest = async () => {
     stopTest();
@@ -3124,7 +3304,8 @@ function tabVoice(body) {
       }, 60);
       testStream.ctx = ctx;
       const b = $('[data-test]', body); if (b) b.textContent = 'Parar';
-      render.labelsLoaded || (render.labelsLoaded = true, render().then(() => { const bb = $('[data-test]', body); if (bb) bb.textContent = 'Parar'; }));
+      // Device names only show after the first mic access: redraw once to get them.
+      render.labelsLoaded || (render.labelsLoaded = true, render());
     } catch { toast('Sem acesso ao microfone', true); }
   };
   const stopTest = () => {
@@ -3136,63 +3317,74 @@ function tabVoice(body) {
     const bar = $('.meter i', body); if (bar) bar.style.width = '0';
   };
   render();
-  return stopTest;
+  return () => { alive = false; stopTest(); if (recording) window.bando.hotkeys?.cancel?.(); };
 }
 
+const OVL_PRESETS = {
+  todos: { overlayNames: true, overlayOnlySpeaking: false, overlayScale: 100, overlayBg: 72, overlayBright: 100 },
+  falando: { overlayNames: true, overlayOnlySpeaking: true, overlayScale: 100, overlayBg: 72, overlayBright: 100 },
+  discreto: { overlayNames: false, overlayOnlySpeaking: false, overlayScale: 85, overlayBg: 40, overlayBright: 80 },
+};
+const OVL_DEFAULTS = OVL_PRESETS.todos; // today's defaults for each overlay key
+const ovlPreset = () => Object.keys(OVL_PRESETS).find((k) => Object.entries(OVL_PRESETS[k]).every(([f, v]) => LS.get(f, OVL_DEFAULTS[f]) === v)) || 'custom';
+
 function tabOverlay(body) {
-  let recording = false;
   const slider = (key, label, min, max, def, unit = '%') => `<label class="field"><span>${label}: <b data-v="${key}">${LS.get(key, def)}${unit}</b></span><input type="range" min="${min}" max="${max}" step="5" value="${LS.get(key, def)}" data-r="${key}" style="accent-color:var(--accent)"></label>`;
-  const toggle = (key, def, name, hint) => `<div class="row between"><div><b>${name}</b><br><small class="muted">${hint}</small></div><button class="toggle ${LS.get(key, def) ? 'on' : ''}" data-t="${key}" data-d="${def}" aria-label="${name}"></button></div>`;
+  const toggle = (key, def, name, hint, label = name) => onOff(`data-t="${key}" data-d="${def}"`, LS.get(key, def), name, hint, label);
   const render = () => {
     const on = LS.get('overlay', true);
-    const key = hotkeyMap().overlay;
+    const corner = LS.get('overlayCorner', 'tl');
+    const pre = ovlPreset();
     body.innerHTML = `
       <h2>Sobreposição no jogo</h2>
-      <p class="muted" style="margin:0">Na call, com outro app na frente (jogo, navegador), mostra num canto quem está na call e quem está falando. Funciona com o jogo em janela ou "tela cheia sem bordas"; em "tela cheia exclusiva" pode não aparecer.</p>
-      ${toggle('overlay', true, 'Mostrar sobreposição', 'Desligado: nada aparece por cima dos outros apps.')}
-      <div data-ovl-opts ${on ? '' : 'hidden'} style="display:flex;flex-direction:column;gap:16px">
-        <div class="field"><span>Posição</span>
-          <div class="seg">${[['tl', 'Em cima, esquerda'], ['tr', 'Em cima, direita'], ['bl', 'Embaixo, esquerda'], ['br', 'Embaixo, direita']].map(([k, n]) => `<button data-corner="${k}" class="${LS.get('overlayCorner', 'tl') === k ? 'on' : ''}">${n}</button>`).join('')}</div>
-          <div class="row" style="gap:10px;margin-top:8px"><button class="btn" data-arrange>Posicionar arrastando</button><small class="muted">${LS.get('overlayCorner', 'tl') === 'custom' ? 'Usando a posição que você arrastou.' : 'Aparece um exemplo na tela: arraste e clique em Pronto.'}</small></div>
+      <p class="muted" style="margin:0">Mostra num canto, em cima do jogo, quem tá na call e quem tá falando. Funciona com o jogo em janela ou "tela cheia sem bordas".</p>
+      ${toggle('overlay', true, `Mostrar sobreposição${REC}`, 'Desligado: nada aparece em cima dos outros apps.', 'Mostrar sobreposição')}
+      ${on ? `
+        <div class="field"><span>Onde aparece</span>
+          <div class="seg">${[['tl', '↖ Em cima, esq.'], ['tr', '↗ Em cima, dir.'], ['bl', '↙ Embaixo, esq.'], ['br', '↘ Embaixo, dir.']].map(([k, n]) => `<button data-corner="${k}" class="${corner === k ? 'on' : ''}">${n}</button>`).join('')}</div>
+          ${corner === 'custom' ? '<small class="muted">Usando a posição que você arrastou.</small>' : ''}
         </div>
-        ${slider('overlayScale', 'Tamanho', 70, 180, 100)}
-        ${slider('overlayBg', 'Fundo atrás dos nomes', 0, 100, 72)}
-        ${slider('overlayBright', 'Brilho (quanto aparece)', 30, 100, 100)}
-        ${toggle('overlayNames', true, 'Mostrar nomes', 'Desligado: só as bolinhas.')}
-        ${toggle('overlayOnlySpeaking', false, 'Só quem está falando', 'Some quem está quieto; a sobreposição aparece quando alguém fala.')}
-        <div class="row between"><div><b>Atalho pra mostrar / esconder</b><br><small class="muted">Funciona com o jogo na frente.</small></div>
-          <div class="row" style="gap:8px"><span class="kbd ${key ? '' : 'none'} ${recording ? 'rec' : ''}">${recording ? 'Aperte a tecla…' : key ? esc(key.label) : 'Sem atalho'}</span><button class="btn" data-ovl-rec>${recording ? 'Cancelar' : 'Gravar'}</button>${key ? `<button class="icon-btn" data-ovl-clear title="Tirar atalho">${icon('x')}</button>` : ''}</div></div>
+        <div class="field"><span>O que mostrar</span>
+          <div class="seg">${[['todos', `Todo mundo${REC}`], ['falando', 'Só quem tá falando'], ['discreto', 'Discreto']].map(([k, n]) => `<button data-ovl="${k}" class="${pre === k ? 'on' : ''}">${n}</button>`).join('')}${pre === 'custom' ? '<button class="on" disabled>Personalizado</button>' : ''}</div>
+        </div>
         <div><button class="btn primary" data-preview>Ver na tela por 5 segundos</button></div>
-      </div>`;
+        ${advanced('overlay', `
+          <div class="row" style="gap:10px"><button class="btn" data-arrange>Posicionar arrastando</button><small class="muted">${corner === 'custom' ? 'Usando a posição que você arrastou.' : 'Aparece um exemplo na tela: arraste e clique em Pronto.'}</small></div>
+          ${slider('overlayScale', 'Tamanho', 70, 180, 100)}
+          ${slider('overlayBg', 'Fundo atrás dos nomes', 0, 100, 72)}
+          ${slider('overlayBright', 'Quanto aparece', 30, 100, 100)}
+          ${toggle('overlayNames', true, 'Mostrar nomes', 'Desligado: só as bolinhas.')}
+          ${toggle('overlayOnlySpeaking', false, 'Só quem está falando', 'Some quem está quieto; a sobreposição aparece quando alguém fala.')}
+          <small class="muted">Atalho pra mostrar/esconder: Configurações → Atalhos → Opções avançadas.</small>
+        `)}` : ''}`;
+    wireAdvanced(body);
     $$('[data-t]', body).forEach((b) => (b.onclick = () => { const k = b.dataset.t; LS.set(k, !LS.get(k, b.dataset.d === 'true')); pushOverlay(); render(); }));
     $$('[data-corner]', body).forEach((b) => (b.onclick = () => { LS.set('overlayCorner', b.dataset.corner); pushOverlay(); render(); window.bando.overlayPreview?.(); }));
+    $$('[data-ovl]', body).forEach((b) => (b.onclick = () => {
+      for (const [k, v] of Object.entries(OVL_PRESETS[b.dataset.ovl])) LS.set(k, v);
+      pushOverlay(); window.bando.overlayPreview?.(); render();
+    }));
     $$('[data-r]', body).forEach((r) => {
       r.oninput = () => { LS.set(r.dataset.r, +r.value); $(`[data-v="${r.dataset.r}"]`, body).textContent = r.value + '%'; pushOverlay(); };
-      r.onchange = () => window.bando.overlayPreview?.();
+      r.onchange = () => { window.bando.overlayPreview?.(); render(); }; // the "O que mostrar" chip follows
     });
-    $('[data-arrange]', body).onclick = () => { pushOverlay(); window.bando.overlayArrange?.(); toast('Arraste a sobreposição e clique em Pronto'); };
+    const arr = $('[data-arrange]', body);
+    if (arr) arr.onclick = () => { pushOverlay(); window.bando.overlayArrange?.(); toast('Arraste a sobreposição e clique em Pronto'); };
     const prev = $('[data-preview]', body);
     if (prev) prev.onclick = () => window.bando.overlayPreview?.();
-    const clear = $('[data-ovl-clear]', body);
-    if (clear) clear.onclick = () => { LS.set('hotkeys', { ...LS.get('hotkeys', {}), overlay: null }); syncGlobalKeys(); render(); };
-    const rec = $('[data-ovl-rec]', body);
-    if (rec) rec.onclick = async () => {
-      if (recording) { window.bando.hotkeys.cancel(); return; }
-      recording = true; render();
-      const got = await recordShortcut();
-      recording = false;
-      if (got && !got.error) {
-        const clash = HOTKEY_ACTIONS.find((a) => a.id !== 'overlay' && hotkeyMap()[a.id] && (got.m ? hotkeyMap()[a.id].m === got.m : hotkeyMap()[a.id].k === got.k && !!hotkeyMap()[a.id].ctrl === !!got.ctrl && !!hotkeyMap()[a.id].shift === !!got.shift && !!hotkeyMap()[a.id].alt === !!got.alt && !!hotkeyMap()[a.id].meta === !!got.meta));
-        if (clash) toast(`${got.label} já é o atalho de "${clash.name}"`, true);
-        else { LS.set('hotkeys', { ...LS.get('hotkeys', {}), overlay: got }); syncGlobalKeys(); }
-      }
-      render();
-    };
   };
   render();
   overlayTabRefresh = render;
-  return () => { overlayTabRefresh = null; if (recording) window.bando.hotkeys?.cancel?.(); };
+  return () => { overlayTabRefresh = null; };
 }
+
+// Notification presets write the same `notif` object, so NOTIF_DEFAULT and the sound gates stay as they are.
+const NOTIF_PRESETS = {
+  tudo: { desktop: true, msgSound: true, flash: true, calls: true, callSounds: true },
+  som: { desktop: false, msgSound: true, flash: false, calls: true, callSounds: true },
+  silencio: { desktop: false, msgSound: false, flash: false, calls: false, callSounds: false },
+};
+const notifPreset = () => Object.keys(NOTIF_PRESETS).find((k) => Object.keys(NOTIF_DEFAULT).every((f) => notif()[f] === NOTIF_PRESETS[k][f])) || 'custom';
 
 function tabNotif(body) {
   const ROWS = [
@@ -3202,17 +3394,29 @@ function tabNotif(body) {
     ['calls', 'Chamadas', 'Toque e aviso quando alguém te liga ou chama a galera pra call. Desligado, a janela pra atender ainda aparece.'],
     ['callSounds', 'Sons da call', 'Entrar, sair, mutar, câmera, live.'],
   ];
+  const HINT = {
+    tudo: 'Aviso na tela, som e o ícone piscando.',
+    som: 'Só o som. Nada pisca nem aparece na tela.',
+    silencio: 'Nada toca nem pisca. Fica só a marquinha de não lido. A janela pra atender ligação ainda aparece.',
+  };
   const render = () => {
     const n = notif();
+    const pre = notifPreset();
     const g = S.view.g !== 'home' ? S.guilds.get(S.view.g) : null;
     const mutedG = [...mutedIds('mutedGuilds')].map((id) => S.guilds.get(id)).filter(Boolean);
     body.innerHTML = `
       <h2>Notificações</h2>
-      ${ROWS.map(([k, name, hint]) => `<div class="row between"><div><b>${name}</b><br><small class="muted">${hint}</small></div><button class="toggle ${n[k] ? 'on' : ''}" data-n="${k}" aria-label="${name}"></button></div>`).join('')}
-      <div><span class="label">Bandos silenciados</span>
-        <p class="muted" style="margin:6px 0 0">${mutedG.length ? mutedG.map((x) => esc(x.name)).join(', ') : 'Nenhum.'} Silencie um bando ou um canal com o clique direito nele: some o aviso e o som, fica só a marquinha de não lido.</p>
+      <div class="field"><span>Como você quer ser avisado</span>
+        <div class="seg">${[['tudo', `Tudo${REC}`], ['som', 'Só som'], ['silencio', 'Silêncio']].map(([k, name]) => `<button data-np="${k}" class="${pre === k ? 'on' : ''}">${name}</button>`).join('')}${pre === 'custom' ? '<button class="on" disabled>Personalizado</button>' : ''}</div>
+        ${HINT[pre] ? `<small class="muted">${HINT[pre]}</small>` : ''}
+      </div>
+      <div>
+        <p class="muted" style="margin:0">Bandos silenciados: ${mutedG.length ? mutedG.map((x) => esc(x.name)).join(', ') : 'Nenhum'}. Clique direito num bando ou canal pra silenciar.</p>
         ${g ? `<button class="btn" style="margin-top:10px" data-gmute>${mutedIds('mutedGuilds').has(g.id) ? 'Reativar' : 'Silenciar'} ${esc(g.name)}</button>` : ''}
-      </div>`;
+      </div>
+      ${advanced('notif', ROWS.map(([k, name, hint]) => onOff(`data-n="${k}"`, n[k], name, hint)).join(''))}`;
+    wireAdvanced(body);
+    $$('[data-np]', body).forEach((b) => (b.onclick = () => { LS.set('notif', { ...NOTIF_PRESETS[b.dataset.np] }); render(); }));
     $$('[data-n]', body).forEach((b) => (b.onclick = () => { LS.set('notif', { ...LS.get('notif', {}), [b.dataset.n]: !notif()[b.dataset.n] }); render(); }));
     const gm = $('[data-gmute]', body);
     if (gm) gm.onclick = () => { toggleSilence('mutedGuilds', g.id); render(); };
@@ -3251,33 +3455,49 @@ function recordShortcut() {
 }
 
 function tabKeys(body) {
-  let recordingId = null;
+  let recordingId = null, alive = true;
+  const askPermission = async () => {
+    await window.bando.hotkeys.permission();
+    toast('Ligue o Bando em Acessibilidade e volte aqui');
+    // Re-check for a minute so it starts working without restarting the app.
+    for (let i = 0; i < 30 && alive && document.body.contains(body); i++) { await new Promise((r) => setTimeout(r, 2000)); if ((await refreshHotkeyStatus()).available) return alive && render(); }
+  };
   const render = async () => {
     const st = await refreshHotkeyStatus();
+    if (!alive) return;
     const map = hotkeyMap();
+    const ptt = engine.settings.inputMode === 'ptt';
+    const act = (id) => HOTKEY_ACTIONS.find((a) => a.id === id);
+    // Visible: mute and deafen (plus push-to-talk when that's the mic mode). The rest is advanced;
+    // the push-to-talk key can still be set there ahead of time.
+    const shown = ['mute', 'deafen', ...(ptt ? ['ptt'] : [])].map(act);
+    const extra = [...(ptt ? [] : ['ptt']), 'leave', 'overlay'].map(act);
+    const row = (a) => `
+        <div class="key-row">
+          <div><b>${a.name}</b>${DEFAULT_HOTKEYS[a.id] && sameKey(DEFAULT_HOTKEYS[a.id], map[a.id]) ? '<span class="rec-tag">Padrão</span>' : ''}${a.hint ? `<br><small class="muted">${a.hint}</small>` : ''}</div>
+          <span class="kbd ${map[a.id] ? '' : 'none'} ${recordingId === a.id ? 'rec' : ''}">${recordingId === a.id ? 'Aperte a tecla… (Esc cancela)' : map[a.id] ? esc(map[a.id].label) : 'Sem atalho'}</span>
+          <button class="btn" data-rec="${a.id}" ${st.available || st.permission ? '' : 'disabled'}>${recordingId === a.id ? 'Cancelar' : 'Trocar'}</button>
+          <button class="icon-btn" data-clear="${a.id}" title="Tirar atalho" ${map[a.id] ? '' : 'disabled'}>${icon('x')}</button>
+        </div>`;
     body.innerHTML = `
       <h2>Atalhos</h2>
-      <p class="muted" style="margin:0 0 4px">Funcionam em qualquer lugar, com o jogo na frente ou em outra janela, em call ou não. A tecla continua indo pro jogo também.</p>
+      <p class="muted" style="margin:0 0 4px">Funcionam até com o jogo na frente. A tecla continua indo pro jogo também.</p>
       ${!st.available ? `<div class="keys-warn">${st.permission
         ? 'O Mac precisa deixar o Bando ler o teclado. <button class="btn" data-perm>Abrir permissão</button>'
         : `Atalhos personalizados não funcionam neste PC agora${st.error ? ` (${esc(st.error)})` : ''}. Vale o padrão: ${mac ? 'Cmd' : 'Ctrl'}+Shift+M muta e ${mac ? 'Cmd' : 'Ctrl'}+Shift+D ensurdece.`}</div>` : ''}
-      <div class="row between"><div><b>Atalhos dentro do jogo</b><br><small class="muted">Desligado: nenhum atalho funciona fora da janela do Bando.</small></div><button class="toggle ${LS.get('globalKeys', true) ? 'on' : ''}" data-gkeys aria-label="Atalhos dentro do jogo"></button></div>
-      <div class="keys">${HOTKEY_ACTIONS.map((a) => `
-        <div class="key-row">
-          <div><b>${a.name}</b>${a.hint ? `<br><small class="muted">${a.hint}</small>` : ''}</div>
-          <span class="kbd ${map[a.id] ? '' : 'none'} ${recordingId === a.id ? 'rec' : ''}">${recordingId === a.id ? 'Aperte a tecla… (Esc cancela)' : map[a.id] ? esc(map[a.id].label) : 'Sem atalho'}</span>
-          <button class="btn" data-rec="${a.id}" ${st.available ? '' : 'disabled'}>${recordingId === a.id ? 'Cancelar' : 'Gravar'}</button>
-          <button class="icon-btn" data-clear="${a.id}" title="Tirar atalho" ${map[a.id] ? '' : 'disabled'}>${icon('x')}</button>
-        </div>`).join('')}</div>
-      <small class="muted">Jogo aberto como administrador não deixa nenhum app ouvir as teclas (o Discord tem o mesmo limite).</small>`;
+      <div class="keys">${shown.map(row).join('')}</div>
+      ${!ptt ? '<small class="muted">Quer falar só segurando uma tecla? <button class="btn ghost" data-goto-voz>Muda em Voz e vídeo</button></small>' : ''}
+      ${advanced('atalhos', `
+        <div class="keys">${extra.map(row).join('')}</div>
+        ${onOff('data-gkeys', LS.get('globalKeys', true), 'Atalhos dentro do jogo', 'Desligado: nenhum atalho funciona fora da janela do Bando.')}
+        <small class="muted">Jogo aberto como administrador não deixa nenhum app ouvir as teclas (o Discord tem o mesmo limite).</small>
+      `)}`;
+    wireAdvanced(body);
     $('[data-gkeys]', body).onclick = (e) => { LS.set('globalKeys', !LS.get('globalKeys', true)); e.currentTarget.classList.toggle('on', LS.get('globalKeys', true)); syncGlobalKeys(); };
     const perm = $('[data-perm]', body);
-    if (perm) perm.onclick = async () => {
-      await window.bando.hotkeys.permission();
-      toast('Ligue o Bando em Acessibilidade e volte aqui');
-      // Re-check for a minute so it starts working without restarting the app.
-      for (let i = 0; i < 30 && document.body.contains(body); i++) { await new Promise((r) => setTimeout(r, 2000)); if ((await refreshHotkeyStatus()).available) return render(); }
-    };
+    if (perm) perm.onclick = askPermission;
+    const goVoz = $('[data-goto-voz]', body);
+    if (goVoz) goVoz.onclick = () => body.closest('.settings')?.querySelector('[data-tab="voz"]')?.click();
     $$('[data-clear]', body).forEach((b) => (b.onclick = () => {
       LS.set('hotkeys', { ...LS.get('hotkeys', {}), [b.dataset.clear]: null });
       syncGlobalKeys(); render();
@@ -3285,39 +3505,39 @@ function tabKeys(body) {
     $$('[data-rec]', body).forEach((b) => (b.onclick = async () => {
       const id = b.dataset.rec;
       if (recordingId) { window.bando.hotkeys.cancel(); return; }
+      if (!st.available && st.permission) return askPermission(); // Mac: no permission yet
       recordingId = id; render();
       const got = await recordShortcut();
       recordingId = null;
-      if (got?.error) toast(got.error === 'permission' ? 'Falta a permissão de Acessibilidade' : 'Não deu pra gravar neste PC', true);
-      else if (got) {
-        const same = (x) => x && (x.m ? x.m === got.m : x.k === got.k && !!x.ctrl === !!got.ctrl && !!x.shift === !!got.shift && !!x.alt === !!got.alt && !!x.meta === !!got.meta);
-        const clash = HOTKEY_ACTIONS.find((a) => a.id !== id && same(hotkeyMap()[a.id]));
-        if (clash) toast(`${got.label} já é o atalho de "${clash.name}"`, true);
-        else { LS.set('hotkeys', { ...LS.get('hotkeys', {}), [id]: got }); syncGlobalKeys(); }
-      }
-      render();
+      const err = saveHotkey(id, got);
+      if (err) toast(err, true);
+      if (alive) render();
     }));
   };
   render();
-  return () => { if (recordingId) window.bando.hotkeys?.cancel?.(); };
+  return () => { alive = false; if (recordingId) window.bando.hotkeys?.cancel?.(); };
 }
 
 function tabPerf(body) {
+  let t = null;
   body.innerHTML = `
-    <h2>Desempenho</h2>
+    <h2>Versão e desempenho</h2>
     <div data-update-panel></div>
-    <div class="perf-grid">
-      <div class="perf-card"><b data-ram>…</b><small>MB de RAM (app inteiro)</small></div>
-      <div class="perf-card"><b data-cpu>…</b><small>% de CPU agora</small></div>
-      <div class="perf-card"><b data-proc>…</b><small>processos</small></div>
-    </div>
-    <div class="row between"><div><b>Prévia da minha tela</b><br><small class="muted">Desligar economiza GPU enquanto você transmite.</small></div><button class="toggle ${S.selfPreview ? 'on' : ''}" data-prev aria-label="Prévia da minha tela"></button></div>
-    <ul class="tips">
-      <li><b>720p60 é o padrão:</b> até 4,5 Mbps. Se a internet apertar, ele perde um pouco de nitidez e mantém o fps.</li>
-      <li>Se o selo da sua live mostrar <b>"limitado: CPU"</b>, use 720p30. Se mostrar <b>"limitado: internet"</b>, baixe a banda.</li>
-      <li>Do 2º amigo assistindo em diante, a live passa pelo servidor: seu PC manda uma cópia só, não importa quantos assistam.</li>
-      <li>Sem React, sem anúncio, sem loja: o app é HTML puro numa janela só.</li>
-    </ul>`;
+    ${onOff('data-prev', S.selfPreview, 'Ver minha própria live', 'Desligar deixa o PC mais leve enquanto você transmite.')}
+    ${S.liveTrouble ? '<p class="muted" style="margin:0"><b>Live travando?</b> Na hora de transmitir, escolhe "Mais leve".</p>' : ''}
+    ${advanced('perf', `
+      <small class="muted">Quanto o app tá usando do seu PC.</small>
+      <div class="perf-grid">
+        <div class="perf-card"><b data-ram>…</b><small>MB de RAM (app inteiro)</small></div>
+        <div class="perf-card"><b data-cpu>…</b><small>% de CPU agora</small></div>
+        <div class="perf-card"><b data-proc>…</b><small>processos</small></div>
+      </div>
+      <ul class="tips">
+        <li>Selo <b>"PC no limite"</b> na sua live? Escolhe "Mais leve" ou fecha algo pesado.</li>
+        <li>Selo <b>"Internet apertou"</b>? Escolhe "Mais leve".</li>
+      </ul>
+    `)}`;
+  wireAdvanced(body);
   $('[data-prev]', body).onclick = (e) => {
     S.selfPreview = !S.selfPreview;
     LS.set('selfPreview', S.selfPreview);
@@ -3327,13 +3547,17 @@ function tabPerf(body) {
   };
   renderUpdatePanel($('[data-update-panel]', body));
   const tick = async () => {
-    const r = await window.bando.metrics();
+    const r = await window.bando.metrics().catch(() => null);
+    if (!r) return;
     const set = (k, v) => { const el = $(`[data-${k}]`, body); if (el) el.textContent = v; };
     set('ram', r.ramMB); set('cpu', r.cpu); set('proc', r.processes);
   };
-  tick();
-  const t = setInterval(tick, 1500);
-  return () => clearInterval(t);
+  // Metrics are polled only while "Opções avançadas" is open: nobody looks at them otherwise.
+  const det = $('details[data-adv="perf"]', body);
+  const run = () => { clearInterval(t); t = null; if (det.open) { tick(); t = setInterval(tick, 1500); } };
+  det.addEventListener('toggle', run);
+  run();
+  return () => { clearInterval(t); t = null; det.removeEventListener('toggle', run); };
 }
 
 window.__bando = { engine, S, get music() { return music; } };

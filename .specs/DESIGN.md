@@ -60,3 +60,11 @@ Espaço base 4: 4 · 8 · 12 · 16 · 24 · 32.
 - Sem servidor: tela com dois cartões — Criar bando / Entrar com código.
 - Erro de conexão: faixa fina no topo `--danger` com "reconectando…".
 - Call sem vídeo: grade de avatares grandes, anel `--accent` quando fala.
+- Selo da live de quem transmite (linha no quadrado, sem números por padrão): "Live lisa", "PC no limite: …", "Internet apertou: …", "Ninguém assistindo ainda". Os números (resolução, fps, placa de vídeo) só aparecem com "Mostrar detalhes da live" ligado.
+
+## Configurações (2026-10-06)
+
+- No máximo 3 escolhas visíveis por controle. A padrão leva o selo `Recomendado` (`.rec-tag`, mesmo visual do `.cam-tag`: 11px, 800, uppercase, `--accent` sobre `--hover`). Nos atalhos o selo diz `Padrão`.
+- Palavra técnica (Mbps, fps, resolução, GPU, servidor) só aparece dentro de "Opções avançadas" ou com "Mostrar detalhes da live" ligado.
+- "Opções avançadas" é `<details class="advanced opts">`, uma por superfície. O resumo é 15px/700 `--muted` (vira `--text` no hover), com ▸/▾. Começa fechado, abre na hora sem animação (ação simples e frequente) e lembra aberto/fechado por PC (`LS adv:<id>`).
+- Linha de qualidade da live: `.presets.three` (3 colunas). A qualidade exata fica no avançado.
