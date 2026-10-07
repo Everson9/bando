@@ -22,7 +22,8 @@ ipcMain.handle('asset:read', async (_, name) => { const b = require('fs').readFi
 for (const ch of ['app:badge', 'perf:boost', 'app:attention', 'hotkeys:set', 'overlay:state']) ipcMain.on(ch, () => {});
 
 const SERVER = 'http://localhost:8799';
-const PERSIST = path.join(process.env.TEMP || '.', 'bando-call-restart');
+// A fresh store per run: sign-up caps persist in SQLite, and an old folder can still be locked.
+const PERSIST = path.join(process.env.TEMP || require('os').tmpdir(), 'bando-call-restart-' + Date.now().toString(36));
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 let fails = 0;
 const ok = (c, label, extra = '') => { console.log((c ? 'PASS ' : 'FAIL ') + label + (extra ? '  ' + extra : '')); if (!c) fails++; };
@@ -102,7 +103,6 @@ const DIAG = `const e = window.__bando.engine; const out = [];
 
 app.whenReady().then(async () => {
   stopServer();
-  require('fs').rmSync(PERSIST, { recursive: true, force: true }); // persisted sign-up caps from older runs
   await startServer();
   const sfx = Date.now().toString(36).slice(-5);
   const W = [mk('Ana', 0), mk('Beto', 460), mk('Caio', 920)];
