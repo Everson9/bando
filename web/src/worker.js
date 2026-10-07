@@ -345,7 +345,12 @@ export class Hub extends DurableObject {
     if (mine.length) {
       const want = new Map(mine.map((k) => ['/f/' + k.slice(2), k]));
       const mark = (u) => { if (want.has(u)) used.add(want.get(u)); };
-      for (const row of this.sql.exec("SELECT data FROM messages WHERE data LIKE '%/f/%'")) for (const m of row.data.matchAll(/"(\/f\/[\w.\-]+)"/g)) mark(m[1]);
+      // Only the structured file fields count: a link typed as text must not keep a deleted file public.
+      for (const row of this.sql.exec("SELECT data FROM messages WHERE data LIKE '%/f/%'")) {
+        let m; try { m = JSON.parse(row.data); } catch { continue; }
+        for (const a of m.attachments || []) mark(a?.url);
+        mark(m.sticker?.url);
+      }
       for (const g of Object.values(this.guilds)) { mark(g.icon); for (const x of Object.values(g.media || {}).flat()) mark(x.url); }
       for (const u of Object.values(this.users)) if (!this.deleting?.has(u.id)) mark(u.avatar);
     }

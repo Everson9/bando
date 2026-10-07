@@ -1147,6 +1147,8 @@ function toggleMute() {
 }
 function toggleDeafen() {
   engine.setDeafened(!engine.deafened);
+  // The moderator lifted the mute while we were deafened: undo that forced mute now.
+  if (!engine.deafened && S.modForcedMute && !S.serverMuted) releaseModMute();
   LS.set('muted', engine.muted); LS.set('deafened', engine.deafened);
   engine.deafened ? sound.deafen() : sound.undeafen();
   musicVolume();
@@ -1155,7 +1157,8 @@ function toggleDeafen() {
 
 // Undo a moderator mute only if it was what muted the mic; never undeafen (setMuted(false) does).
 function releaseModMute() {
-  if (S.modForcedMute && engine.muted && !engine.deafened) engine.setMuted(false);
+  if (S.modForcedMute && engine.deafened) return; // kept: toggleDeafen releases it on undeafen
+  if (S.modForcedMute && engine.muted) engine.setMuted(false);
   S.modForcedMute = false;
 }
 async function joinVoice(roomId, { quiet } = {}) {
@@ -1290,6 +1293,8 @@ function stopLive() { engine.stopScreen(); sound.liveStop(); }
 let mainMode = null; // key describing what's mounted, to avoid tearing down chat on unrelated renders
 function renderMain() {
   const main = $('#main');
+  // Any view that replaced the message box: let go of its encrypted images (they were still observed).
+  queueMicrotask(() => { if (sealedObs && !sealedObs.root?.isConnected) { sealedObs.disconnect(); sealedObs = null; } });
   const { g, c } = S.view;
   if (g === 'home' && !c) { mainMode = 'people'; return renderPeople(main); }
   if (g === 'home') {
