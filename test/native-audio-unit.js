@@ -64,18 +64,19 @@ function simulate(ratio, secs, { stallAt = -1, stallMs = 0 } = {}) {
 const sineStep = 0.12 * (2 * Math.PI * 1000) / 48000; // largest sample step of the clean tone
 const same = simulate(1, 30);
 console.log('same clock:', JSON.stringify(same));
-check(same.underruns === 0 && same.dropped === 0 && same.repeated === 0 && same.cut === 0, 'same clock: no underrun, no drop/repeat');
+check(same.underruns === 0 && same.faster === 0 && same.slower === 0 && same.cut === 0, 'same clock: no underrun, no speed correction');
 check(same.maxStep <= sineStep * 1.01, `same clock: output is the continuous sine (max step ${same.maxStep.toFixed(4)} vs ${sineStep.toFixed(4)})`);
 
 const fast = simulate(1.005, 60); // capture clock 0.5% fast (way more than real drift)
 console.log('capture 0.5% fast:', JSON.stringify(fast));
-check(fast.dropped > 0 && fast.underruns === 0, 'fast capture: frames dropped, no underrun');
+check(fast.faster > 0 && fast.underruns === 0, 'fast capture: played slightly faster, no underrun');
 check(fast.maxFill < 48000 * 0.08, `fast capture: latency stays bounded (max fill ${(fast.maxFill / 48).toFixed(0)} ms)`);
-check(fast.maxStep < sineStep * 2, `fast capture: a dropped frame is a tiny step (max ${fast.maxStep.toFixed(4)})`);
+check(fast.maxStep <= sineStep * 1.02, `fast capture: no click where it is corrected (max step ${fast.maxStep.toFixed(4)})`);
 
 const slow = simulate(0.995, 60);
 console.log('capture 0.5% slow:', JSON.stringify(slow));
-check(slow.repeated > 0, 'slow capture: frames repeated');
+check(slow.slower > 0, 'slow capture: played slightly slower');
+check(slow.maxStep <= sineStep * 1.02, `slow capture: no click where it is corrected (max step ${slow.maxStep.toFixed(4)})`);
 check(slow.underruns <= 1, `slow capture: no repeated underruns (${slow.underruns})`);
 
 const stall = simulate(1, 20, { stallAt: 5, stallMs: 250 }); // main thread busy for 250 ms
@@ -92,7 +93,8 @@ check(shortStall.latencyMs < 80, `short stall: latency back to normal within the
   const ring = loadRing();
   const next = chunker();
   const out = [new Float32Array(128), new Float32Array(128)];
-  ring.push(next(480)); ring.push(next(480)); ring.process([], [out]);
+  for (let i = 0; i < 3; i++) ring.push(next(480));
+  ring.process([], [out]);
   check(!ring.playing && out[0].every((x) => x === 0), 'below the prebuffer: silence, not playing yet');
   ring.push(next(480)); ring.process([], [out]);
   check(ring.playing && out[0].some((x) => x !== 0), 'prebuffer reached: plays');

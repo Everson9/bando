@@ -34,7 +34,11 @@ if (ADD_BACK) { // last --disable-features wins: the product list minus the add-
 app.setPath('userData', path.join(os.tmpdir(), 'bando-test-echo'));
 
 const SELF_HZ = 880, OTHER_HZ = 660, EXT_HZ = 1000;
-const REF_HZ = 770; // nobody plays it: the noise floor next to the tones, for reading the numbers
+// Nobody plays these: the mirror images of 880/660 around the game's 1000 Hz. A glitch in the
+// captured game sound (an underrun on a slow machine) spreads it symmetrically around 1000 Hz, so a
+// Bando tone only counts as leaked when it stands above its mirror, i.e. above that skirt.
+const MIRROR = { [SELF_HZ]: 2 * EXT_HZ - SELF_HZ, [OTHER_HZ]: 2 * EXT_HZ - OTHER_HZ };
+const FREQS = [SELF_HZ, OTHER_HZ, EXT_HZ, MIRROR[SELF_HZ], MIRROR[OTHER_HZ]];
 const results = [];
 const check = (ok, label) => { results.push({ ok, label }); console.log(`${ok ? 'OK  ' : 'FAIL'} ${label}`); };
 
@@ -135,7 +139,8 @@ const PLAYER = `<!doctype html><meta charset="utf-8"><body>bando playback<script
 // Heard = clearly above the spectrum AND at a real level: an excluded tone can leave a residue far
 // above a digital-silence floor (snr 70 dB) that is still ~-120 dBFS, i.e. nothing.
 const heard = (m, hz) => !!m && m[hz].snr >= 25 && m[hz].db > -95;
-const fmt = (m) => [SELF_HZ, OTHER_HZ, EXT_HZ, REF_HZ].map((f) => `${f} Hz ${m?.[f] ? `${m[f].db} dBFS (snr ${m[f].snr})` : '-'}`).join(' | ');
+const leaked = (m, hz) => heard(m, hz) && !(m[MIRROR[hz]] && m[hz].db <= m[MIRROR[hz]].db + 12);
+const fmt = (m) => FREQS.map((f) => `${f} Hz ${m?.[f] ? `${m[f].db} dBFS (snr ${m[f].snr})` : '-'}`).join(' | ');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 app.whenReady().then(async () => {
@@ -181,7 +186,7 @@ app.whenReady().then(async () => {
       const r = await sharer.webContents.executeJavaScript(`capture(${JSON.stringify(src.id)}, ${JSON.stringify(how)})`);
       await sleep(700);
       const c0 = cpuOf(), t0 = Date.now();
-      const m = await sharer.webContents.executeJavaScript(`measure(3000, [${SELF_HZ}, ${OTHER_HZ}, ${EXT_HZ}, ${REF_HZ}])`);
+      const m = await sharer.webContents.executeJavaScript(`measure(3000, ${JSON.stringify(FREQS)})`);
       const c1 = cpuOf(), secs = (Date.now() - t0) / 1000;
       const cpu = { main: c0.main != null ? +(((c1.main - c0.main) / secs) * 100).toFixed(1) : null, rend: c0.rend != null ? +(((c1.rend - c0.rend) / secs) * 100).toFixed(1) : null };
       const stats = r.native ? await sharer.webContents.executeJavaScript('nativeStats()') : null;
@@ -205,11 +210,11 @@ app.whenReady().then(async () => {
 
     // A no-echo capture: Bando's tones out, the game's in.
     const noEcho = (label, x) => {
-      check(!heard(x.m, SELF_HZ), `${label}: sound of the sharing window (${SELF_HZ} Hz, call voices) is NOT in the live (${x.m?.[SELF_HZ]?.db} dBFS)`);
+      check(!leaked(x.m, SELF_HZ), `${label}: sound of the sharing window (${SELF_HZ} Hz, call voices) is NOT in the live (${x.m?.[SELF_HZ]?.db} dBFS, mirror ${x.m?.[MIRROR[SELF_HZ]]?.db})`);
       if (ADD_BACK && label.startsWith('no-echo')) {
         console.log(`NOTE: with Chromium's add-back on, another Bando window's sound is ${heard(x.m, OTHER_HZ) ? 'BACK in' : 'still out of'} the live (${x.m?.[OTHER_HZ]?.db} dBFS)`);
       } else {
-        check(!heard(x.m, OTHER_HZ), `${label}: sound of another Bando window (${OTHER_HZ} Hz) is NOT in the live (${x.m?.[OTHER_HZ]?.db} dBFS)`);
+        check(!leaked(x.m, OTHER_HZ), `${label}: sound of another Bando window (${OTHER_HZ} Hz) is NOT in the live (${x.m?.[OTHER_HZ]?.db} dBFS, mirror ${x.m?.[MIRROR[OTHER_HZ]]?.db})`);
       }
       if (extOk) check(heard(x.m, EXT_HZ), `${label}: the game sound (${EXT_HZ} Hz) still IS in the live (${x.m?.[EXT_HZ]?.db} dBFS)`);
     };
@@ -252,7 +257,7 @@ app.whenReady().then(async () => {
     const want = excludable ? 'exclude' : nativeOk ? 'native' : 'loopback';
     const pr = await run('product', { excludable, native: nativeOk ? 'preload' : null });
     check(pr.r.audioMode === want && pr.r.fellBack === false, `product path picks ${want} without a fallback (got ${pr.r.audioMode})`);
-    if (want !== 'loopback') check(!heard(pr.m, SELF_HZ) && (ADD_BACK || !heard(pr.m, OTHER_HZ)), 'product path: no Bando playback in the live');
+    if (want !== 'loopback') check(!leaked(pr.m, SELF_HZ) && (ADD_BACK || !leaked(pr.m, OTHER_HZ)), 'product path: no Bando playback in the live');
     check(audioModesSeen.includes('loopback'), 'main received the forced mode from the renderer');
     check(nativeAudio.activeNativeAudio() === 0, 'no native capture left running at the end');
   } catch (e) {

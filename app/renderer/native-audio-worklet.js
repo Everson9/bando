@@ -2,17 +2,18 @@
 // 48 kHz stereo, ~10 ms each, silence not sent) -> a small ring buffer -> the live's audio track
 // (app/renderer/live-audio.js connects this node to a MediaStreamAudioDestinationNode).
 //
-// Jitter: playback starts once PREBUFFER frames (~30 ms) are queued and re-waits for them after an
+// Jitter: playback starts once PREBUFFER frames (~40 ms) are queued and re-waits for them after an
 // underrun (the capture sends nothing during silence, so every pause is an underrun).
-// Clock drift (capture clock vs this context's clock): the smoothed fill level is kept near the
-// prebuffer by dropping or repeating ONE frame per 128-frame block when it leaves a +-band
-// (0.8% speed change, inaudible). A burst far above it (main thread stalled, then caught up) is
-// cut back at once.
+// Clock drift (capture clock vs this context's clock): the smoothed fill level is kept inside a
+// band around the prebuffer by playing a 128-frame block from 129 frames (above the band) or 127
+// (below it), linearly interpolated: a 0.8% speed change with no click (dropping or repeating a
+// raw frame would put a discontinuity, i.e. noise, in every corrected block). A burst far above
+// the band (main thread stalled, then caught up) is cut back at once.
 const RATE = 48000;
-const PREBUFFER = Math.round(RATE * 0.03); // 30 ms
-const HIGH = PREBUFFER + Math.round(RATE * 0.02); // smoothed fill above this: drop 1 frame/block
-const LOW = Math.round(RATE * 0.015); // below this: repeat 1 frame/block
-const BURST = PREBUFFER + Math.round(RATE * 0.12); // instant fill above this: cut to PREBUFFER
+const PREBUFFER = Math.round(RATE * 0.04); // 40 ms
+const HIGH = PREBUFFER + Math.round(RATE * 0.03); // smoothed fill above this: play a bit faster
+const LOW = Math.round(RATE * 0.015); // below this: a bit slower
+const BURST = PREBUFFER + Math.round(RATE * 0.15); // instant fill above this: cut to PREBUFFER
 const CAP = RATE; // 1 s ring
 
 class PcmRing extends AudioWorkletProcessor {
@@ -21,9 +22,10 @@ class PcmRing extends AudioWorkletProcessor {
     this.l = new Float32Array(CAP);
     this.r = new Float32Array(CAP);
     this.read = 0; this.fill = 0;
+    this.frac = 0; // fractional read position between this.read and the next frame
     this.playing = false;
     this.avg = PREBUFFER;
-    this.stats = { chunks: 0, underruns: 0, dropped: 0, repeated: 0, cut: 0 };
+    this.stats = { chunks: 0, underruns: 0, faster: 0, slower: 0, cut: 0 };
     this.src = null;
     this.alive = true;
     this.port.onmessage = (e) => {
@@ -67,23 +69,38 @@ class PcmRing extends AudioWorkletProcessor {
       if (this.fill < PREBUFFER) { L.fill(0); R.fill(0); return true; }
       this.playing = true;
       this.avg = this.fill;
+      this.frac = 0;
     }
     this.avg += (this.fill - this.avg) * 0.01;
-    // Drift: one frame more or less per block.
-    let skip = 0, repeat = false;
-    if (this.avg > HIGH && this.fill > n + 1) { skip = 1; this.stats.dropped++; }
-    else if (this.avg < LOW && this.fill >= n) { repeat = true; this.stats.repeated++; }
-    if (skip) { this.read = (this.read + 1) % CAP; this.fill--; }
-    const take = Math.min(n - (repeat ? 1 : 0), this.fill);
-    let rd = this.read, i = 0;
-    for (; i < take; i++) {
-      L[i] = this.l[rd]; R[i] = this.r[rd];
-      if (++rd === CAP) rd = 0;
+    let step = this.avg > HIGH ? (n + 1) / n : this.avg < LOW ? (n - 1) / n : 1;
+    // Frames this block reads, including the one after the last position (interpolation).
+    const need = (s) => Math.floor(this.frac + (n - 1) * s) + 2;
+    if (step !== 1 && this.fill < need(step)) step = 1;
+    if (this.fill < need(step)) {
+      // Underrun: play what is left as is, then silence until the prebuffer is back.
+      const take = Math.min(this.fill, n);
+      let rd = this.read, i = 0;
+      for (; i < take; i++) { L[i] = this.l[rd]; R[i] = this.r[rd]; if (++rd === CAP) rd = 0; }
+      for (; i < n; i++) { L[i] = 0; R[i] = 0; }
+      this.read = rd; this.fill -= take; this.frac = 0;
+      this.playing = false; this.stats.underruns++;
+      return true;
     }
-    if (repeat && i > 0) { L[i] = L[i - 1]; R[i] = R[i - 1]; i++; }
-    for (; i < n; i++) { L[i] = 0; R[i] = 0; }
-    this.read = rd; this.fill -= take;
-    if (this.fill === 0 && take < n - (repeat ? 1 : 0)) { this.playing = false; this.stats.underruns++; }
+    if (step > 1) this.stats.faster++; else if (step < 1) this.stats.slower++;
+    const base = this.read, l = this.l, r = this.r;
+    for (let i = 0; i < n; i++) {
+      const pos = this.frac + i * step;
+      const k = Math.floor(pos), t = pos - k;
+      let a = base + k; if (a >= CAP) a -= CAP;
+      let b = a + 1; if (b === CAP) b = 0;
+      L[i] = l[a] + (l[b] - l[a]) * t;
+      R[i] = r[a] + (r[b] - r[a]) * t;
+    }
+    const adv = this.frac + n * step;
+    const used = Math.floor(adv);
+    this.frac = adv - used;
+    this.read = (this.read + used) % CAP;
+    this.fill -= used;
     return true;
   }
 }

@@ -29,7 +29,9 @@
     },
     "files": [
       "app/**/*",
-      "package.json"
+      "package.json",
+      "!node_modules/loopback-capture/{src,scripts,prebuilds/linux-x64}/**",
+      "!node_modules/loopback-capture/CMakeLists.txt"
     ],
     "electronLanguages": [
       "pt-BR",
