@@ -577,8 +577,12 @@ export class VoiceEngine extends EventTarget {
 
   get localKey() { return 'me'; }
 
-  // Mic chain: browser echo cancel + AGC -> RNNoise (AI denoise, same family as Discord's Krisp)
-  // -> noise gate (only transmit while talking). Returns the processed stream; .release() frees it.
+  // Mic chain: browser echo cancel (+ its high-pass) -> RNNoise (AI denoise, same family as Discord's
+  // Krisp) -> gentle compressor (our own level control) -> noise gate (only transmit while talking).
+  // Returns the processed stream; .release() frees it.
+  // With the AI denoiser the browser's AGC is OFF: it pumps the gain up between words, so a fan got
+  // ~11 dB louder in the pauses (tools/voice-bench, run 37694639134). The compressor after the
+  // denoiser keeps quiet mics audible without raising the (already removed) fan.
   async #getMic() {
     const s = this.settings;
     if (s.noise === true) s.noise = 'ai';
@@ -588,7 +592,7 @@ export class VoiceEngine extends EventTarget {
         deviceId: deviceId ? { exact: deviceId } : undefined,
         echoCancellation: true,
         noiseSuppression: s.noise === 'browser',
-        autoGainControl: true,
+        autoGainControl: s.noise !== 'ai',
         channelCount: 1,
         sampleRate: 48000,
       },
@@ -613,7 +617,17 @@ export class VoiceEngine extends EventTarget {
       const ctx = await this.#procContext();
       const src = ctx.createMediaStreamSource(raw);
       const nodes = [src];
-      if (s.noise === 'ai') nodes.push(new RnnoiseWorkletNode(ctx, { maxChannels: 1, wasmBinary: this.rnnoiseWasm }));
+      if (s.noise === 'ai') {
+        nodes.push(new RnnoiseWorkletNode(ctx, { maxChannels: 1, wasmBinary: this.rnnoiseWasm }));
+        // Level control after the denoiser (replaces the browser AGC turned off above): lifts quiet
+        // speech by up to ~8 dB and evens out loud bursts; silence stays silence.
+        const comp = ctx.createDynamicsCompressor();
+        comp.threshold.value = -28; comp.knee.value = 12; comp.ratio.value = 3.5;
+        comp.attack.value = 0.005; comp.release.value = 0.25;
+        const makeup = ctx.createGain();
+        makeup.gain.value = 2.2;
+        nodes.push(comp, makeup);
+      }
       if (s.gate) {
         this.gateNode = new NoiseGateWorkletNode(ctx, { openThreshold: s.gateDb, closeThreshold: s.gateDb - 6, holdMs: 220, maxChannels: 1 });
         nodes.push(this.gateNode);
@@ -646,8 +660,9 @@ export class VoiceEngine extends EventTarget {
       release();
       const c = constraints(dev);
       let alt;
-      try { alt = await navigator.mediaDevices.getUserMedia({ audio: { ...c.audio, noiseSuppression: true } }); }
-      catch { alt = await navigator.mediaDevices.getUserMedia(c); }
+      // No denoiser and no compressor on this path: the browser's own AGC comes back on.
+      try { alt = await navigator.mediaDevices.getUserMedia({ audio: { ...c.audio, noiseSuppression: true, autoGainControl: true } }); }
+      catch { alt = await navigator.mediaDevices.getUserMedia({ audio: { ...c.audio, autoGainControl: true } }); }
       const altTrack = alt.getAudioTracks()[0];
       altTrack?.addEventListener('ended', () => this.#devicesSoon());
       return Object.assign(alt, { release: () => alt.getTracks().forEach((t) => t.stop()), rawTrack: altTrack });
