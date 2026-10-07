@@ -92,7 +92,7 @@ app.whenReady().then(async () => {
     if (!process.env.EXPECT_SFU) {
       // SFU is off (P2P_VIEWERS 99, SFU viewers got 0 frames): the 2nd viewer also watches directly.
       ok(caio.via === 'p2p' && caio.frames > 30, 'Caio (2º) também assiste direto', JSON.stringify(caio));
-      ok(await js(W[0], ), 'nada sobe pro servidor de live');
+      ok(await js(W[0], 'return !window.__bando.engine.sfuScreen'), 'nada sobe pro servidor de live');
       throw 'done';
     }
 
