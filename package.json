@@ -15,7 +15,7 @@
   },
   "devDependencies": {
     "@sapphi-red/web-noise-suppressor": "^0.4.1",
-    "electron": "^33.0.0",
+    "electron": "^44.7.0",
     "electron-builder": "^25.1.8"
   },
   "author": "Bando",
@@ -76,7 +76,8 @@
       "extendInfo": {
         "NSMicrophoneUsageDescription": "O Bando usa o microfone nas calls.",
         "NSCameraUsageDescription": "O Bando usa a câmera quando você liga o vídeo na call.",
-        "NSScreenCaptureUsageDescription": "O Bando usa a gravação de tela pra você transmitir pra galera."
+        "NSScreenCaptureUsageDescription": "O Bando usa a gravação de tela pra você transmitir pra galera.",
+        "NSAudioCaptureUsageDescription": "O Bando usa o som do computador quando você transmite a tela com áudio."
       }
     },
     "dmg": {

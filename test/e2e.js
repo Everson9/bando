@@ -11,11 +11,10 @@ app.commandLine.appendSwitch('use-fake-device-for-media-stream');
 app.commandLine.appendSwitch('use-fake-ui-for-media-stream');
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 app.commandLine.appendSwitch('mute-audio');
-// Same media switches as app/main.js, so the live takes the same encoder path as the real app.
-app.commandLine.appendSwitch('enable-features', ['WebRtcHideLocalIpsWithMdns', 'AllowWgcScreenCapturer', 'AllowWgcWindowCapturer',
-  'MediaFoundationH264Encoding', 'MediaFoundationH264CbpEncoding', 'UseMediaFoundationVideoEncodeAcceleratorForH264',
-  'RtcHardwareVideoEncoding', 'MediaFoundationVideoEncodeAccelerator', 'PlatformH264Encoder', ...(process.env.FEAT ? [process.env.FEAT] : [])].join(','));
-app.commandLine.appendSwitch('disable-features', 'HardwareMediaKeyHandling,MediaSessionService,WebRtcScreenshareSwEncoding,CalculateNativeWinOcclusion');
+// Same media switches as app/main.js (app/switches.js), so the live takes the same encoder path as
+// the real app. FEAT=<Feature> adds one more feature on top (the last --enable-features wins).
+require('./../app/switches').apply(app);
+if (process.env.FEAT) app.commandLine.appendSwitch('enable-features', app.commandLine.getSwitchValue('enable-features') + ',' + process.env.FEAT);
 
 ipcMain.handle('screen:sources', async () => {
   const s = screensFirst(await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 320, height: 180 } }));
@@ -66,7 +65,7 @@ function mk(name, x) {
     webPreferences: { session: ses, preload: path.join(__dirname, '..', 'app', 'preload.js'), contextIsolation: true, sandbox: true, backgroundThrottling: false, additionalArguments: ['--versao=' + require('../package.json').version] },
   })));
   w.loadFile(path.join(__dirname, '..', 'app', 'renderer', 'index.html'));
-  w.webContents.on('console-message', (_e, level, msg) => { if (level >= 2) console.log(`[${name}]`, msg); });
+  w.webContents.on('console-message', (e) => { const level = { debug: 0, info: 1, warning: 2, error: 3 }[e.level] ?? 0, msg = e.message; if (level >= 2) console.log(`[${name}]`, msg); });
   return w;
 }
 const js = (w, code) => w.webContents.executeJavaScript(`(async () => { ${code} })()`).catch((e) => { console.log('JS FAIL on', w === global.__A ? 'A' : 'B', ':', code.slice(0, 120).replace(/\s+/g, ' ')); throw e; });

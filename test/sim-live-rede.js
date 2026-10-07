@@ -42,7 +42,7 @@ ipcMain.handle('screen:sources', async () => screensFirst(await desktopCapturer.
 let pending = null;
 ipcMain.handle('screen:select', (_, sel) => { pending = sel; });
 
-const PORT = 8801, INSPECTOR = 9301;
+const PORT = +process.env.SIM_PORT || 8801, INSPECTOR = process.env.SIM_PORT ? PORT + 500 : 9301;
 const SERVER = 'http://localhost:' + PORT;
 const PERSIST = path.join(process.env.TEMP || require('os').tmpdir(), 'bando-sim-live-rede-' + Date.now().toString(36));
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -82,7 +82,7 @@ function mk(name, x) {
   ses.setDisplayMediaRequestHandler(async (_, cb) => { const s = await desktopCapturer.getSources({ types: ['screen'] }); cb({ video: s.find((x) => x.id === pending?.id) || pickScreen(s) }); });
   const w = quietShow(new BrowserWindow(quiet({ x, y: 20, width: 900, height: 640, show: true, backgroundColor: '#0E0F12',
     webPreferences: { session: ses, preload: path.join(__dirname, '..', 'app', 'preload.js'), contextIsolation: true, sandbox: true, backgroundThrottling: false, additionalArguments: ['--versao=' + require('../package.json').version] } })));
-  w.webContents.on('console-message', (_e, level, msg) => { if (level >= (process.env.VERBOSE ? 2 : 3)) console.log(`[${name}]`, msg.slice(0, 200)); });
+  w.webContents.on('console-message', (e) => { const level = { debug: 0, info: 1, warning: 2, error: 3 }[e.level] ?? 0, msg = e.message; if (level >= (process.env.VERBOSE ? 2 : 3)) console.log(`[${name}]`, msg.slice(0, 200)); });
   return w;
 }
 // What Ana "shares": --use-fake-device-for-media-stream also fakes screen capture with a cheap

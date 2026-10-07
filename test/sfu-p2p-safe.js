@@ -26,7 +26,7 @@ ipcMain.handle('asset:read', async (_, name) => { const b = fs.readFileSync(path
 for (const ch of ['app:badge', 'perf:boost', 'app:attention', 'hotkeys:set', 'overlay:state']) ipcMain.on(ch, () => {});
 
 const PROD = process.env.SERVER || 'https://bando.ej061222.workers.dev';
-const PORT = 8803, INSPECTOR = 9303;
+const PORT = +process.env.SIM_PORT || 8803, INSPECTOR = process.env.SIM_PORT ? PORT + 500 : 9303;
 const LOCAL = 'http://localhost:' + PORT;
 const PERSIST = path.join(process.env.TEMP || require('os').tmpdir(), 'bando-sfu-p2p-' + Date.now().toString(36));
 const PART = process.env.PART || 'both';
@@ -67,7 +67,7 @@ function mk(tag, name, x) {
   ses.setPermissionRequestHandler((_, __, cb) => cb(true));
   const w = quietShow(new BrowserWindow(quiet({ x, y: 20, width: 760, height: 560, show: true, backgroundColor: '#0E0F12',
     webPreferences: { session: ses, preload: path.join(__dirname, '..', 'app', 'preload.js'), contextIsolation: true, sandbox: true, backgroundThrottling: false, additionalArguments: ['--versao=' + require('../package.json').version] } })));
-  w.webContents.on('console-message', (_e, level, msg) => { if (level >= 2 && /sfu|SFU|rebuild|signal/.test(msg)) console.log(`  [${tag}:${name}]`, msg.slice(0, 300)); });
+  w.webContents.on('console-message', (e) => { const level = { debug: 0, info: 1, warning: 2, error: 3 }[e.level] ?? 0, msg = e.message; if (level >= 2 && /sfu|SFU|rebuild|signal/.test(msg)) console.log(`  [${tag}:${name}]`, msg.slice(0, 300)); });
   ALL.push(w);
   return w;
 }

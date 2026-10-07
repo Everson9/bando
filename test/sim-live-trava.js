@@ -38,7 +38,7 @@ ipcMain.handle('screen:sources', async () => screensFirst(await desktopCapturer.
 let pending = null;
 ipcMain.handle('screen:select', (_, sel) => { pending = sel; });
 
-const PORT = 8801, INSPECTOR = 9301;
+const PORT = +process.env.SIM_PORT || 8801, INSPECTOR = process.env.SIM_PORT ? PORT + 500 : 9301;
 const SERVER = 'http://localhost:' + PORT;
 const PERSIST = path.join(process.env.TEMP || require('os').tmpdir(), 'bando-sim-live-trava-' + Date.now().toString(36));
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -78,7 +78,7 @@ function mk(name, x) {
   ses.setDisplayMediaRequestHandler(async (_, cb) => { const s = await desktopCapturer.getSources({ types: ['screen'] }); cb({ video: s.find((x) => x.id === pending?.id) || pickScreen(s) }); });
   const w = quietShow(new BrowserWindow(quiet({ x, y: 20, width: 900, height: 640, show: true, backgroundColor: '#0E0F12',
     webPreferences: { session: ses, preload: path.join(__dirname, '..', 'app', 'preload.js'), contextIsolation: true, sandbox: true, backgroundThrottling: false, additionalArguments: ['--versao=' + require('../package.json').version] } })));
-  w.webContents.on('console-message', (_e, level, msg) => { if (level >= (process.env.VERBOSE ? 2 : 3)) console.log(`[${name}]`, msg.slice(0, 200)); });
+  w.webContents.on('console-message', (e) => { const level = { debug: 0, info: 1, warning: 2, error: 3 }[e.level] ?? 0, msg = e.message; if (level >= (process.env.VERBOSE ? 2 : 3)) console.log(`[${name}]`, msg.slice(0, 200)); });
   return w;
 }
 // Something always moving on the captured screen, so the live never goes quiet on its own.
@@ -240,8 +240,13 @@ async function main() {
     const quiet2 = await js(B, VIEW);
     const sh = await js(B, `clearInterval(window.__shadowT); return window.__shadow`);
     const tail = sh.bytes.slice(-5); // last ~10 s
-    const stopped = tail.length >= 4 && tail[tail.length - 1] - tail[0] < 2000;
-    ok(stopped, '2: bytes realmente pararam de chegar no Beto', JSON.stringify(tail));
+    // Electron 44 (Chromium 152) sometimes delivers one ~20 KB burst a few seconds after the track
+    // is removed, with no new frame (bandwidth-probe padding; Electron 33 never did, 3/3 vs 4/6).
+    // Still a silent sender: at most one small isolated burst in the window. (The app's watchdog
+    // needs 10 s of bytes WITHOUT frames to act, so one burst can't trigger it; checked below.)
+    const bursts = tail.slice(1).filter((b, i) => b - tail[i] >= 2000).length;
+    const stopped = tail.length >= 4 && tail[tail.length - 1] - tail[0] < 64000 && bursts <= 1;
+    ok(stopped, '2: bytes realmente pararam de chegar no Beto', JSON.stringify(sh.bytes));
     ok(quiet2.dw && quiet2.dw.seen === true && quiet2.watching, '2: vigia acompanhando a live (entrada com frames já vistos)', JSON.stringify(quiet2.dw));
     ok(quiet2.offs === offsBefore, '2: transmissor quieto NÃO dispara parar/assistir em 18 s', `toggles ${offsBefore}→${quiet2.offs}`);
     ok(sh.would >= 1, '2: (controle) o vigia ingênuo "10 s sem frame novo" teria disparado', 'vezes: ' + sh.would);
