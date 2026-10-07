@@ -1,5 +1,10 @@
 # STATE
 
+## Noite 06→07/10 (dono dormindo, /loop)
+- **0.2.23 publicada (~00h15):** 51 correções da revisão do Codex (verificadas uma a uma; 13 descartadas), desenho da live com tamanho fixo, aviso "Janela minimizada"/"Esperando a imagem", fila de join, chave de DM só com prova de senha, SFU desligado também no servidor (SFU_ENABLED). Testes verdes: call+câmeras 9/9, call+reinício 12/12, DMs 15/15, live tela 7/7 e janela 9/9, app real 8/8.
+- **Painel do dono:** `/painel` (chave = scripts/.release-key). Consumo do plano grátis via GraphQL (`web/src/usage.js`); cron de hora em hora quando existirem os segredos CF_API_TOKEN + CF_ACCOUNT_ID (dono cria o token: Account Analytics Read). Enquanto isso `node scripts/painel.js` manda a leitura do PC. Leitura 07/10 ~00h: live/TURN 3,2/1000 GB (0,3%), DO 25,9k/100k no dia (26%, quase tudo teste), R2 1,87/10 GB (19%, inclui balde takes-videos de outro projeto).
+- Testes: janelas no 2º monitor sem foco (`test/_quiet.js`); NÃO rodar `test/e2e.js` com o Bando do dono aberto.
+
 ## 0.2.22 publicada (2026-10-06 ~22h30, dono autorizou com a turma em call)
 - Desempenho (auditoria 42 agentes): live sem cópia antecipada pro SFU; ~5 fps sem ninguém assistindo; câmera 15 fps com 3+; animações finitas; áudio dorme fora da call; iframe da Rádio removido; live sem GPU travada em 720p30.
 - **SFU QUEBRADO (bug antigo):** quem assistia pelo SFU recebia pacotes e 0 quadros (H.264 publicado PT 106, SFU oferece PT 125; tirar o munge do push não resolveu; VP8 nem publicou). Desligado: todo mundo assiste direto (P2P_VIEWERS 99) com carga por espectador (3 → 3 Mbps; 4+ → 2,2 Mbps/30fps). Reproduzir: `SFU_USERS=a,b,c SFU_PW=... npx electron test/sfu-live.js` (contas que já existem; o roteiro ainda espera SFU no 2º espectador).
