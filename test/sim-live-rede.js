@@ -35,6 +35,7 @@ const FLOOR_RE = /force-fieldtrials[^\n]*MinVideoBitrate/;
 const floorIn = ['main.js', 'switches.js'].filter((f) => FLOOR_RE.test(fs.readFileSync(path.join(__dirname, '..', 'app', f), 'utf8')));
 for (const ch of ['update:state', 'update:check']) ipcMain.handle(ch, () => ({ status: 'manual' }));
 ipcMain.handle('audio:excludable', () => false);
+ipcMain.handle('audio:native:supported', () => false); // simulated capture: no real PC-sound capture
 ipcMain.handle('hotkeys:status', () => ({}));
 ipcMain.handle('asset:read', async (_, name) => { const b = fs.readFileSync(path.join(__dirname, '..', 'app', 'renderer', 'vendor', 'noise', name)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); });
 for (const ch of ['app:badge', 'perf:boost', 'app:attention', 'hotkeys:set', 'overlay:state']) ipcMain.on(ch, () => {});

@@ -33,6 +33,7 @@ ipcMain.handle('update:check', () => ({ status: 'manual' }));
 ipcMain.handle('asset:read', async (_, name) => { const b = fs.readFileSync(path.join(__dirname, '..', 'app', 'renderer', 'vendor', 'noise', name)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); });
 ipcMain.on('app:badge', () => {});
 ipcMain.handle('audio:excludable', () => false);
+ipcMain.handle('audio:native:supported', () => false); // simulated capture: no real PC-sound capture
 ipcMain.on('perf:boost', () => {});
 // Real shortcut module (app/hotkeys.js) with a fake system listener; only window A talks to it.
 const onlyA = (fn) => (e, ...a) => (e.sender === global.__A?.webContents ? fn(e, ...a) : null);

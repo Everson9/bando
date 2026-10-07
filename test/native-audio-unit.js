@@ -9,15 +9,19 @@ const vm = require('vm');
 const results = [];
 const check = (ok, label) => { results.push(ok); console.log(`${ok ? 'OK  ' : 'FAIL'} ${label}`); };
 
+// The processor plus `clock`, whose `t` is the worklet's global currentTime.
 function loadRing() {
   let Cls = null;
   const ctx = {
     AudioWorkletProcessor: class { constructor() { this.port = { postMessage: () => {}, onmessage: null }; } },
     registerProcessor: (_name, c) => { Cls = c; },
     DataView, Float32Array, Math,
+    currentTime: 0,
   };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'app', 'renderer', 'native-audio-worklet.js'), 'utf8'), ctx);
-  return new Cls();
+  const ring = new Cls();
+  ring.clock = { set t(v) { ctx.currentTime = v; } };
+  return ring;
 }
 
 // 10 ms chunks of a 1 kHz sine (16-bit stereo), continuous phase.
@@ -35,21 +39,30 @@ function chunker(amp = 0.12) {
 
 // Simulates `secs` seconds: the capture delivers 480-frame chunks at 48000*ratio frames/s, the
 // context pulls 128-frame blocks at 48000/s. stallAt: seconds at which the capture stops for stallMs
-// and then delivers everything at once. Returns the ring's stats plus fill range and output steps.
-function simulate(ratio, secs, { stallAt = -1, stallMs = 0 } = {}) {
+// and then delivers everything at once. jitterMs: one chunk in 20 arrives 20..jitterMs late (the
+// ones behind it wait, then all come at once). Returns the ring's stats plus fill range and output steps.
+function simulate(ratio, secs, { stallAt = -1, stallMs = 0, jitterMs = 0, seed = 1 } = {}) {
   const ring = loadRing();
   const next = chunker();
   const out = [new Float32Array(128), new Float32Array(128)];
-  let tCap = 0, tCtx = 0, held = [];
+  let tCap = 0, tCtx = 0, held = [], lastDue = 0;
   let maxFill = 0, minFillPlaying = Infinity, maxStep = 0, last = null, steps = 0;
   const capDt = 480 / (48000 * ratio), ctxDt = 128 / 48000;
+  let rnd = seed; const rand = () => ((rnd = (rnd * 16807) % 2147483647) / 2147483647);
+  const queue = []; // [due time, chunk]
   while (tCtx < secs) {
+    ring.clock.t = tCtx;
     while (tCap <= tCtx) {
       const c = next(480);
       const stalled = stallAt >= 0 && tCap >= stallAt && tCap < stallAt + stallMs / 1000;
-      if (stalled) held.push(c); else { held.forEach((h) => ring.push(h)); held = []; ring.push(c); }
+      if (stalled) held.push(c);
+      else {
+        for (const h of [...held, c]) { const late = jitterMs && rand() < 0.05 ? (20 + rand() * (jitterMs - 20)) / 1000 : 0; lastDue = Math.max(lastDue, tCap + late); queue.push([lastDue, h]); }
+        held = [];
+      }
       tCap += capDt;
     }
+    while (queue.length && queue[0][0] <= tCtx) ring.push(queue.shift()[1]);
     ring.process([], [out]);
     if (ring.playing) { maxFill = Math.max(maxFill, ring.fill); if (tCtx > 1) minFillPlaying = Math.min(minFillPlaying, ring.fill); }
     for (let i = 0; i < 128; i++) {
@@ -58,7 +71,7 @@ function simulate(ratio, secs, { stallAt = -1, stallMs = 0 } = {}) {
     }
     tCtx += ctxDt;
   }
-  return { ...ring.stats, maxFill, minFillPlaying, maxStep, steps, latencyMs: Math.round((ring.fill / 48000) * 1000) };
+  return { ...ring.stats, maxFill, minFillPlaying, maxStep, steps, latencyMs: Math.round((ring.fill / 48000) * 1000), targetMs: Math.round((ring.target / 48000) * 1000) };
 }
 
 const sineStep = 0.12 * (2 * Math.PI * 1000) / 48000; // largest sample step of the clean tone
@@ -87,6 +100,23 @@ check(stall.latencyMs < 80, `stall: latency back to normal afterwards (${stall.l
 const shortStall = simulate(1, 30, { stallAt: 5, stallMs: 60 });
 console.log('60 ms stall:', JSON.stringify(shortStall));
 check(shortStall.latencyMs < 80, `short stall: latency back to normal within the run (${shortStall.latencyMs} ms)`);
+
+// Late, bursty delivery (busy main thread, slow VM): the target grows until underruns stop.
+const jit = simulate(1, 60, { jitterMs: 70 });
+console.log('70 ms jitter:', JSON.stringify(jit));
+check(jit.late > 0 && jit.targetMs > 40 && jit.targetMs <= 100, `jitter: the prebuffer target grew (${jit.targetMs} ms after ${jit.late} late underruns)`);
+const jitLate = simulate(1, 60, { jitterMs: 70, seed: 7 });
+console.log('70 ms jitter (seed 7):', JSON.stringify(jitLate));
+check(jitLate.underruns <= 10 && jitLate.underruns < jit.chunks / 100, `jitter: underruns stop once the target fits (${jitLate.underruns} in 60 s, ~${Math.round(60 / 0.01 * 0.05)} late chunks)`);
+// After jitter stops, 20 s per 10 ms step back toward 40 ms.
+{
+  const ring = loadRing();
+  ring.target = 4800; ring.playing = true; ring.fill = 0;
+  const next = chunker(); const out = [new Float32Array(128), new Float32Array(128)];
+  let t = 0, cap = 0;
+  while (t < 70) { ring.clock.t = t; while (cap <= t) { ring.push(next(480)); cap += 0.01; } ring.process([], [out]); t += 128 / 48000; }
+  check(Math.round((ring.target / 48000) * 1000) <= 70, `calm: the target shrinks back (${Math.round((ring.target / 48000) * 1000)} ms after 70 s)`);
+}
 
 // Silence is not sent by the capture: every pause is an underrun, then playback waits for the prebuffer.
 {
