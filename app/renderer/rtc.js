@@ -5,6 +5,7 @@
 
 import { RnnoiseWorkletNode, NoiseGateWorkletNode } from './vendor/noise/index.js';
 import { SfuClient } from './sfu.js';
+import { captureScreen } from './live-audio.js';
 
 const DEFAULT_ICE = [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }];
 
@@ -1307,10 +1308,13 @@ export class VoiceEngine extends EventTarget {
     if (!this.screen) return;
     const live = this.screen; // taken before awaiting: the live may end (or be replaced) meanwhile
     const preset = this.screenPreset;
-    await window.bando.selectScreen({ id: sourceId, audio: !!withAudio });
-    const fresh = await navigator.mediaDevices.getDisplayMedia({
+    // The PC-sound mode the live already has (or the best one when sound is added now): a fallback
+    // isn't retried on every switch.
+    const { stream: fresh } = await captureScreen({
+      sourceId, audio: !!withAudio, excludable: await this.#audioExcludable(),
+      forceMode: withAudio && live.getAudioTracks().length && this.screenAudioMode !== 'none' ? this.screenAudioMode : undefined,
+      select: (sel) => window.bando.selectScreen(sel),
       video: { width: { ideal: preset.width, max: preset.width }, height: { ideal: preset.height, max: preset.height }, frameRate: { ideal: preset.fps, max: preset.fps } },
-      audio: withAudio ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2 } : false,
     });
     if (this.screen !== live || this.switchGen !== op) { fresh.getTracks().forEach((t) => t.stop()); return; }
     const nv = fresh.getVideoTracks()[0];
@@ -1363,27 +1367,24 @@ export class VoiceEngine extends EventTarget {
     const preset = VoiceEngine.makePreset(auto ? LIVE_LADDER[0] : presetKey, auto ? 0 : mbps, auto ? undefined : priority);
     this.screenSourceId = sourceId;
     this.screenPreset = preset;
-    const capture = async (audio) => {
-      await window.bando.selectScreen({ id: sourceId, audio });
-      return navigator.mediaDevices.getDisplayMedia({
-        video: {
-          width: { ideal: preset.width, max: preset.width },
-          height: { ideal: preset.height, max: preset.height },
-          frameRate: { ideal: preset.fps, max: preset.fps },
-        },
-        audio: audio ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2 } : false,
-      });
-    };
-    let stream;
-    try {
-      stream = await capture(!!withAudio);
-    } catch (e) {
-      if (!withAudio) throw e;
-      // PC-audio capture failed on this machine: go live without it rather than not at all.
-      stream = await capture(false);
-      this.#emit('error', 'Som do PC não funcionou neste computador: live sem o som do PC.');
-    }
+    // PC sound without Bando's own playback first, then the full mix, then no sound
+    // (app/renderer/live-audio.js). Only a real fallback warns about the echo.
+    const cap = await captureScreen({
+      sourceId, audio: !!withAudio, excludable: await this.#audioExcludable(), select: (sel) => window.bando.selectScreen(sel),
+      video: {
+        width: { ideal: preset.width, max: preset.width },
+        height: { ideal: preset.height, max: preset.height },
+        frameRate: { ideal: preset.fps, max: preset.fps },
+      },
+    });
+    const stream = cap.stream;
     if (stale(stream)) throw new Error('Saiu da call');
+    this.screenAudioMode = cap.audioMode;
+    if (cap.tried.some((t) => t.error)) console.warn('live audio:', JSON.stringify(cap.tried));
+    // PC-audio capture failed on this machine: live without it rather than not at all.
+    if (withAudio && cap.audioMode === 'none') this.#emit('error', 'Som do PC não funcionou neste computador: live sem o som do PC.');
+    else if (cap.fellBack) this.#emit('liveaudioecho');
+    else if (cap.audioMode === 'exclude') this.#emit('liveaudiook');
     const vt = stream.getVideoTracks()[0];
     vt.contentHint = preset.content;
     try { await vt.applyConstraints({ frameRate: { ideal: preset.fps, max: preset.fps }, width: { max: preset.width }, height: { max: preset.height } }); } catch {}
@@ -1428,6 +1429,12 @@ export class VoiceEngine extends EventTarget {
     this.#resetAuto();
     clearInterval(this.liveTimer);
     this.liveTimer = setInterval(() => this.#autoLiveTick(), 1000);
+  }
+
+  // Whether this PC can capture the PC sound without Bando's own playback (asked once).
+  #audioExcludable() {
+    this.excludableP ||= Promise.resolve(window.bando.audioExcludable?.()).then((v) => !!v, () => false);
+    return this.excludableP;
   }
 
   stopScreen(silent) {

@@ -923,6 +923,13 @@ engine.addEventListener('livegpufail', async () => {
   }
 });
 engine.addEventListener('error', (e) => toast(e.detail, true));
+// This PC should capture the PC sound without the call, but Windows refused it: this live carries
+// the call's voices (echo for friends). Said once per live, remembered for the picker's hint.
+engine.addEventListener('liveaudioecho', () => {
+  LS.set('liveAudioEcho', true);
+  toast('O Windows não deixou separar o som do Bando: o som do PC vai com a voz da call (eco pro pessoal).', true);
+});
+engine.addEventListener('liveaudiook', () => LS.set('liveAudioEcho', false));
 // The call switched between P2P and the SFU (3+ people): every watched live moves to the new path,
 // make-before-break. To P2P: the SFU copy keeps playing until the direct one decodes a frame (decode
 // watchdog below) or the SFU session closes. To the SFU: the direct copy stays on until the SFU pull
@@ -3402,12 +3409,16 @@ async function openScreenPicker() {
     <div class="modal-foot">${live ? `<button class="btn danger" data-stop style="margin-right:auto">${icon('x')}Parar transmissão</button>` : ''}<button class="btn ghost" data-x>${live ? 'Fechar' : 'Cancelar'}</button><button class="btn primary" data-go>${icon('screen')}${live ? 'Aplicar' : 'Transmitir'}</button></div>`, { wide: true });
   const grid = $('.picker-grid', m.el);
   wireAdvanced(m.el);
+  // Windows 11 leaves Bando's own sound out (app/capture.js). The echo warning shows where that
+  // can't happen (Windows 10) or after a live on this PC really fell back to the full mix.
   window.bando.audioExcludable?.().then((ok) => {
     const h = $('[data-audio-hint]', m.el);
     if (!h) return;
-    h.innerHTML = ok
+    h.innerHTML = ok && !LS.get('liveAudioEcho', false)
       ? 'Leva o som do jogo/vídeo junto. A voz da call e a Rádio ficam de fora.'
-      : '<b style="color:#F2C14E">Windows 10:</b> o som do PC leva junto a voz da call e a Rádio, e o pessoal ouve eco atrasado. Use só se precisar mesmo (no Windows 11 isso não acontece).';
+      : ok
+        ? '<b style="color:#F2C14E">Neste PC</b> o Windows não deixou separar: o som do PC leva junto a voz da call e a Rádio, e o pessoal ouve eco atrasado. Use só se precisar mesmo.'
+        : '<b style="color:#F2C14E">Windows 10:</b> o som do PC leva junto a voz da call e a Rádio, e o pessoal ouve eco atrasado. Use só se precisar mesmo (no Windows 11 isso não acontece).';
   });
   const draw = () => {
     $$('[data-k]', m.el).forEach((b) => b.classList.toggle('on', b.dataset.k === kind));

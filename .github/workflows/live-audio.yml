@@ -1,0 +1,60 @@
+name: Live audio echo
+
+# Live with PC sound must not carry Bando's own playback (call voices, radio) back to friends.
+# test/live-audio-echo.js on runners with a virtual sound card: windows-2025 (build 26100, where
+# Chromium allows the no-echo capture), windows-2022 (build 20348, where it must fall back) and,
+# as a probe only, macOS (Bando doesn't capture PC sound there yet).
+on:
+  workflow_dispatch:
+  push:
+    branches: ['electron-44']
+    paths:
+      - 'app/capture.js'
+      - 'app/renderer/live-audio.js'
+      - 'test/live-audio-echo.js'
+      - '.github/workflows/live-audio.yml'
+
+jobs:
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Virtual sound card (VB-Cable) + Windows Audio service
+        uses: LABSN/sound-ci-helpers@v1
+      - name: Start Windows Audio
+        shell: powershell
+        run: |
+          Set-Service audiosrv -StartupType Automatic
+          Start-Service audiosrv -ErrorAction SilentlyContinue
+          Get-Service audiosrv, AudioEndpointBuilder | Format-Table -AutoSize
+          Get-CimInstance Win32_SoundDevice | Format-Table Name, Status -AutoSize
+          [System.Environment]::OSVersion.Version
+      - name: Echo test
+        shell: bash
+        run: npx electron test/live-audio-echo.js
+
+  mac-probe:
+    runs-on: macos-latest
+    continue-on-error: true
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Virtual sound card
+        uses: LABSN/sound-ci-helpers@v1
+      - name: Echo probe (macOS)
+        run: sw_vers; MAC_AUDIO=1 npx electron test/live-audio-echo.js

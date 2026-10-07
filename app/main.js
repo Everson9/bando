@@ -21,7 +21,7 @@ let tray = null;
 let quitting = false;
 const ownAudioExcludable = () => process.platform === 'win32' && +require('os').release().split('.')[2] >= 20348;
 ipcMain.handle('audio:excludable', () => ownAudioExcludable());
-let pendingSource = null; // { id, audio } chosen in our own picker before getDisplayMedia()
+let pendingSource = null; // { id, audio, audioMode } chosen in our own picker before getDisplayMedia()
 
 // Our own windows (main + overlay) must never be offered for sharing, whatever their title
 // (the unread badge renames the main one to "(N) Bando").
@@ -121,25 +121,12 @@ app.whenReady().then(async () => {
   ses.setPermissionCheckHandler(() => true);
 
   // getDisplayMedia() in the renderer lands here. The renderer already chose the source
-  // in its own picker (thumbnails), so we just hand it over.
-  ses.setDisplayMediaRequestHandler(async (_, callback) => {
-    // Consume the pick before awaiting, so overlapping requests (or a throw) can't steal
-    // or leave behind a stale selection.
-    const sel = pendingSource; pendingSource = null;
-    try {
-      const sources = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 0, height: 0 } });
-      const chosen = sources.find((s) => s.id === sel?.id);
-      // The picked window/screen is gone (closed, id changed): never share something else.
-      if (!chosen || ownSourceIds().has(chosen.id)) { callback({}); return; }
-      const wantAudio = sel?.audio && process.platform === 'win32';
-      // Windows 11 (build ≥ 20348) can capture the PC sound *without* Bando's own playback, so
-      // friends don't hear the call echoed back. Windows 10 falls back to the full mix.
-      callback(wantAudio ? { video: chosen, audio: ownAudioExcludable() ? 'loopbackWithoutChrome' : 'loopback' } : { video: chosen });
-    } catch (e) {
-      console.error(e);
-      callback({});
-    }
-  });
+  // in its own picker (thumbnails) and the PC-sound mode (app/renderer/live-audio.js), so we just
+  // hand it over: app/capture.js.
+  ses.setDisplayMediaRequestHandler(makeDisplayMediaHandler({
+    desktopCapturer, ownSourceIds,
+    takePending: () => { const s = pendingSource; pendingSource = null; return s; },
+  }));
 
   if (canAutoUpdate) await updateBeforeStart();
   createWindow();
@@ -187,7 +174,8 @@ app.on('will-quit', () => hotkeys.stop());
 let overlay = null;
 app.whenReady().then(() => { overlay = require('./overlay').createOverlay({ BrowserWindow, screen, ipcMain, getMain: () => win, onPos: (p) => toMain('overlay:pos', p) }); });
 // navigator.clipboard is blocked in the sandboxed renderer; copy through the main process.
-ipcMain.handle('clip:write', (_, text) => { clipboard.writeText(String(text).slice(0, 10000)); return true; });
+// Electron 44: clipboard.writeText returns a Promise.
+ipcMain.handle('clip:write', async (_, text) => { await clipboard.writeText(String(text).slice(0, 10000)); return true; });
 
 // WASM for the noise suppressor (fetch() can't read file:// URLs in the renderer).
 const ASSETS = new Set(['rnnoise.wasm', 'rnnoise_simd.wasm']);
