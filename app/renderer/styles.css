@@ -191,12 +191,17 @@ svg.i { width: 20px; height: 20px; flex: none; stroke: currentColor; fill: none;
 .avatar.speaking { box-shadow: 0 0 0 3px var(--panel), 0 0 0 5px var(--accent); }
 .avatar .dot { position: absolute; right: -2px; bottom: -2px; width: 14px; height: 14px; border-radius: 50%; background: #5B6270; border: 3px solid var(--panel); }
 .avatar .dot.on { background: var(--online); }
+/* Invisible (only on my own avatar): hollow grey ring, like an "off" dot with a hole. Label "Invisível" next to it. */
+.avatar .dot.inv { background: var(--bg); box-shadow: inset 0 0 0 2.5px var(--muted); }
+.inv-tag { color: var(--muted); font-weight: 700; }
 
 /* voice + user panels */
 .voice-panel { border-top: 1px solid var(--line); padding: 10px 10px 8px; background: var(--panel); }
 .vp-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .vp-status { color: var(--online); font-weight: 800; font-size: 15px; display: flex; align-items: center; gap: 6px; }
 .vp-status small { color: var(--muted); font-weight: 600; font-size: 13px; }
+.vp-status[data-vpstatus] { cursor: pointer; width: fit-content; }
+.vp-status[data-vpstatus]:hover { text-decoration: underline; }
 .vp-room { color: var(--muted); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
 .vp-room:hover { color: var(--text); text-decoration: underline; }
 .vp-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 8px; }
@@ -498,6 +503,8 @@ svg.i { width: 20px; height: 20px; flex: none; stroke: currentColor; fill: none;
 .menu button.danger { color: var(--danger); }
 .menu button.danger:hover { background: var(--danger); color: #1A0507; }
 .menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
+.menu .menu-check { margin-left: auto; display: flex; color: var(--accent); }
+.menu button:hover .menu-check { color: var(--accent-ink); }
 .menu .menu-range { padding: 6px 10px; font-size: 14px; color: var(--muted); }
 .menu .menu-range input { width: 100%; accent-color: var(--accent); }
 

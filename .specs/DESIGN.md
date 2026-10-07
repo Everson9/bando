@@ -61,6 +61,7 @@ Espaço base 4: 4 · 8 · 12 · 16 · 24 · 32.
 - Sem servidor: tela com dois cartões — Criar bando / Entrar com código.
 - Erro de conexão: faixa fina no topo `--danger` com "reconectando…".
 - Call sem vídeo: grade de avatares grandes, anel `--accent` quando fala.
+- Presença: bolinha `--online` = online, cinza `#5B6270` = offline. **Invisível** (só no meu próprio avatar): anel oco `--muted` sobre `--bg` + rótulo "Invisível" (700, `--muted`) no painel do usuário e na minha linha da Galera. Escolha Online / Invisível no menu que abre clicando no meu nome (painel do usuário ou minha linha na Galera), com ✓ `--accent` na opção atual; sem animação (ação simples).
 - Selo da live de quem transmite (linha no quadrado, sem números por padrão): "Live lisa", "PC no limite: …", "Internet apertou: …", "Ninguém assistindo ainda". Os números (resolução, fps, placa de vídeo) só aparecem com "Mostrar detalhes da live" ligado.
 
 ## Configurações (2026-10-06)

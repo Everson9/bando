@@ -2,7 +2,8 @@
 // account, guild, channel and message (SQLite), all live WebSockets (hibernation API, so an
 // idle hub costs nothing), voice-room presence and WebRTC signaling. Files live in R2.
 import { DurableObject } from 'cloudflare:workers';
-import { cloudUsage, LIMITS } from './usage.js';
+import { cloudUsage, LIMITS, BRAKE, brakeOf, monthOf, estAdd } from './usage.js';
+import { stripIps, shownOnline, onlineFor, presenceTargets, typingShown } from './privacy.js';
 
 // Reactions: any single emoji (≤ 16 chars, must contain a pictographic char) or a custom emote "e:<id>".
 const isReaction = (r) => typeof r === 'string' && ((r.length <= 16 && /\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(r)) || /^e:[0-9a-f]{16}$/.test(r));
@@ -16,6 +17,12 @@ const PAGE = 60;
 // A login is valid while used: 60 days without opening the app and it has to sign in again.
 const SESSION_TTL = 60 * 86400000;
 const MIN_PASSWORD = 8;
+// Call reports: technical numbers only (getStats), kept 30 days, 16 KB each, 20 a day per account.
+const REPORT_TTL = 30 * 86400000;
+const REPORT_MAX = 16 * 1024;
+const REPORT_DAY = 20;
+const REPORT_TRIGGERS = ['manual', 'unheard', 'live-freeze', 'sfu-fallback', 'link-fail'];
+// IP addresses never belong in a report: stripIps (privacy.js) is the server's own pass.
 const MIME = {
   png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
   mp4: 'video/mp4', webm: 'video/webm', mp3: 'audio/mpeg', ogg: 'audio/ogg', pdf: 'application/pdf', txt: 'text/plain; charset=utf-8',
@@ -193,15 +200,23 @@ async function youtubeFor(track) {
 export default {
   async scheduled(_event, env, ctx) {
     const key = env.ADMIN_KEY || env.RELEASE_KEY;
-    if (!env.CF_API_TOKEN || !env.CF_ACCOUNT_ID || !key) return;
+    if (!key) return;
     ctx.waitUntil(env.HUB.get(env.HUB.idFromName('main')).fetch('https://hub/api/admin', {
-      method: 'POST', headers: { 'x-release-key': key, 'content-type': 'application/json' }, body: JSON.stringify({ op: 'usage:refresh' }),
+      method: 'POST', headers: { 'x-release-key': key, 'content-type': 'application/json' }, body: JSON.stringify({ op: 'cron' }), // purges expired reports; reads usage when there is a token
     }).catch(() => {}));
   },
   async fetch(req, env) {
     const url = new URL(req.url);
     if (req.method === 'OPTIONS') return new Response(null, { headers: cors });
 
+    // Small JSON POSTs go to the hub already read: streaming them through made a refusal sent before
+    // the hub read the body (403 admin, 503 'sfu off') break the next request in wrangler dev.
+    if (req.method === 'POST' && (url.pathname === '/api/sfu' || url.pathname === '/api/admin' || url.pathname === '/api/release')) {
+      if (+(req.headers.get('content-length') || 0) > 256 * 1024) return json({ ok: false, error: 'grande demais' }, 413);
+      const body = await req.arrayBuffer();
+      if (body.byteLength > 256 * 1024) return json({ ok: false, error: 'grande demais' }, 413);
+      return env.HUB.get(env.HUB.idFromName('main')).fetch(new Request(req.url, { method: 'POST', headers: req.headers, body }));
+    }
     if (url.pathname === '/ws' || url.pathname === '/upload' || url.pathname === '/api/turn' || url.pathname === '/api/sfu' || url.pathname === '/api/release' || url.pathname === '/api/export' || url.pathname === '/api/admin') {
       return env.HUB.get(env.HUB.idFromName('main')).fetch(req);
     }
@@ -281,6 +296,9 @@ export class Hub extends DurableObject {
       CREATE INDEX IF NOT EXISTS sessions_user ON sessions (user_id, created);
       CREATE INDEX IF NOT EXISTS sessions_created ON sessions (created);
       CREATE TABLE IF NOT EXISTS limits (k TEXT PRIMARY KEY, n INTEGER NOT NULL, until INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS reports (id TEXT PRIMARY KEY, ts INTEGER NOT NULL, user_id TEXT NOT NULL, trig TEXT NOT NULL, data TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS reports_ts ON reports (ts);
+      CREATE INDEX IF NOT EXISTS reports_user ON reports (user_id, ts);
     `);
     this.users = {}; this.guilds = {}; this.dms = {};
     for (const row of this.sql.exec('SELECT k, v FROM kv')) {
@@ -495,6 +513,7 @@ export class Hub extends DurableObject {
     }
     this.sql.exec('DELETE FROM sessions WHERE user_id = ?', u.id);
     this.sql.exec('DELETE FROM kv WHERE k = ?', 'quota:' + u.id);
+    this.sql.exec('DELETE FROM reports WHERE user_id = ?', u.id);
     delete this.users[u.id]; this.unstore('user', u.id);
     related.delete(u.id);
     this.toUsers(related, 'user:update', { id: u.id, name: 'Conta excluída', username: '', color: '#5C6370', avatar: null, status: '' });
@@ -525,7 +544,7 @@ export class Hub extends DurableObject {
       for (const row of this.sql.exec("SELECT v FROM kv WHERE k LIKE 'quota:%'")) { try { const q = JSON.parse(row.v); if (q.day === today) uploadsToday += q.bytes || 0; } catch {} }
       const count = (sql) => [...this.sql.exec(sql)][0]?.n || 0;
       const usage = JSON.parse([...this.sql.exec("SELECT v FROM kv WHERE k = 'usage:last'")][0]?.v || 'null');
-      return json({ ok: true, now: Date.now(), limits: LIMITS, usage, autoUsage: !!(this.env.CF_API_TOKEN && this.env.CF_ACCOUNT_ID), bando: {
+      return json({ ok: true, now: Date.now(), limits: LIMITS, usage, brake: this.brakeCheck(true), reports: [...this.sql.exec('SELECT COUNT(*) AS n FROM reports WHERE ts >= ?', Date.now() - REPORT_TTL)][0]?.n || 0, autoUsage: !!(this.env.CF_API_TOKEN && this.env.CF_ACCOUNT_ID), bando: {
         users: Object.keys(this.users).length,
         online: this.onlineIds().length,
         inCall: this.sockets().filter((x) => x.att.voice).length,
@@ -538,18 +557,63 @@ export class Hub extends DurableObject {
         uploadsToday,
       } });
     }
+    // Hourly cron (scheduled): expired call reports go even when nobody sends a report or opens the
+    // panel; then the Cloudflare reading when there is a token (falls through to usage:refresh).
+    if (d.op === 'cron') {
+      this.purgeReports(true);
+      if (!this.env.CF_API_TOKEN || !this.env.CF_ACCOUNT_ID) return json({ ok: true, usage: null, brake: this.brakeCheck(true) });
+      d.op = 'usage:refresh';
+    }
     // A reading pushed from the owner's PC (scripts/painel.js) or the hourly cron.
     if (d.op === 'usage:put' && d.usage?.values) {
-      this.sql.exec('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', 'usage:last', JSON.stringify({ at: String(d.usage.at || new Date().toISOString()), values: d.usage.values, detail: d.usage.detail || {}, from: String(d.from || 'pc').slice(0, 10) }));
-      return json({ ok: true });
+      this.sql.exec('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', 'usage:last', JSON.stringify({ at: String(d.usage.at || new Date().toISOString()), values: d.usage.values, detail: d.usage.detail || {}, from: String(d.from || 'pc').slice(0, 10), ...this.estSnap() }));
+      // reset: true = the owner says this reading is right even if lower than the month's maximum.
+      return json({ ok: true, brake: this.brakeCheck(true, d.reset === true) });
     }
     if (d.op === 'usage:refresh') {
       if (!this.env.CF_API_TOKEN || !this.env.CF_ACCOUNT_ID) return json({ ok: false, error: 'sem token' });
       try {
         const u = await cloudUsage(this.env.CF_API_TOKEN, this.env.CF_ACCOUNT_ID);
-        this.sql.exec('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', 'usage:last', JSON.stringify({ ...u, from: 'servidor' }));
-        return json({ ok: true, usage: u });
+        this.sql.exec('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', 'usage:last', JSON.stringify({ ...u, from: 'servidor', ...this.estSnap() }));
+        return json({ ok: true, usage: u, brake: this.brakeCheck(true) });
       } catch (e) { return json({ ok: false, error: String(e.message || e).slice(0, 200) }); }
+    }
+    // Usage brake as the server sees it right now (level, %, which source decided).
+    if (d.op === 'brake') return json({ ok: true, brake: this.brakeCheck(true) });
+    // Owner correction: forget the month's remembered maximum (a wrong estimate), decide from the numbers now.
+    if (d.op === 'brake:reset') return json({ ok: true, brake: this.brakeCheck(true, true) });
+    // Sets this month's client estimate (GB) by hand: tests, or the owner correcting it.
+    if (d.op === 'usage:est') {
+      const gb = +d.gb;
+      if (!Number.isFinite(gb) || gb < 0 || gb > 100000) return json({ ok: false, error: 'gb' }, 400);
+      const month = typeof d.month === 'string' && /^\d{4}-\d{2}$/.test(d.month) ? d.month : monthOf(Date.now());
+      this.sql.exec('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', 'usage:est', JSON.stringify({ month, bytes: Math.round(gb * 1e9) }));
+      return json({ ok: true, brake: this.brakeCheck(true, d.reset === true) });
+    }
+    // Call reports (owner panel). Filters: user (username), trigger, limit (max 200).
+    if (d.op === 'reports') {
+      this.purgeReports(true);
+      const limit = Math.min(200, Math.max(1, +d.limit || 50));
+      const uid = d.user ? Object.values(this.users).find((u) => u.username === String(d.user).toLowerCase())?.id || '-' : null;
+      const trig = d.trigger ? String(d.trigger).slice(0, 20) : null;
+      const rows = [...this.sql.exec('SELECT id, ts, user_id, trig, data FROM reports WHERE ts >= ? AND (? IS NULL OR user_id = ?) AND (? IS NULL OR trig = ?) ORDER BY ts DESC LIMIT ?', Date.now() - REPORT_TTL, uid, uid, trig, trig, limit)];
+      const who = (id) => { const u = this.users[id]; return u ? { id, username: u.username, name: u.name } : { id, username: '', name: 'Conta excluída' }; };
+      return json({ ok: true, total: [...this.sql.exec('SELECT COUNT(*) AS n FROM reports WHERE ts >= ?', Date.now() - REPORT_TTL)][0]?.n || 0, reports: rows.map((r) => {
+        let data = null; try { data = JSON.parse(r.data); } catch {}
+        // Names of the friends a report mentions, so the panel can say "parou de chegar do Caio".
+        const names = {};
+        const name = (id) => { if (typeof id === 'string' && this.users[id]) names[id] = this.users[id].name; };
+        name(data?.why?.uid);
+        for (const p of data?.peers || []) { name(p?.uid); for (const x of p?.in || []) name(x?.uid); }
+        return { id: r.id, ts: r.ts, trigger: r.trig, user: who(r.user_id), names, data };
+      }) });
+    }
+    // Test hook: moves the given reports back in time (then 'reports' purges what passed 30 days).
+    if (d.op === 'reports:backdate') {
+      const ids = (Array.isArray(d.ids) ? d.ids : []).slice(0, 50).map(String);
+      const ms = Math.max(0, Math.min(400 * 86400000, +d.ms || 0));
+      for (const id of ids) this.sql.exec('UPDATE reports SET ts = ts - ? WHERE id = ?', ms, id);
+      return json({ ok: true });
     }
     if (d.op === 'delete') {
       const ids = (Array.isArray(d.ids) ? d.ids : []).slice(0, 200);
@@ -605,6 +669,8 @@ export class Hub extends DurableObject {
       conversas: Object.values(this.dms).filter((d) => d.members.includes(user.id)).map((d) => ({ com: '@' + name(d.members.find((m) => m !== user.id)) })),
       loginsAtivos: [...this.sql.exec('SELECT created FROM sessions WHERE user_id = ?', user.id)].map((r) => ({ ultimoUso: new Date(r.created).toISOString() })),
       mensagens: messages,
+      // Technical call numbers this account sent (kept 30 days).
+      relatoriosDeCall: [...this.sql.exec('SELECT ts, trig, data FROM reports WHERE user_id = ? AND ts >= ? ORDER BY ts', user.id, Date.now() - REPORT_TTL)].map((r) => ({ quando: new Date(r.ts).toISOString(), motivo: r.trig, numeros: JSON.parse(r.data) })),
     };
     // No indent: pretty-printing a big history multiplies the memory it takes.
     return new Response(JSON.stringify(out), {
@@ -628,6 +694,17 @@ export class Hub extends DurableObject {
   send(ws, t, d) { try { ws.send(JSON.stringify({ t, d })); } catch {} }
   onlineIds() { return [...new Set(this.sockets().map((s) => s.att.userId).filter(Boolean))]; }
   isOnline(userId) { return this.sockets().some((s) => s.att.userId === userId); }
+  // Invisible mode (privacy.js): what viewerId may know of userId's presence. isOnline stays the
+  // truth for delivery (an invisible user still gets messages, rings and summons).
+  seenOnline(userId, viewerId) { return shownOnline(this.isOnline(userId), this.users[userId], viewerId); }
+  // A presence event about userId, only to the viewers allowed to see it (never "offline" to the
+  // others either, so an invisible user's connects and disconnects reach nobody).
+  presenceTo(viewerIds, userId, online) {
+    const u = this.users[userId];
+    if (u) this.toUsers(presenceTargets(viewerIds, u), 'presence', { userId, online });
+  }
+  // The account as its owner sees it: the public profile plus their own private choices.
+  selfUser(u) { return u && { ...this.publicUser(u), invisible: !!u.invisible }; }
   toUsers(userIds, t, d, except) {
     const set = new Set(userIds);
     for (const s of this.sockets()) if (set.has(s.att.userId) && s.ws !== except) this.send(s.ws, t, d);
@@ -805,10 +882,49 @@ export class Hub extends DurableObject {
     return new Response(null, { status: 101, webSocket: pair[0] });
   }
 
+  // ---------- usage brake (Realtime egress, see brakeOf in usage.js) ----------
+  kvJson(k) { try { return JSON.parse([...this.sql.exec('SELECT v FROM kv WHERE k = ?', k)][0]?.v || 'null'); } catch { return null; } }
+  // The client estimate at the moment a reading is stored: what clients report after it is added on top.
+  estSnap() { const e = this.kvJson('usage:est'); return { estAtReading: e?.bytes || 0, estMonth: e?.month || null }; }
+  // Current level, cached 30 s (it is read on every /api/turn, /api/sfu and join). fresh = recompute now.
+  // A change of level (a new reading, the estimate crossing a line, the month turning) is told to
+  // everyone in a call ('sfu:brake'): capped re-tunes the SFU live, off sends the call back to P2P.
+  // brake:level remembers { level, month, maxPct }: the month's highest percentage (see brakeOf).
+  // reset (owner only: admin brake:reset, or usage:put / usage:est with reset) forgets it, so a
+  // wrong estimate can be undone; the level then follows the current numbers.
+  brakeCheck(fresh = false, reset = false) {
+    const now = Date.now();
+    if (!fresh && !reset && this.brakeMemo && now - this.brakeMemo.at < 30_000) return this.brakeMemo.b;
+    const last = this.kvJson('brake:level');
+    const b = brakeOf({ reading: this.kvJson('usage:last'), estimate: this.kvJson('usage:est'), prev: reset ? null : last, now, maxGB: LIMITS.realtimeGB.max });
+    this.brakeMemo = { at: now, b };
+    // Written when something changes, or the month's maximum grew by 0.05 point (0.5 GB): not on
+    // every count.
+    if (reset || last?.level !== b.level || last?.month !== b.month || !(b.pct < (+last?.maxPct || 0) + 0.05)) {
+      this.sql.exec('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', 'brake:level', JSON.stringify({ level: b.level, month: b.month, maxPct: b.pct, at: now }));
+    }
+    if (last?.level !== b.level) {
+      if (last) console.log('usage brake', last.level, '->', b.level, Math.round(b.pct * 10) / 10 + '%', b.source);
+      // Only to sockets in a call: everyone else reads the level on their next join.
+      for (const s of this.sockets()) if (s.att.voice) this.send(s.ws, 'sfu:brake', { level: b.level });
+    }
+    return b;
+  }
+
+  // ---------- call reports (owner panel, 30 days) ----------
+  // Expired reports go at most once an hour (or on every panel read, force).
+  purgeReports(force = false) {
+    const now = Date.now();
+    if (!force && this.repPurgeAt > now - 3600_000) return;
+    this.repPurgeAt = now;
+    this.sql.exec('DELETE FROM reports WHERE ts < ?', now - REPORT_TTL);
+  }
+
   // SFU for everyone (SFU_ENABLED=1), or only for the usernames in SFU_TESTERS ("a,b,c"): lets the
   // SFU be debugged against the real Cloudflare app while the friends' calls stay P2P.
   sfuAllowed(user) {
     if (!this.env.SFU_APP_ID || !this.env.SFU_APP_TOKEN || !user) return false;
+    if (this.brakeCheck().level === 'off') return false; // usage brake: nobody, testers included
     if (this.env.SFU_ENABLED === '1') return true;
     // "zzsf*" matches every username starting with zzsf (the test accounts).
     const name = String(user.username).toLowerCase();
@@ -822,17 +938,31 @@ export class Hub extends DurableObject {
     if (!user) return json({ ok: false, error: 'login' }, 401);
     const stun = [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }];
     const sfu = this.sfuAllowed(user);
-    if (!this.env.TURN_KEY_ID || !this.env.TURN_KEY_TOKEN) return json({ ok: true, iceServers: stun, relay: false, sfu });
+    // Usage brake level ('on' | 'capped' | 'off'; 'off' also made sfu false). The same level voice:join
+    // and 'sfu:brake' carry: 'capped' holds every live to 720p30, P2P ones too (a P2P link through the
+    // TURN relay is billed in the same 1 TB). Apps before 0.2.26 ignore it.
+    const brake = this.brakeCheck();
+    const sfuCap = brake.level;
+    // At 98%+ no new TURN credentials (see BRAKE.relayOffPct): STUN only, direct links still work.
+    if (!this.env.TURN_KEY_ID || !this.env.TURN_KEY_TOKEN || brake.relayOff) return json({ ok: true, iceServers: stun, relay: false, sfu, sfuCap });
+    // Credential lifetime: 24 h normally; from 'off' (95%) 2 h, for every app, so that once the 98% cut
+    // comes no credential handed out at 'off' relays for more than 2 h. Apps from 0.2.26 read iceTtl,
+    // re-ask before it runs out and hand fresh servers to their open links (so a later ICE restart
+    // uses them, or uses none after the cut). Apps from 0.2.24/0.2.25 cache 12 h and can't change:
+    // at 'off' their relay just stops working 2 h after their last fetch (CGNAT friends may drop),
+    // and credentials they got BEFORE 'off' (24 h) are the exposure that the 95% -> 100% margin
+    // (50 GB) has to cover. Below 'off' nothing changes, so long relayed calls never expire mid-call.
+    const ttl = brake.level === 'off' ? BRAKE.offTurnTtlS : BRAKE.turnTtlS;
     const r = await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${this.env.TURN_KEY_ID}/credentials/generate-ice-servers`, {
       method: 'POST',
       headers: { authorization: `Bearer ${this.env.TURN_KEY_TOKEN}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ ttl: 86400 }),
+      body: JSON.stringify({ ttl }),
     });
-    if (!r.ok) return json({ ok: true, iceServers: stun, relay: false, sfu, error: 'turn ' + r.status });
+    if (!r.ok) return json({ ok: true, iceServers: stun, relay: false, sfu, sfuCap, error: 'turn ' + r.status });
     const j = await r.json();
     // Drop port-53 URLs: many browsers/ISPs block them and they just slow ICE down.
     const ice = (j.iceServers ? [].concat(j.iceServers) : []).map((s) => ({ ...s, urls: [].concat(s.urls).filter((u) => !/:53(\?|$)/.test(u)) }));
-    return json({ ok: true, iceServers: [...ice, ...stun], relay: true, sfu });
+    return json({ ok: true, iceServers: [...ice, ...stun], relay: true, iceTtl: ttl, sfu, sfuCap });
   }
 
   // Thin proxy to Cloudflare Realtime SFU (keeps the app token server-side). Used for lives with
@@ -975,7 +1105,7 @@ export class Hub extends DurableObject {
     if (att.closed) return;
     this.setAtt(ws, { closed: true, voice: null, userId: null });
     if (att.voice) this.leftVoice(att.sid, att.voice.roomId);
-    if (att.userId && !this.isOnline(att.userId)) this.toUsers(this.relatedIds(att.userId), 'presence', { userId: att.userId, online: false });
+    if (att.userId && !this.isOnline(att.userId)) this.presenceTo(this.relatedIds(att.userId), att.userId, false);
   }
 
   leftVoice(sid, roomId, reason = 'drop') {
@@ -987,13 +1117,13 @@ export class Hub extends DurableObject {
   bootstrap(me, ws) {
     return {
       ok: true,
-      me: this.publicUser(me),
+      me: this.selfUser(me),
       // Only to its owner: the wrapped DM key, opened on the PC with the password.
       keyBox: me.keyBox || null,
       guilds: Object.values(this.guilds).filter((g) => g.members.includes(me.id)),
       dms: Object.values(this.dms).filter((d) => d.members.includes(me.id)),
       users: this.knownUsers(me.id),
-      online: (() => { const rel = this.relatedIds(me.id); return this.onlineIds().filter((i) => rel.has(i)); })(),
+      online: onlineFor(this.onlineIds(), this.users, me.id, this.relatedIds(me.id)),
       minVersion: MIN_APP_VERSION,
       voice: this.voiceSnapshot(me.id),
       socketId: this.att(ws).sid,
@@ -1007,7 +1137,7 @@ export class Hub extends DurableObject {
     if (prev.userId && prev.userId !== user.id) { this.disconnect(ws); this.setAtt(ws, { closed: false }); }
     const wasOnline = this.isOnline(user.id);
     this.setAtt(ws, { userId: user.id, token, ver: typeof version === 'string' ? version.slice(0, 16) : null });
-    if (!wasOnline) this.toUsers(this.relatedIds(user.id), 'presence', { userId: user.id, online: true });
+    if (!wasOnline) this.presenceTo(this.relatedIds(user.id), user.id, true);
     return { ...this.bootstrap(user, ws), token };
   }
 
@@ -1174,7 +1304,7 @@ export class Hub extends DurableObject {
         me.pub = box.pub; me.keyBox = box;
         this.store('user', me);
         this.toUsers(this.relatedIds(me.id), 'user:update', this.publicUser(me));
-        return { ok: true, me: this.publicUser(me) };
+        return { ok: true, me: this.selfUser(me) };
       }),
 
       'profile:update': H(function ({ me, d }) {
@@ -1184,7 +1314,26 @@ export class Hub extends DurableObject {
         if (typeof d.status === 'string') me.status = d.status.slice(0, 80);
         this.store('user', me);
         this.toUsers(this.relatedIds(me.id), 'user:update', this.publicUser(me));
-        return { ok: true, me: this.publicUser(me) };
+        return { ok: true, me: this.selfUser(me) };
+      }),
+
+      // Invisible mode (privacy.js): Online / Invisível, kept on the account so every PC agrees and it
+      // survives reconnects. Apps before 0.2.26 never send it (the field stays absent = online).
+      // Friends see an ordinary go-offline / come-online; nobody is told the person is invisible.
+      'presence:set': H(function ({ ws, me, d }) {
+        if (typeof d.invisible !== 'boolean') return { ok: false, error: 'Status inválido' };
+        const inv = d.invisible;
+        if (!!me.invisible === inv) return { ok: true, invisible: inv };
+        // Flipping back and forth would ping every friend with online/offline: 10 a minute at most.
+        const k = 'inv:' + me.id, c = this.limGet(k);
+        if (c && c.n >= 10) return { ok: false, error: 'Trocou de status demais. Espera um minuto.' };
+        this.limSet(k, (c?.n || 0) + 1, c?.until || Date.now() + 60_000);
+        if (inv) me.invisible = true; else delete me.invisible;
+        this.store('user', me);
+        if (this.isOnline(me.id)) this.toUsers([...this.relatedIds(me.id)].filter((i) => i !== me.id), 'presence', { userId: me.id, online: !inv });
+        // The account's other PCs update their own menu and avatar.
+        this.toUsers([me.id], 'me:invisible', { invisible: inv }, ws);
+        return { ok: true, invisible: inv };
       }),
 
       // ----- guilds -----
@@ -1221,8 +1370,8 @@ export class Hub extends DurableObject {
           g.members.push(me.id); this.store('guild', g);
           this.toUsers(g.members, 'guild:member', { guildId: g.id, user: this.publicUser(me), joined: true });
           // Presence and calls are only shared inside bandos: catch both sides up now.
-          this.toUsers(g.members, 'presence', { userId: me.id, online: true });
-          for (const m of g.members) if (m !== me.id && this.isOnline(m)) this.toUsers([me.id], 'presence', { userId: m, online: true });
+          this.presenceTo(g.members, me.id, true);
+          for (const m of g.members) if (m !== me.id && this.seenOnline(m, me.id)) this.toUsers([me.id], 'presence', { userId: m, online: true });
           for (const ch of g.channels) if (ch.type === 'voice') { const p = this.voiceList(ch.id); if (p.length) this.toUsers([me.id], 'voice:update', { roomId: ch.id, participants: p }); }
         }
         return { ok: true, guild: g, users: g.members.map((m) => this.publicUser(this.users[m])) };
@@ -1370,8 +1519,8 @@ export class Hub extends DurableObject {
           dm = { id: newId(), members: [me.id, d.userId], created: Date.now() };
           this.dms[dm.id] = dm; this.store('dm', dm);
           this.toUsers([d.userId], 'dm:new', { dm, user: this.publicUser(me) });
-          this.toUsers([d.userId], 'presence', { userId: me.id, online: true });
-          if (this.isOnline(d.userId)) this.toUsers([me.id], 'presence', { userId: d.userId, online: true });
+          this.presenceTo([d.userId], me.id, true);
+          if (this.seenOnline(d.userId, me.id)) this.toUsers([me.id], 'presence', { userId: d.userId, online: true });
         }
         return { ok: true, dm };
       }),
@@ -1448,6 +1597,9 @@ export class Hub extends DurableObject {
 
       typing: H(function ({ ws, me, d }) {
         if (!this.access(me.id, d.channelId)) return;
+        // Invisible: no "digitando…" (the app doesn't send it either; this covers older apps on
+        // the same account).
+        if (!typingShown(me)) return;
         this.toUsers(this.audience(d.channelId), 'typing', { channelId: d.channelId, userId: me.id }, ws);
       }),
 
@@ -1480,7 +1632,7 @@ export class Hub extends DurableObject {
           const other = a.dm.members.find((m) => m !== me.id);
           this.toUsers([other], 'call:ring', { roomId: d.roomId, from: this.publicUser(me) });
         }
-        return { ok: true, peers: existing };
+        return { ok: true, peers: existing, sfuBrake: this.brakeCheck().level };
       }),
 
       'voice:leave': H(function ({ ws, att }) {
@@ -1505,6 +1657,59 @@ export class Hub extends DurableObject {
         this.broadcastVoice(v.roomId);
       }),
 
+      // Bytes this app received from Cloudflare since its last report (SFU pulls + TURN-relayed links),
+      // summed per month for the usage brake (client estimate). Per month only, nobody's own numbers.
+      // At most one counted report a minute per account (an account is in one call at a time), and the
+      // ceilings of estAdd (usage.js EST): per count (the rest is not taken, 'took', and stays pending
+      // in the app), per account per UTC day and server-wide per UTC day (above those it is dropped:
+      // 'counted' says what went in). A client can only ADD (never lower) the estimate, and with the
+      // ceilings one modified client can't shut the SFU/TURN for everyone in a few hours (brakeOf also
+      // only lets the estimate add to a fresh Cloudflare reading the part since it).
+      'sfu:usage': H(function ({ att, me, d }) {
+        if (!att.voice) return { ok: false };
+        const b = Math.floor(+d.b);
+        if (!Number.isFinite(b) || b <= 0) return { ok: true, took: 0, counted: 0 };
+        const now = Date.now();
+        const last = (this.usageAt ||= new Map()).get(me.id) || 0;
+        if (now - last < 50_000) return { ok: false, error: 'cedo' };
+        this.usageAt.set(me.id, now);
+        const month = monthOf(now), day = Math.floor(now / 86400000);
+        const cur = this.kvJson('usage:est');
+        const sameMonth = cur?.month === month;
+        const totalToday = sameMonth && cur.day === day ? +cur.dayBytes || 0 : 0;
+        const acct = this.limGet('use:' + me.id); // this account's bytes counted today (UTC)
+        const { take, counted } = estAdd({ b, accountToday: acct?.n || 0, totalToday });
+        if (counted > 0) {
+          this.limSet('use:' + me.id, (acct?.n || 0) + counted, acct?.until || (day + 1) * 86400000);
+          this.sql.exec('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', 'usage:est', JSON.stringify({ month, bytes: (sameMonth ? +cur.bytes || 0 : 0) + counted, day, dayBytes: totalToday + counted }));
+        }
+        const before = this.brakeMemo?.b?.level;
+        const after = this.brakeCheck(counted > 0).level;
+        return { ok: true, took: take, counted, sfuBrake: after, changed: before !== after };
+      }),
+
+      // A call report from the app (see app.js callReport): numbers only, no audio, image or text.
+      'call:report': H(function ({ me, d }) {
+        const trig = REPORT_TRIGGERS.includes(d.trigger) ? d.trigger : null;
+        if (!trig || !d.data || typeof d.data !== 'object') return { ok: false, error: 'Relatório inválido' };
+        let raw;
+        try { raw = stripIps(JSON.stringify(d.data)); } catch { return { ok: false, error: 'Relatório inválido' }; }
+        if (raw.length > REPORT_MAX) return { ok: false, error: 'Relatório grande demais' };
+        const now = Date.now();
+        // Per account: one every 10 s, 20 a day (a stuck loop in an app must not fill the table).
+        const last = (this.reportAt ||= new Map()).get(me.id) || 0;
+        if (now - last < 10_000) return { ok: false, error: 'Calma, relatório enviado agora há pouco' };
+        const day = Math.floor(now / 86400000);
+        const c = this.limGet('rep:' + me.id);
+        if (c && c.n >= REPORT_DAY) return { ok: false, error: 'Limite de relatórios de hoje atingido' };
+        this.limSet('rep:' + me.id, (c?.n || 0) + 1, c?.until || (day + 1) * 86400000);
+        this.reportAt.set(me.id, now);
+        const id = newId();
+        this.sql.exec('INSERT INTO reports (id, ts, user_id, trig, data) VALUES (?, ?, ?, ?, ?)', id, now, me.id, trig, raw);
+        this.purgeReports();
+        return { ok: true, id };
+      }),
+
       // "Chamar a galera": notify the bando's online members who aren't in this room.
       'voice:summon': H(function ({ ws, att, me }) {
         const roomId = att.voice?.roomId;
@@ -1518,7 +1723,9 @@ export class Hub extends DurableObject {
         const inside = new Set(this.voiceList(roomId).map((p) => p.userId));
         const targets = a.guild.members.filter((m) => !inside.has(m) && this.isOnline(m));
         this.toUsers(targets, 'voice:summon', { roomId, room: a.channel.name, guildId: a.guild.id, guild: a.guild.name, from: this.publicUser(me) });
-        return { ok: true, n: targets.length };
+        // Invisible friends get the call too (they use the app normally), but the count shown to the
+        // caller only has the ones the caller can see online: n must not give them away.
+        return { ok: true, n: targets.filter((m) => this.seenOnline(m, me.id)).length };
       }),
 
       'call:decline': H(function ({ me, d }) {

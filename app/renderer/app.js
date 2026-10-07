@@ -83,6 +83,8 @@ const P = {
   eyeOff: '<path d="M9.9 4.2A10 10 0 0 1 12 4c6.5 0 10 8 10 8a17 17 0 0 1-2.2 3.2M6.6 6.6A17 17 0 0 0 2 12s3.5 8 10 8a10 10 0 0 0 5.4-1.6M14.1 14.1a3 3 0 1 1-4.2-4.2M2 2l20 20"/>',
   bellOff: '<path d="M8.7 3A6 6 0 0 1 18 8c0 2.6.5 4.5 1.2 5.9M17 17H3s3-2 3-9c0-.6.1-1.2.3-1.8"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0M2 2l20 20"/>',
   bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
+  flag: '<path d="M5 22V4"/><path d="M5 4h12l-2.5 4.5L17 13H5"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
   grid: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
 };
 const icon = (n) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${P[n]}</svg>`;
@@ -331,7 +333,9 @@ function menu(x, y, items) {
     }
     const b = document.createElement('button');
     b.className = it.danger ? 'danger' : '';
-    b.innerHTML = (it.icon ? icon(it.icon) : '') + esc(it.label);
+    b.innerHTML = (it.icon ? icon(it.icon) : '') + esc(it.label) + (it.checked ? `<span class="menu-check">${icon('check')}</span>` : '');
+    // A choice among options (status): screen readers hear which one is on.
+    if (typeof it.checked === 'boolean') { b.setAttribute('role', 'menuitemradio'); b.setAttribute('aria-checked', String(it.checked)); }
     b.onclick = () => { closeMenu(); it.run(); };
     menuEl.append(b);
   }
@@ -354,7 +358,27 @@ document.addEventListener('keydown', (e) => {
 const user = (id) => S.users.get(id) || { id, name: 'Alguém', color: '#5B6270' };
 function avatar(u, { dot = false, sid = null, cls = '' } = {}) {
   const inner = u?.avatar ? `<img src="${esc(S.server + u.avatar)}" alt="" loading="lazy">` : esc(initials(u?.name));
-  return `<div class="avatar ${cls}" style="background:${u?.avatar ? 'transparent' : esc(u?.color || '#5B6270')}" ${sid ? `data-sid="${esc(sid)}"` : ''}>${inner}${dot ? `<i class="dot ${S.online.has(u.id) ? 'on' : ''}"></i>` : ''}</div>`;
+  return `<div class="avatar ${cls}" style="background:${u?.avatar ? 'transparent' : esc(u?.color || '#5B6270')}" ${sid ? `data-sid="${esc(sid)}"` : ''}>${inner}${dot ? `<i class="dot ${dotClass(u)}"></i>` : ''}</div>`;
+}
+// Invisible mode: only I see my own "invisível" ring; friends just see me offline (the server never
+// tells them, see web/src/privacy.js).
+const meInvisible = () => !!S.me?.invisible;
+const dotClass = (u) => (u?.id === S.me?.id && meInvisible() ? 'inv' : S.online.has(u?.id) ? 'on' : '');
+async function setInvisible(on) {
+  if (meInvisible() === on) return;
+  const r = await net.request('presence:set', { invisible: on });
+  if (!r?.ok) return toast(r?.error === 'evento desconhecido' ? 'O servidor ainda não tem o modo invisível' : r?.error || 'Não deu pra trocar o status', true);
+  S.me.invisible = !!r.invisible;
+  mark('user', 'members', 'sidebar', 'main');
+  toast(on ? 'Você tá invisível: a galera te vê offline' : 'Você tá online de novo');
+}
+function statusMenu(x, y) {
+  menu(x, y, [
+    { label: 'Online', icon: 'eye', checked: !meInvisible(), run: () => setInvisible(false) },
+    { label: 'Invisível (aparece offline)', icon: 'eyeOff', checked: meInvisible(), run: () => setInvisible(true) },
+    '-',
+    { label: 'Editar perfil', icon: 'gear', run: () => openSettings('conta') },
+  ]);
 }
 // Roles: owner 3 > admin 2 > mod 1 > member 0 (same rule as the server).
 const rank = (g, uid) => (!g ? -1 : g.ownerId === uid ? 3 : ({ admin: 2, mod: 1 }[g.roles?.[uid]] || 0));
@@ -501,8 +525,14 @@ net.on('presence', ({ userId, online }) => {
 net.on('user:update', (u) => {
   if (!S.users.has(u.id)) return;
   S.users.set(u.id, u);
-  if (u.id === S.me.id) S.me = u;
+  // The public profile never carries my private choices (invisible): keep them.
+  if (u.id === S.me.id) S.me = { ...u, invisible: S.me.invisible };
   mark('sidebar', 'members', 'user', 'main');
+});
+// Invisible turned on/off on another of my PCs.
+net.on('me:invisible', ({ invisible } = {}) => {
+  S.me.invisible = !!invisible;
+  mark('user', 'members', 'sidebar', 'main');
 });
 net.on('guild:update', (g) => {
   S.guilds.set(g.id, g);
@@ -1113,7 +1143,7 @@ function renderVoicePanel() {
   el.innerHTML = `
     <div class="vp-top">
       <div style="min-width:0">
-        <div class="vp-status">Voz conectada ${S.ping != null ? `<small>${S.ping} ms</small>` : ''}</div>
+        <div class="vp-status" data-vpstatus title="Problema na call? Clique pra mandar um relatório">Voz conectada ${S.ping != null ? `<small>${S.ping} ms</small>` : ''}</div>
         <div class="vp-room" data-goto>${esc(r.title)} / ${esc(r.sub)}</div>
       </div>
       ${guildOfChannel(engine.roomId) ? `<button class="icon-btn" data-summon title="Chamar a galera: avisa quem está online e fora da call">${icon('bell')}</button>` : ''}
@@ -1127,6 +1157,7 @@ function renderVoicePanel() {
       ${guildOfChannel(engine.roomId) ? `<button class="btn" data-board title="Sons do bando (efeitos sonoros pra call)">${icon('board')}Sons</button>` : ''}
     </div>`;
   $('[data-goto]', el).onclick = () => go(r.g, r.c);
+  $('[data-vpstatus]', el).onclick = (e) => menu(e.clientX, e.clientY, [{ label: 'Reportar problema na call', icon: 'flag', run: reportProblem }]);
   $('[data-leave]', el).onclick = leaveVoice;
   const summon = $('[data-summon]', el);
   if (summon) summon.onclick = summonFriends;
@@ -1141,7 +1172,7 @@ function renderUserPanel() {
   const el = $('#user-panel');
   el.innerHTML = `
     ${avatar(S.me, { dot: true, sid: engine.roomId ? 'me' : null })}
-    <div class="who"><b>${esc(S.me.name)}</b><small>@${esc(S.me.username || '')}</small></div>
+    <div class="who" role="button" tabindex="0" title="Seu status: online ou invisível"><b>${esc(S.me.name)}</b><small>${meInvisible() ? '<span class="inv-tag">Invisível</span> · ' : ''}@${esc(S.me.username || '')}</small></div>
     <button class="icon-btn ${engine.muted ? 'on' : ''}" data-mute title="${engine.muted ? 'Desmutar' : 'Mutar'} (Ctrl+Shift+M)">${icon(engine.muted ? 'micOff' : 'mic')}</button>
     <button class="icon-btn ${engine.deafened ? 'on' : ''}" data-deaf title="${engine.deafened ? 'Voltar a ouvir' : 'Ensurdecer'} (Ctrl+Shift+D)">${icon(engine.deafened ? 'headOff' : 'head')}</button>
     <button class="icon-btn" data-settings title="Configurações">${icon('gear')}</button>`;
@@ -1150,8 +1181,12 @@ function renderUserPanel() {
   const av = $('.avatar', el);
   av.style.cursor = 'pointer'; av.title = 'Seu perfil (foto, nome, cor)';
   av.onclick = () => openSettings('conta');
-  $('.who', el).style.cursor = 'pointer';
-  $('.who', el).onclick = () => openSettings('conta');
+  // Name/username opens the status choice (Online / Invisível); the avatar still opens the profile.
+  const who = $('.who', el);
+  who.style.cursor = 'pointer';
+  // menu() keeps it inside the window, so at the bottom it opens upward over the panel.
+  who.onclick = (e) => statusMenu(e.clientX, e.clientY);
+  who.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); const r = who.getBoundingClientRect(); statusMenu(r.left, r.top); } };
   $('[data-settings]', el).onclick = () => openSettings();
 }
 
@@ -1466,7 +1501,8 @@ function mountChat(main, channelId, ctx) {
   ta.addEventListener('input', () => {
     grow();
     updateCmdPop(ta);
-    if (ta.value && Date.now() - lastTyping > 3000) { lastTyping = Date.now(); net.emit('typing', { channelId }); }
+    // Invisible: no "digitando…" (the server drops it too).
+    if (ta.value && !meInvisible() && Date.now() - lastTyping > 3000) { lastTyping = Date.now(); net.emit('typing', { channelId }); }
   });
   ta.addEventListener('keydown', (e) => {
     if (cmdPopKey(e, ta)) return;
@@ -2526,6 +2562,7 @@ setInterval(async () => {
     if (!stall) { w.since = now; continue; }
     if (now - w.since < 10000 || w.tries > 2) continue;
     w.since = now;
+    if (w.tries === 0) sendCallReport('live-freeze', { uid: sharer.userId, via: 'p2p' });
     if (w.tries++ < 2) {
       engine.setWatching(id, false);
       setTimeout(() => { if (S.watching.has(id) && S.watchVia.get(id) === 'p2p') engine.setWatching(id, true); }, 800);
@@ -2534,6 +2571,81 @@ setInterval(async () => {
     }
   }
 }, 2000);
+// ---------- call report ("Reportar problema" + automatic when something breaks) ----------
+// The call's technical numbers (engine.callReport: per connection its state, ICE pair TYPE and RTT,
+// and per stream codec, bitrate, loss, jitter, fps, frames, limitation; never audio, images, text or
+// addresses) go to the server for the owner's panel, kept 30 days. Sent when a friend goes unheard,
+// a watched live freezes, the SFU falls back, a direct link fails, or on "Reportar problema".
+// Automatic ones at most 1 per 2 min; all of them at most 20 a day on this PC (the server has its own cap).
+// Automatic ones stop at 15 a day so a bad night never uses up the last "Reportar problema" clicks.
+const REPORT = { autoGapMs: 120_000, manualGapMs: 30_000, perDay: 20, autoPerDay: 15, maxChars: 15_000 };
+// The server refuses a report over 16 KB: a big call (many links, many streams) is trimmed first,
+// keeping what explains most (the inbound streams), then fewer connections.
+function trimReport(data) {
+  const size = () => JSON.stringify(data).length;
+  if (size() <= REPORT.maxChars) return data;
+  for (const p of data.peers || []) { if (p.out) p.out = p.out.slice(0, 2); if (p.in) p.in = p.in.slice(0, 4); }
+  while (size() > REPORT.maxChars && data.peers?.length > 1) data.peers.pop();
+  data.trimmed = true;
+  return data;
+}
+let reportBusy = false;
+function reportBudget() {
+  const day = new Date().toISOString().slice(0, 10), r = LS.get('reports', null);
+  return r && r.day === day ? r : { day, n: 0, autoAt: 0, manualAt: 0 };
+}
+async function sendCallReport(trigger, info = {}) {
+  if (!engine.roomId || !net.connected || reportBusy) return { ok: false, why: 'busy' };
+  const b = reportBudget(), now = Date.now(), manual = trigger === 'manual';
+  if (b.n >= REPORT.perDay || (!manual && b.n >= REPORT.autoPerDay)) return { ok: false, why: 'day' };
+  if (now - ((manual ? b.manualAt : b.autoAt) || 0) < (manual ? REPORT.manualGapMs : REPORT.autoGapMs)) return { ok: false, why: 'soon' };
+  // Taken on the attempt: an old server that doesn't know reports must not be asked every time.
+  if (manual) b.manualAt = now; else b.autoAt = now;
+  LS.set('reports', b);
+  reportBusy = true;
+  try {
+    const data = await engine.callReport();
+    data.ver = window.bando.version;
+    data.os = window.bando.platform;
+    const why = {};
+    for (const [k, v] of Object.entries(info || {})) if (['uid', 'via', 'state', 'reason', 'rebuild'].includes(k) && v != null) why[k] = typeof v === 'string' ? v.slice(0, 60) : v;
+    data.why = why;
+    const r = await net.request('call:report', { trigger, data: trimReport(data) });
+    if (r?.ok) { b.n++; LS.set('reports', b); }
+    return r || { ok: false };
+  } catch (e) {
+    console.warn('call report', e);
+    return { ok: false, why: 'erro' };
+  } finally { reportBusy = false; }
+}
+async function reportProblem() {
+  toast('Juntando os números da call…');
+  const r = await sendCallReport('manual');
+  if (r.ok) return toast('Relatório enviado. Valeu, isso ajuda a achar o problema.');
+  const msg = { day: 'Já foram 20 relatórios hoje. Amanhã libera.', soon: 'Você mandou um agora há pouco. Espera uns segundos.', busy: 'Já tem um relatório saindo.' }[r.why];
+  toast(msg || (r.error === 'evento desconhecido' ? 'O servidor ainda não tem essa função' : r.error) || 'Não deu pra mandar o relatório', true);
+}
+engine.addEventListener('sfufail', (e) => sendCallReport('sfu-fallback', { reason: e.detail?.reason }));
+engine.addEventListener('linkfail', (e) => sendCallReport('link-fail', { uid: e.detail?.userId, state: e.detail?.state, rebuild: e.detail?.rebuild }));
+// "Unheard": a friend in the room with the mic on (not muted by themselves or a moderator) whose
+// voice packets stopped arriving for 8 s on the path that plays them. Once per silence per friend;
+// friends who joined less than 15 s ago (links still coming up) are left alone.
+const heardBy = new Map(); // userId -> { packets, since, done, seen }
+setInterval(async () => {
+  if (!engine.roomId) { heardBy.clear(); return; }
+  const list = await engine.audioIn().catch(() => []);
+  const room = S.voice[engine.roomId] || [], now = Date.now();
+  for (const x of list) {
+    const p = room.find((q) => q.userId === x.userId && q.socketId !== net.id);
+    let u = heardBy.get(x.userId);
+    if (!u) { heardBy.set(x.userId, (u = { packets: null, since: now, done: false, seen: now })); }
+    if (!p || p.muted || p.serverMuted || x.packets == null || now - u.seen < 15000) { u.packets = x.packets; u.since = now; continue; }
+    if (x.packets !== u.packets) { u.packets = x.packets; u.since = now; u.done = false; continue; }
+    if (!u.done && now - u.since >= 8000) { u.done = true; sendCallReport('unheard', { uid: x.userId, via: x.via, state: x.state }); }
+  }
+  for (const id of [...heardBy.keys()]) if (!list.some((x) => x.userId === id)) heardBy.delete(id);
+}, 4000);
+
 // Inside an SFU call there is no direct link to fall back to: retry once, and if the sharer still
 // advertises the live after that, it counts as an SFU failure (the call goes back to P2P).
 function pullSfu(sharer, streamId, retried = false) {
@@ -3009,7 +3121,7 @@ function renderMembers() {
   const on = members.filter((u) => S.online.has(u.id));
   const off = members.filter((u) => !S.online.has(u.id));
   const row = (u) => `<button class="member ${S.online.has(u.id) ? '' : 'off'}" data-m="${u.id}">${avatar(u, { dot: true })}
-    <span class="who"><b>${esc(u.name)}${ROLE[rank(g, u.id)] ? `<span class="role-badge ${ROLE[rank(g, u.id)].cls}" title="${ROLE[rank(g, u.id)].name}">${icon(ROLE[rank(g, u.id)].icon)}</span>` : ''}</b>${whereIs(g, u.id) || (u.status ? `<small>${esc(u.status)}</small>` : g.voiceBans?.[u.id] ? '<small>banido das calls</small>' : '')}</span></button>`;
+    <span class="who"><b>${esc(u.name)}${ROLE[rank(g, u.id)] ? `<span class="role-badge ${ROLE[rank(g, u.id)].cls}" title="${ROLE[rank(g, u.id)].name}">${icon(ROLE[rank(g, u.id)].icon)}</span>` : ''}</b>${whereIs(g, u.id) || (u.id === S.me.id && meInvisible() ? '<small class="inv-tag">Invisível</small>' : u.status ? `<small>${esc(u.status)}</small>` : g.voiceBans?.[u.id] ? '<small>banido das calls</small>' : '')}</span></button>`;
   el.innerHTML = `<span class="label">Galera on · ${on.length}</span>${on.map(row).join('')}${off.length ? `<span class="label">Fora · ${off.length}</span>${off.map(row).join('')}` : ''}`;
   $$('[data-m]', el).forEach((b) => {
     b.onclick = (e) => memberMenu(b.dataset.m, e.clientX, e.clientY);
@@ -3019,7 +3131,7 @@ function renderMembers() {
 
 function memberMenu(userId, x, y) {
   if (!userId) return;
-  if (userId === S.me.id) return menu(x, y, [{ label: 'Editar perfil', icon: 'gear', run: () => openSettings('conta') }]);
+  if (userId === S.me.id) return statusMenu(x, y);
   const u = user(userId);
   const g = S.view.g !== 'home' ? S.guilds.get(S.view.g) : null;
   const inMyCall = engine.roomId && (S.voice[engine.roomId] || []).some((p) => p.userId === userId);

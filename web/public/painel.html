@@ -71,6 +71,41 @@
     #login { max-width: 420px; margin: 64px auto; }
     #login .card { display: flex; flex-direction: column; gap: 12px; }
     .err { color: var(--critical); min-height: 20px; font-size: 15px; }
+    /* Usage brake */
+    .brake { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: 16px 24px; align-items: start; }
+    .brake-state { display: flex; gap: 12px; align-items: flex-start; }
+    .brake-state .ico { width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center; flex: none; }
+    .brake-state .ico svg { width: 22px; height: 22px; }
+    .brake-state b { display: block; font-size: 24px; font-weight: 800; line-height: 1.15; }
+    .brake-state p { margin: 4px 0 0; color: var(--muted); }
+    .ticks { position: relative; height: 10px; }
+    .ticks .track { position: absolute; inset: 0; }
+    .tick { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--text); opacity: 0.55; border-radius: 1px; }
+    .ticks + .proj { margin-top: 8px; }
+    .src { margin-top: 10px; font-size: 15px; color: var(--muted); }
+    .src b { color: var(--text); font-size: 15px; display: inline; }
+    @media (max-width: 720px) { .brake { grid-template-columns: 1fr; } }
+    /* Call reports */
+    .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+    .chip { height: 32px; padding: 0 12px; border-radius: 16px; font-size: 15px; border: 1px solid var(--line); background: var(--panel); color: var(--muted); }
+    .chip:hover { color: var(--text); background: var(--raised); }
+    .chip[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+    .reports { display: flex; flex-direction: column; gap: 8px; }
+    .rep { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+    .rep-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+    .rep-head time { color: var(--muted); font-size: 15px; font-variant-numeric: tabular-nums; }
+    .rep-head .who { font-weight: 700; }
+    .tag { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; padding: 3px 8px; border-radius: 6px; background: var(--raised); color: var(--muted); }
+    .tag svg { width: 12px; height: 12px; }
+    .tag.t-warn { color: var(--warning); }
+    .tag.t-crit { color: var(--critical); }
+    .tag.t-info { color: var(--accent); }
+    .rep-sum { margin: 6px 0 0; }
+    .rep details { margin-top: 8px; padding: 0; border: 0; background: none; }
+    .rep summary { font-size: 15px; color: var(--muted); }
+    .rep summary:hover { color: var(--text); }
+    .rep pre { margin: 8px 0 0; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 12px; overflow: auto; max-height: 360px; font: 600 13px/1.45 ui-monospace, Consolas, monospace; color: var(--text); white-space: pre; }
+    .empty { background: var(--panel); border: 1px dashed var(--line); border-radius: 10px; padding: 20px 16px; color: var(--muted); }
     @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
   </style>
 </head>
@@ -110,9 +145,18 @@
         </ol>
       </details>
 
+      <h2>Freio do servidor de voz</h2>
+      <p class="sub">Calls de 3+ pessoas passam pelo servidor de voz da Cloudflare, que dá 1 TB grátis por mês. O freio segura antes de cobrar.</p>
+      <div class="card brake" id="brake"></div>
+
       <h2>Bando agora</h2>
       <p class="sub">Atualiza a cada minuto enquanto a página está aberta.</p>
       <div class="tiles" id="tiles"></div>
+
+      <h2>Relatórios de call</h2>
+      <p class="sub">Números técnicos que os apps mandam quando alguém para de ser ouvido, uma live trava, uma conexão cai ou alguém clica em "Reportar problema". Sem áudio nem imagem. Somem sozinhos em 30 dias.</p>
+      <div class="chips" id="repFilter" role="group" aria-label="Filtrar por motivo"></div>
+      <div class="reports" id="reports"></div>
 
       <h2>Detalhe</h2>
       <div class="grid">
@@ -137,8 +181,8 @@
     const STATE = { good: 'Tranquilo', warning: 'Atenção', critical: 'Perto do limite' };
     const level = (pct) => (pct >= 85 ? 'critical' : pct >= 60 ? 'warning' : 'good');
 
-    async function api(op) {
-      const r = await fetch('/api/admin', { method: 'POST', headers: { 'x-release-key': getKey(), 'content-type': 'application/json' }, body: JSON.stringify({ op }) });
+    async function api(op, extra = {}) {
+      const r = await fetch('/api/admin', { method: 'POST', headers: { 'x-release-key': getKey(), 'content-type': 'application/json' }, body: JSON.stringify({ ...extra, op }) });
       if (r.status === 403) throw Object.assign(new Error('Chave errada'), { auth: true });
       return r.json();
     }
@@ -180,6 +224,106 @@
       $('buckets').innerHTML = Object.entries(det.buckets || {}).map(([n, b]) => `<tr><td>${n}</td><td>${bytes(b.bytes)} · ${fmt(b.objects)} arquivos</td></tr>`).join('') || '<tr><td class="muted">sem leitura</td><td></td></tr>';
     }
 
+    const esc = (x) => String(x ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+    // ---------- usage brake (server: brakeOf in web/src/usage.js) ----------
+    const BRAKE = {
+      on: ['good', 'Normal', 'Calls de 3+ pelo servidor de voz, live na qualidade cheia.'],
+      capped: ['warning', 'Live limitada', 'Passou de 80% do 1 TB: a live fica em 720p30 e mais leve até o mês virar.'],
+      off: ['critical', 'Servidor de voz desligado', 'Passou de 95% do 1 TB: toda call voltou pro modo direto até o mês virar.'],
+    };
+    const SOURCE = {
+      reading: 'leitura da Cloudflare',
+      'reading+estimate': 'leitura da Cloudflare + o que os apps contaram depois dela',
+      estimate: 'estimativa dos apps',
+      memory: 'o maior valor já visto este mês (o uso só cresce; leitura mais baixa não solta o freio)',
+      none: 'nada ainda (sem leitura e sem estimativa este mês)',
+    };
+    function brake(b) {
+      if (!b) { $('brake').innerHTML = '<div class="muted">O servidor ainda não tem o freio (versão antiga).</div>'; return; }
+      const [lv, label, base] = BRAKE[b.level] || BRAKE.on;
+      // 98%+: TURN credentials stop too (usage.js BRAKE.relayOffPct).
+      const text = b.relayOff ? base + ' Passou de 98%: o relay (TURN) também parou, então quem tem internet que bloqueia conexão direta pode não conseguir entrar em call.' : base;
+      const ago = (iso) => { const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000); return m < 1 ? 'agora' : m < 120 ? `há ${m} min` : `há ${Math.round(m / 60)} h`; };
+      const reading = b.readingGB != null ? `Leitura: <b>${fmt(b.readingGB, 1)} GB</b> (${ago(b.readingAt)})${b.stale ? ' · velha, vale como piso' : ''}` : 'Sem leitura da Cloudflare este mês';
+      $('brake').innerHTML = `
+        <div class="brake-state">
+          <div class="ico" style="color:var(--${lv});background:color-mix(in srgb, var(--${lv}) 14%, var(--raised))">${ICON[lv]}</div>
+          <div><b style="color:var(--${lv})">${label}</b><p>${text}</p></div>
+        </div>
+        <div>
+          <div class="meter-head"><span class="label">Usado no mês (${esc(b.month)})</span><span class="muted small">vira dia 1, 0h UTC (21h da véspera)</span></div>
+          <div class="value">${fmt(b.gb, b.gb < 10 ? 2 : 1)} GB <small>de ${fmt(b.maxGB)} GB · ${fmt(b.pct, b.pct < 10 ? 1 : 0)}%</small></div>
+          <div class="ticks" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(b.pct)}" aria-label="Tráfego do servidor de voz no mês">
+            <div class="track"><div class="fill" style="width:${Math.min(100, b.pct)}%;background:var(--${lv})"></div></div>
+            <div class="tick" style="left:80%"></div><div class="tick" style="left:95%"></div>
+          </div>
+          <div class="proj">Os risquinhos: em 80% a live fica limitada, em 95% o servidor de voz desliga. Em 98% o relay (TURN) também para.</div>
+          <div class="src">Quem decidiu: <b>${SOURCE[b.source] || esc(b.source)}</b><br>${reading} · estimativa dos apps: <b>${fmt(b.estimateGB, 2)} GB</b></div>
+        </div>`;
+      if (b.level !== 'on') {
+        const crit = b.level === 'off';
+        $('banner').insertAdjacentHTML('afterbegin', `<div class="banner ${crit ? 'crit' : 'warn'}">${ICON[crit ? 'critical' : 'warning']}<div><b>Freio ${crit ? 'puxado' : 'meio puxado'}:</b> ${text} Volta ao normal sozinho quando o mês virar (dia 1, 0h UTC, 21h da véspera aqui).</div></div>`);
+      }
+    }
+
+    // ---------- call reports ----------
+    const TRIG = {
+      manual: ['Reportado', 't-info', 'flag'], unheard: ['Sem áudio', 't-crit', 'mic'], 'live-freeze': ['Live travou', 't-warn', 'screen'],
+      'sfu-fallback': ['Servidor caiu', 't-warn', 'swap'], 'link-fail': ['Conexão caiu', 't-crit', 'plug'],
+    };
+    const TICON = {
+      flag: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 22V4"/><path d="M5 4h12l-2.5 4.5L17 13H5"/></svg>',
+      mic: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4"/><path d="M3 3l18 18"/></svg>',
+      screen: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>',
+      swap: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3l4 4-4 4"/><path d="M3 7h18"/><path d="M7 21l-4-4 4-4"/><path d="M21 17H3"/></svg>',
+      plug: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M9 2v6M15 2v6M6 8h12v4a6 6 0 0 1-12 0z"/><path d="M12 18v4"/></svg>',
+    };
+    const MODE = { p2p: 'Direto', sfu: 'Servidor' };
+    let repTrig = '';
+    const openReps = new Set();
+    const path = (pair, via) => (via && via.startsWith('sfu') ? 'pelo servidor de voz' : !pair ? 'sem conexão' : pair.relay ? 'via relay (TURN)' : 'direto');
+    function summary(r) {
+      const d = r.data || {}, why = d.why || {}, who = r.user.name || r.user.username || '?';
+      const name = (uid) => r.names?.[uid] || (uid ? 'alguém' : '');
+      const peers = d.peers || [];
+      // Every inbound stream, with the friend it comes from (a P2P link's own uid, or the SFU label).
+      const ins = peers.flatMap((p) => (p.in || []).map((s) => ({ ...s, uid: s.uid || p.uid, pair: p.pair, via: p.via })));
+      const pick = (kind, what, uid) => ins.filter((s) => s.kind === kind && (!what || s.what === what || !s.what) && (!uid || s.uid === uid)).sort((a, b) => (b.lossPct || 0) - (a.lossPct || 0))[0];
+      const loss = (s) => (s && s.lossPct != null ? `pacotes perdidos ${fmt(s.lossPct, s.lossPct < 10 ? 1 : 0)}%` : '');
+      const rtt = (s) => (s?.pair?.rtt != null ? `atraso ${fmt(s.pair.rtt)} ms` : '');
+      const join = (...xs) => xs.filter(Boolean).join(', ');
+      let main = '';
+      if (r.trigger === 'unheard') { const s = pick('audio', 'mic', why.uid); main = join(`áudio parou de chegar d${name(why.uid) ? 'e ' + name(why.uid) : 'e alguém'}`, loss(s), rtt(s), path(s?.pair, s?.via || why.via)); }
+      else if (r.trigger === 'live-freeze') { const s = pick('video', 'live', why.uid); main = join(`live de ${name(why.uid) || 'alguém'} travou`, s?.fps != null ? `${fmt(s.fps)} fps` : '', loss(s), path(s?.pair, s?.via)); }
+      else if (r.trigger === 'sfu-fallback') main = join(`servidor de voz falhou${why.reason ? ` (${why.reason})` : ''}, call voltou pro direto`);
+      else if (r.trigger === 'link-fail') { const p = peers.find((x) => x.uid === why.uid); main = join(`conexão com ${name(why.uid) || 'alguém'} caiu${why.state ? ` (${why.state})` : ''}`, p?.pair ? path(p.pair, p.via) : ''); }
+      else { const s = pick('audio', null, null); main = join('reportou problema', s && s.lossPct ? `pior áudio: ${name(s.uid) || 'alguém'}, ${loss(s)}` : '', rtt(s)); }
+      return `${who}: ${main}`;
+    }
+    function reports(list) {
+      $('repFilter').innerHTML = [['', 'Todos'], ...Object.entries(TRIG).map(([k, v]) => [k, v[0]])].map(([k, l]) => `<button class="chip" data-trig="${k}" aria-pressed="${repTrig === k}">${l}</button>`).join('');
+      for (const b of $('repFilter').querySelectorAll('[data-trig]')) b.onclick = () => { repTrig = b.dataset.trig; loadReports(); };
+      if (!list) { $('reports').innerHTML = '<div class="empty">O servidor ainda não tem relatórios de call (versão antiga).</div>'; return; }
+      if (!list.length) { $('reports').innerHTML = `<div class="empty">${repTrig ? 'Nenhum relatório com esse motivo nos últimos 30 dias.' : 'Nenhum relatório nos últimos 30 dias. Calls tranquilas.'}</div>`; return; }
+      $('reports').innerHTML = list.map((r) => {
+        const [tl, tc, ti] = TRIG[r.trigger] || [r.trigger, '', 'flag'];
+        const d = r.data || {};
+        const when = new Date(r.ts).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+        return `<article class="rep">
+          <div class="rep-head"><time datetime="${new Date(r.ts).toISOString()}">${when}</time><span class="who">${esc(r.user.name)}</span>
+            <span class="tag ${tc}">${TICON[ti] || ''}${esc(tl)}</span>
+            ${d.mode ? `<span class="tag">${MODE[d.mode] || esc(d.mode)}</span>` : ''}${d.n ? `<span class="tag">${fmt(d.n)} na call</span>` : ''}${d.ver ? `<span class="tag" style="text-transform:none">v${esc(d.ver)}</span>` : ''}</div>
+          <p class="rep-sum">${esc(summary(r))}</p>
+          <details data-rep="${esc(r.id)}"${openReps.has(r.id) ? ' open' : ''}><summary>Ver os números</summary><pre>${esc(JSON.stringify(d, null, 2))}</pre></details>
+        </article>`;
+      }).join('');
+      for (const el of $('reports').querySelectorAll('details[data-rep]')) el.ontoggle = () => (el.open ? openReps.add(el.dataset.rep) : openReps.delete(el.dataset.rep));
+    }
+    async function loadReports() {
+      const r = await api('reports', { limit: 50, trigger: repTrig || undefined }).catch(() => null);
+      reports(r?.ok ? r.reports : null);
+    }
+
     function tiles(b) {
       const T = [[b.users, 'contas'], [b.online, 'online agora'], [b.inCall, 'em call'], [b.live, 'fazendo live'], [b.guilds, 'bandos'], [b.dms, 'conversas'], [b.messages, 'mensagens'], [b.sessions, 'logins ativos'], [bytes(b.dbBytes), 'banco de dados'], [bytes(b.uploadsToday), 'enviado hoje']];
       $('tiles').innerHTML = T.map(([v, l]) => `<div class="tile"><b>${typeof v === 'number' ? fmt(v) : v}</b><span>${l}</span></div>`).join('');
@@ -192,7 +336,8 @@
         const d = await api('stats');
         if (!d.ok) throw new Error('Não deu pra ler');
         $('login').hidden = true; $('main').hidden = false; $('refresh').hidden = false; $('logout').hidden = false;
-        meters(d); tiles(d.bando);
+        meters(d); brake(d.brake); tiles(d.bando);
+        await loadReports();
         $('when').textContent = 'atualizado ' + new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
       } catch (e) {
         if (e.auth) { setKey(''); showLogin('Chave errada.'); }

@@ -331,6 +331,66 @@ async function tuneSfuCam(sender) {
   } catch {}
 }
 
+// Usage brake (server, web/src/usage.js brakeOf): at 80-95% of the free 1 TB the server says
+// 'capped'. Every live is held to 720p30 (softCap; the auto ladder starts at rung 1) and the SFU leg
+// also gets a lighter bitrate, since that copy is what Cloudflare bills (one per viewer).
+const SFU_CAPPED = { bitrate: 1_500_000, floor: 500_000 };
+function sfuLivePreset(pr, brake) {
+  const c = softCap(pr);
+  return brake === 'capped' ? { ...c, bitrate: Math.min(c.bitrate, SFU_CAPPED.bitrate), floor: Math.min(c.floor, SFU_CAPPED.floor) } : c;
+}
+
+// ---------- call report (numbers only; app.js decides when and sends it) ----------
+const ms1 = (s) => (typeof s === 'number' ? Math.round(s * 1000) : undefined); // seconds -> ms
+const round1 = (x) => Math.round(x * 10) / 10;
+const clean = (o) => { for (const k of Object.keys(o)) if (o[k] === undefined || o[k] === null || o[k] === '') delete o[k]; return o; };
+// One connection's getStats, read twice 1 s apart (a, b) for bitrates. ICE: candidate TYPES and RTT
+// only, never an address or port. label: trackId -> { uid, what } for the streams we know.
+export function statsSummary(c, a, b, label = new Map()) {
+  const out = { via: c.via, uid: c.uid || undefined, state: c.pc?.connectionState, ice: c.pc?.iceConnectionState };
+  if (!b) return clean(out);
+  const A = new Map();
+  a?.forEach((s) => A.set(s.id, s));
+  const all = [];
+  b.forEach((s) => all.push(s));
+  const byId = new Map(all.map((s) => [s.id, s]));
+  const codec = (id) => { const m = byId.get(id)?.mimeType || ''; return m.split('/')[1] || undefined; };
+  let pair = null;
+  for (const s of all) if (s.type === 'transport' && s.selectedCandidatePairId) pair = byId.get(s.selectedCandidatePairId) || pair;
+  if (!pair) pair = all.find((s) => s.type === 'candidate-pair' && s.nominated && s.state === 'succeeded') || null;
+  if (pair) {
+    const lt = byId.get(pair.localCandidateId)?.candidateType, rt = byId.get(pair.remoteCandidateId)?.candidateType;
+    out.pair = clean({ local: lt, remote: rt, rtt: ms1(pair.currentRoundTripTime), relay: lt === 'relay' || rt === 'relay' });
+  }
+  const kbps = (s, key) => { const p = A.get(s.id); return p && s.timestamp > p.timestamp && s[key] >= p[key] ? Math.round(((s[key] - p[key]) * 8) / (s.timestamp - p.timestamp)) : undefined; };
+  const size = (s) => (s.frameHeight ? `${s.frameWidth}x${s.frameHeight}` : undefined);
+  out.in = []; out.out = [];
+  for (const s of all) {
+    if (s.type === 'inbound-rtp' && out.in.length < 8) {
+      const l = label.get(s.trackIdentifier) || {};
+      const lost = Math.max(0, s.packetsLost || 0), got = s.packetsReceived || 0;
+      out.in.push(clean({
+        kind: s.kind, what: l.what, uid: l.uid, codec: codec(s.codecId), kbps: kbps(s, 'bytesReceived'),
+        packets: got, lost, lossPct: got + lost ? round1((lost * 100) / (got + lost)) : 0, jitter: ms1(s.jitter),
+        fps: s.framesPerSecond, decoded: s.framesDecoded, dropped: s.framesDropped, freezes: s.freezeCount, size: size(s),
+        concealPct: s.kind === 'audio' && s.totalSamplesReceived ? round1(((s.concealedSamples || 0) * 100) / s.totalSamplesReceived) : undefined,
+      }));
+    }
+    if (s.type === 'outbound-rtp' && out.out.length < 8) {
+      const src = byId.get(s.mediaSourceId);
+      const l = (src && label.get(src.trackIdentifier)) || {};
+      const rem = all.find((r) => r.type === 'remote-inbound-rtp' && r.localId === s.id);
+      out.out.push(clean({
+        kind: s.kind, what: l.what, codec: codec(s.codecId), kbps: kbps(s, 'bytesSent'), fps: s.framesPerSecond,
+        encoded: s.framesEncoded, size: size(s), limit: s.qualityLimitationReason, encoder: s.encoderImplementation,
+        lost: rem?.packetsLost, lossPct: typeof rem?.fractionLost === 'number' ? round1(rem.fractionLost * 100) : undefined,
+        rtt: ms1(rem?.roundTripTime), jitter: ms1(rem?.jitter),
+      }));
+    }
+  }
+  return clean(out);
+}
+
 // ---------- calls with 3+ people go through the SFU ----------
 // What each client tells the room, carried in the voice-state field 'sfu' that the server already
 // stores and relays as three strings (session, video, audio), each cut at 100 chars by the server: no
@@ -434,6 +494,8 @@ export class VoiceEngine extends EventTarget {
     this.sfuPeers = new Map(); // userId -> { userId, sid, session, mic, cam, active: 'sfu'|null, since }
     this.sfuCfg = { ...SFU_CFG };
     this.sfuFault = null; // test hook: 'push' | 'silence'
+    this.sfuBrake = 'on'; // usage brake from the server: 'on' | 'capped' | 'off' (see sfuLivePreset)
+    this.usagePending = 0; // bytes received from Cloudflare not yet counted by the server
     // Every live we watch (streamId -> via). Sent as a comma-joined 'watch' so each sharer counts us.
     this.watchSet = new Map();
     this.ctx = null;
@@ -460,6 +522,8 @@ export class VoiceEngine extends EventTarget {
       if (reason === 'leave') for (const e of [...this.sfuPeers.values()]) if (e.sid === socketId) { this.#dropSfuPeer(e.userId); this.#decideMode(); }
     });
     socket.on('rtc:signal', ({ from, data }) => this.#onSignal(from, data));
+    // The server's usage brake changed (a new reading, the month turning): see setBrake.
+    socket.on('sfu:brake', ({ level } = {}) => this.setBrake(level));
   }
 
   #emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }
@@ -612,13 +676,29 @@ export class VoiceEngine extends EventTarget {
   // client that has it (the server can take it away: usage brake, tester list; a refused SFU call,
   // 503 'sfu off', falls back quietly meanwhile), after 30 min for one told 'no' (the owner can turn
   // the SFU on for everyone; it shows from the next join on, without restarting the app).
+  // The cache follows the server's credential lifetime (iceTtl, seconds; servers before 0.2.26 send
+  // none = 24 h): at most 12 h, and 15 min before the credentials run out (the usage brake hands out
+  // 2 h ones from 95%).
+  #iceCacheMs() { return Math.min(12 * 3600_000, Math.max(10 * 60_000, (this.iceTtlMs || 86400_000) - 15 * 60_000)); }
+  #iceFresh(now = Date.now()) { return !!this.iceServers && now - this.iceAt < this.#iceCacheMs(); }
+  // Fresh servers from /api/turn, every time an answer brings them (the background SFU re-ask too):
+  // after the brake's TURN cut (relay:false, STUN only) nothing keeps the old relay credentials.
+  // Open direct links get them as well, so an ICE restart or a rebuild uses them.
+  #adoptIce(r, now = Date.now()) {
+    if (!r?.iceServers?.length) return;
+    this.iceServers = r.iceServers; this.iceAt = now; this.relay = !!r.relay;
+    this.iceTtlMs = +r.iceTtl > 0 ? +r.iceTtl * 1000 : 86400_000;
+    for (const p of this.peers.values()) {
+      try { if (p.pc.connectionState !== 'closed') p.pc.setConfiguration({ ...p.pc.getConfiguration(), iceServers: this.iceServers }); } catch {}
+    }
+  }
   async #loadIce() {
     const now = Date.now();
-    if (this.iceServers && now - this.iceAt < 12 * 3600 * 1000) {
+    if (this.#iceFresh(now)) {
       if (now - (this.sfuAt || 0) >= (this.sfuAvailable ? 120000 : 1800000) && !this.sfuAsking) {
         this.sfuAsking = true;
         Promise.resolve(this.iceProvider?.())
-          .then((r) => { if (r && typeof r === 'object') { this.sfuAvailable = !!r.sfu; this.sfuAt = Date.now(); } })
+          .then((r) => { if (r && typeof r === 'object') { this.#adoptIce(r); this.sfuAvailable = !!r.sfu; this.sfuAt = Date.now(); this.#brakeFromTurn(r); } })
           .catch(() => {})
           .finally(() => { this.sfuAsking = false; });
       }
@@ -626,10 +706,65 @@ export class VoiceEngine extends EventTarget {
     }
     try {
       const r = await this.iceProvider?.();
-      if (r?.iceServers?.length) { this.iceServers = r.iceServers; this.iceAt = now; this.relay = !!r.relay; }
-      if (r && typeof r === 'object') { this.sfuAvailable = !!r.sfu; this.sfuAt = now; }
+      this.#adoptIce(r, now);
+      if (r && typeof r === 'object') { this.sfuAvailable = !!r.sfu; this.sfuAt = now; this.#brakeFromTurn(r); }
     } catch {}
   }
+  // In a call (every minute, with the usage count): servers about to expire are renewed in the
+  // background, so a long call never sits on dead credentials (or on relay ones after the cut).
+  #keepIce() {
+    if (!this.roomId || this.#iceFresh() || this.iceAsking || !this.iceProvider) return;
+    this.iceAsking = true;
+    Promise.resolve(this.iceProvider())
+      .then((r) => { if (r && typeof r === 'object') { this.#adoptIce(r); this.#brakeFromTurn(r); } })
+      .catch(() => {})
+      .finally(() => { this.iceAsking = false; });
+  }
+  // /api/turn's sfuCap ('on' | 'capped' | 'off'; servers before 0.2.26 send none = 'on'). 'off' is only
+  // noted: a call in progress is moved by 'sfu:brake' (or a 503), not by this read. 'capped' applies
+  // to P2P lives too (a link through the TURN relay is billed in the same 1 TB).
+  #brakeFromTurn(r) {
+    const lvl = ['on', 'capped', 'off'].includes(r.sfuCap) ? r.sfuCap : r.sfu ? 'on' : null;
+    if (lvl === 'off') this.sfuBrake = 'off';
+    else if (lvl) this.setBrake(lvl);
+  }
+
+  // Usage brake level from the server. 'off': no SFU for anyone, the call quietly goes P2P (same as a
+  // 503 'sfu off'). 'capped': lives held to 720p30 and the SFU leg lighter, re-tuned in place.
+  // Back to 'on'/'capped' after 'off' (month turned): SFU access is asked again right away.
+  setBrake(level) {
+    if (!['on', 'capped', 'off'].includes(level)) return;
+    const was = this.sfuBrake;
+    this.sfuBrake = level;
+    if (level === 'off') {
+      if (this.roomId) this.#sfuOff('brake'); else this.sfuAvailable = false;
+      return;
+    }
+    if (was === 'off' && !this.sfuAvailable && this.iceProvider && !this.sfuAsking) {
+      this.sfuAsking = true;
+      Promise.resolve(this.iceProvider())
+        .then((r) => { if (r && typeof r === 'object') { this.sfuAvailable = !!r.sfu; this.sfuAt = Date.now(); if (r.sfu && r.sfuCap === 'capped') this.sfuBrake = 'capped'; if (this.roomId && this.sfuAvailable) { this.#pushState(); this.#decideMode(); } } })
+        .catch(() => {})
+        .finally(() => { this.sfuAsking = false; });
+    }
+    if (was !== level && this.screen) this.#brakeRetune();
+  }
+  // Live re-tuned for a new brake level: auto steps to (or may climb back from) rung 1, a locked
+  // quality is held to 720p30 while capped (its chosen preset comes back when the brake lifts).
+  #brakeRetune() {
+    if (this.liveAuto) {
+      if (this.liveRung < this.#liveTopNow()) this.liveRung = this.#liveTopNow();
+      this.#applyScreenPreset(this.#autoPreset()).catch(() => {});
+    } else {
+      const base = this.screenChosen || this.screenPreset;
+      const pr = this.#brakeCap(base);
+      this.pipe?.resize?.(pr); // a locked quality changes size here (same as retuneScreen)
+      this.#applyScreenPreset(pr).catch(() => {});
+    }
+  }
+  #brakeCap(pr) { return this.sfuBrake === 'capped' ? softCap(pr) : pr; }
+  // Highest rung the auto ladder may use now: this PC's top, never above 720p30 while capped.
+  #liveTopNow() { return Math.max(this.liveTop ?? 0, this.sfuBrake === 'capped' ? 1 : 0); }
 
   // Two fast clicks on rooms must not run two joins at once (two mics, the older answer applied
   // to the newer room): they queue.
@@ -661,6 +796,9 @@ export class VoiceEngine extends EventTarget {
       throw new Error(res?.error || 'Falha ao entrar');
     }
     if (!this.mic) this.muted = true;
+    // Servers from 0.2.26 tell the brake level on join: 'off' = no SFU for this call (before deciding).
+    if (res.sfuBrake === 'off') { this.sfuBrake = 'off'; this.sfuAvailable = false; }
+    else if (res.sfuBrake === 'capped' || res.sfuBrake === 'on') this.setBrake(res.sfuBrake);
     this.room = res.peers.map((p) => ({ socketId: p.socketId, userId: p.userId, rtc: parseRtc(p.sfu) }));
     for (const p of res.peers) if (p.userId) this.bindUser(p.socketId, p.userId);
     // The one who makes it 3 goes straight to the SFU (joining has no audio to lose): no direct
@@ -671,10 +809,16 @@ export class VoiceEngine extends EventTarget {
     if (this.sfuAvailable) this.#pushState();
     if (this.mic) this.#meter('me', this.mic);
     this.#startMeters();
+    clearInterval(this.usageTimer);
+    this.usageTimer = setInterval(() => { this.#keepIce(); this.#reportUsage().catch(() => {}); }, 60000);
     this.#emit('change');
   }
 
   async leave() {
+    if (!this.roomId) return;
+    // Last count of what Cloudflare sent us in this call, while the links still exist (bounded wait).
+    clearInterval(this.usageTimer); this.usageTimer = null;
+    await Promise.race([this.#reportUsage().catch(() => {}), new Promise((r) => setTimeout(r, 250))]);
     if (!this.roomId) return;
     this.callGen++;
     clearTimeout(this.pttTimer); this.pttDown = false;
@@ -821,7 +965,7 @@ export class VoiceEngine extends EventTarget {
       // setCodecPreferences either: Chromium's default order already puts VP8 first, and on a pc
       // that already pulled a video (Cloudflare's payload types) it made setLocalDescription fail
       // with "Duplicate payload type" (measured 2026-10-07, test/sfu-3mais.js).
-      const items = [{ track: v, name: `scr-${i}-v`, stream, tune: (s) => tuneScreenSender(s, softCap(this.screenPreset), srcH()) }];
+      const items = [{ track: v, name: `scr-${i}-v`, stream, tune: (s) => tuneScreenSender(s, sfuLivePreset(this.screenPreset, this.sfuBrake), srcH()) }];
       if (a) items.push({ track: a, name: `scr-${i}-a`, stream, tune: (s) => tuneAudioSender(s, 160_000) });
       const pub = this.#getPub(); // the close below must hit THIS client, never a newer one
       const r = await pub.push(items);
@@ -1096,9 +1240,9 @@ export class VoiceEngine extends EventTarget {
   // Preset for the current rung of the automatic quality. Low floor so congestion control can
   // always back off bitrate instead of dropping frames; the ladder handles resolution.
   #autoPreset() {
-    const rung = LIVE_LADDER[this.liveRung] || DEFAULT_PRESET;
+    const rung = LIVE_LADDER[Math.max(this.liveRung ?? 0, this.#liveTopNow())] || DEFAULT_PRESET;
     const pr = { ...SCREEN_PRESETS[rung], floor: AUTO.floor, keep: this.liveKeep === 'res' ? 'resolution' : 'framerate', key: 'auto', rung };
-    return this.screenCodec === 'VP8' ? softCap(pr) : pr;
+    return this.screenCodec === 'VP8' || this.sfuBrake === 'capped' ? softCap(pr) : pr;
   }
 
   // SDP min/max bitrate is fixed at negotiation and a rung change doesn't renegotiate: in auto mode
@@ -1117,7 +1261,8 @@ export class VoiceEngine extends EventTarget {
     if (!this.screen) return;
     let preset;
     if (presetKey === 'auto') {
-      if (!this.liveAuto) { this.liveRung = this.liveTop ?? 0; this.#resetAuto(); }
+      if (!this.liveAuto) { this.liveRung = this.#liveTopNow(); this.#resetAuto(); }
+      this.screenChosen = null;
       this.liveAuto = true;
       this.liveKeep = priority;
       preset = this.#autoPreset();
@@ -1125,6 +1270,8 @@ export class VoiceEngine extends EventTarget {
       this.liveAuto = false;
       preset = VoiceEngine.makePreset(presetKey, mbps, priority);
       if (this.screenCodec === 'VP8') preset = softCap(preset);
+      this.screenChosen = preset; // what comes back when the usage brake lifts
+      preset = this.#brakeCap(preset);
       this.pipe?.resize?.(preset); // a chosen quality may be a different size; auto steps never resize
     }
     await this.#applyScreenPreset(preset);
@@ -1139,7 +1286,7 @@ export class VoiceEngine extends EventTarget {
     try { await cap.applyConstraints({ width: { max: preset.width }, height: { max: preset.height }, frameRate: { ideal: preset.fps, max: preset.fps } }); } catch {}
     for (const p of this.peers.values()) this.#tune(p);
     const ss = this.sfuMine?.scr;
-    if (ss) tuneScreenSender(ss.sender, softCap(preset), ss.track.getSettings?.().height || 0);
+    if (ss) tuneScreenSender(ss.sender, sfuLivePreset(preset, this.sfuBrake), ss.track.getSettings?.().height || 0);
     this.#emit('change');
   }
 
@@ -1254,9 +1401,14 @@ export class VoiceEngine extends EventTarget {
     // there gave friends 1-2 fps; hold it to 720p30 and a lighter bitrate. In auto mode that is
     // rung 1 (rungs 0 and 1 are identical after softCap).
     this.liveTop = gpu ? 0 : 1;
-    if (auto) { this.liveRung = this.liveTop; this.screenPreset = this.#autoPreset(); }
-    else if (!gpu) this.screenPreset = softCap(this.screenPreset);
-    if (auto || !gpu) {
+    this.screenChosen = null;
+    if (auto) { this.liveRung = this.#liveTopNow(); this.screenPreset = this.#autoPreset(); }
+    else {
+      if (!gpu) this.screenPreset = softCap(this.screenPreset);
+      this.screenChosen = this.screenPreset;
+      this.screenPreset = this.#brakeCap(this.screenPreset);
+    }
+    if (auto || !gpu || this.sfuBrake === 'capped') {
       try { await vt.applyConstraints({ frameRate: { ideal: this.screenPreset.fps, max: this.screenPreset.fps }, width: { max: this.screenPreset.width }, height: { max: this.screenPreset.height } }); } catch {}
       if (stale(stream)) throw new Error('Saiu da call');
     }
@@ -1396,7 +1548,7 @@ export class VoiceEngine extends EventTarget {
       a.pauseUntil = now + AUTO.cooldownS; a.bad = []; a.clean = 0;
       return;
     }
-    if (a.clean >= AUTO.cleanForUp && this.liveRung > this.liveTop && now - a.lastUpAt >= AUTO.upEveryS && now >= a.holdUntil) {
+    if (a.clean >= AUTO.cleanForUp && this.liveRung > this.#liveTopNow() && now - a.lastUpAt >= AUTO.upEveryS && now >= a.holdUntil) {
       a.lastUpAt = now;
       a.lastUpInto = --this.liveRung;
       await this.#applyScreenPreset(this.#autoPreset());
@@ -1594,7 +1746,7 @@ export class VoiceEngine extends EventTarget {
     };
     pc.onconnectionstatechange = () => {
       if (p.retiring) return; // closed on purpose (the SFU carries this friend now): never revive it
-      if (pc.connectionState === 'failed') pc.restartIce();
+      if (pc.connectionState === 'failed') { pc.restartIce(); this.#emit('linkfail', { userId: p.userId, state: 'failed' }); }
       watchIce();
       this.#emit('change');
     };
@@ -1780,6 +1932,7 @@ export class VoiceEngine extends EventTarget {
     if (!old) return;
     const n = (old.rebuilds || 0) + 1;
     console.warn('rebuild link', socketId, old.pc.connectionState, old.pc.iceGatheringState);
+    this.#emit('linkfail', { userId: old.userId, state: old.pc.connectionState, rebuild: n });
     this.#dropPeer(socketId);
     this.#peer(socketId).rebuilds = n;
   }
@@ -1977,7 +2130,11 @@ export class VoiceEngine extends EventTarget {
     console.warn('sfu off', reason);
     const was = this.sfuAvailable;
     this.sfuAvailable = false;
-    if (this.mode === 'sfu') this.#leaveSfu({ self: true, quiet: true });
+    // The usage brake ('brake') leaves a WORKING SFU: make-before-break (the SFU keeps the audio
+    // until the direct links flow), and since every client gets 'sfu:brake' at once, the normal
+    // "lower socket id dials" rule avoids everyone dialing everyone. A 503 means my SFU access is
+    // gone mid-call: dial everyone now, as before.
+    if (this.mode === 'sfu') this.#leaveSfu({ self: reason !== 'brake', quiet: true });
     else if (was) this.#pushState();
   }
 
@@ -2301,6 +2458,87 @@ export class VoiceEngine extends EventTarget {
     this.mode = 'p2p'; this.sfuPhase = null; this.room = [];
     this.toSfuAt = this.toP2pAt = 0; this.resumeHoldUntil = 0; this.livePushFails = 0; this.sfuPcBad = 0;
     this.sfuFails = 0; this.sfuBackoffUntil = 0; this.sfuFailed = false; this.sfuFlapUntil = 0; this.modeLog = [];
+  }
+
+  // ---------- usage estimate (backstop for the brake, see 'sfu:usage' in worker.js) ----------
+  // Bytes Cloudflare sent this PC since the last count: everything on the SFU connections, plus P2P
+  // links whose chosen path goes through the TURN relay (both are Realtime egress). Per connection,
+  // from cumulative counters; a connection closed between two counts loses at most a minute.
+  async #cloudBytes() {
+    const pcs = [[this.sfu?.pc, true], [this.sfuPub?.pc, true], ...[...this.peers.values()].map((p) => [p.pc, false])];
+    const prev = this.usageSeen || new Map(), next = new Map();
+    let add = 0;
+    for (const [pc, all] of pcs) {
+      if (!pc || pc.connectionState === 'closed') continue;
+      const st = await pc.getStats().catch(() => null);
+      if (!st) continue;
+      let bytes = 0;
+      st.forEach((s) => {
+        if (s.type !== 'candidate-pair' || !s.bytesReceived) return;
+        if (all) { bytes += s.bytesReceived; return; }
+        const lt = st.get?.(s.localCandidateId)?.candidateType, rt = st.get?.(s.remoteCandidateId)?.candidateType;
+        if (lt === 'relay' || rt === 'relay') bytes += s.bytesReceived;
+      });
+      next.set(pc, bytes);
+      add += Math.max(0, bytes - (prev.get(pc) || 0));
+    }
+    this.usageSeen = next;
+    return add;
+  }
+  // Every minute in a call (and once on leave). What the server didn't take (old server, too soon)
+  // stays pending for the next count.
+  async #reportUsage() {
+    if (!this.roomId) return;
+    if (this.sfu || this.sfuPub || this.relay) this.usagePending = Math.min(50e9, this.usagePending + (await this.#cloudBytes()));
+    const b = Math.round(this.usagePending);
+    if (b < 1e5 || !this.roomId) return; // under 100 KB: not worth a write
+    this.socket.emit('sfu:usage', { b }, (r) => {
+      // 'took': what the server counted (it has a ceiling per report); the rest waits for the next.
+      if (r?.ok) this.usagePending = Math.max(0, this.usagePending - (typeof r.took === 'number' ? r.took : b));
+      if (r?.sfuBrake) this.setBrake(r.sfuBrake);
+    });
+  }
+
+  // ---------- call report ----------
+  // One snapshot of every media connection for the owner's panel: P2P links per friend, the SFU pull
+  // and push connections, plus the call's mode and size. Numbers only (see statsSummary).
+  async callReport() {
+    const label = new Map();
+    const mark = (stream, what, uid) => stream?.getTracks?.().forEach((t) => label.set(t.id, { what, uid }));
+    mark(this.mic, 'mic'); mark(this.cam, 'cam'); mark(this.screen, 'live'); mark(this.screen?.source, 'live');
+    const conns = [];
+    for (const p of this.peers.values()) {
+      for (const [id, st] of p.streams) for (const t of st.getTracks()) label.set(t.id, { what: this.screenIds.has(id) ? 'live' : t.kind === 'audio' ? 'mic' : 'cam', uid: p.userId });
+      conns.push({ via: 'p2p', uid: p.userId, pc: p.pc });
+    }
+    for (const e of this.sfuPeers.values()) { if (e.mic?.track) label.set(e.mic.track.id, { what: 'mic', uid: e.userId }); mark(e.cam?.stream, 'cam', e.userId); }
+    for (const x of this.sfuStreams.values()) mark(x.stream, 'live', x.userId);
+    if (this.sfu?.pc) conns.push({ via: 'sfu-pull', pc: this.sfu.pc });
+    if (this.sfuPub?.pc) conns.push({ via: 'sfu-push', pc: this.sfuPub.pc });
+    const list = conns.slice(0, 12);
+    const a = await Promise.all(list.map((c) => c.pc.getStats().catch(() => null)));
+    await new Promise((r) => setTimeout(r, 1000));
+    const b = await Promise.all(list.map((c) => c.pc.getStats().catch(() => null)));
+    const room = this.roomId ? this.#roomNow() : [];
+    return clean({
+      v: 1, mode: this.mode, phase: this.sfuPhase, n: room.length, relay: !!this.relay, sfu: !!this.sfuAvailable, brake: this.sfuBrake,
+      sfuFail: this.sfuFailReason, muted: !!this.muted, mic: !!this.mic, cam: !!this.cam,
+      live: this.screen ? clean({ codec: this.screenCodec, auto: !!this.liveAuto, rung: this.liveAuto ? LIVE_LADDER[this.liveRung] : this.screenPreset?.key, viewers: this.screenAudience || 0 }) : undefined,
+      watching: this.watchSet.size,
+      peers: list.map((c, i) => statsSummary(c, a[i], b[i], label)),
+    });
+  }
+
+  // Inbound audio packet counters per friend on whichever path plays them (app.js "unheard" check).
+  async audioIn() {
+    const out = [];
+    for (const x of this.audioPaths()) {
+      if (!x.pc || !x.track) { out.push({ userId: x.userId, via: x.via, packets: null }); continue; }
+      let n = null;
+      (await x.pc.getStats(x.track).catch(() => null))?.forEach((s) => { if (s.type === 'inbound-rtp' && s.kind === 'audio') n = Math.max(n ?? 0, s.packetsReceived || 0); });
+      out.push({ userId: x.userId, via: x.via, packets: n, state: x.pc.connectionState });
+    }
+    return out;
   }
 
   // What each friend's voice comes through right now (tests; later the call report).
