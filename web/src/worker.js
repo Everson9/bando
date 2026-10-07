@@ -2,6 +2,7 @@
 // account, guild, channel and message (SQLite), all live WebSockets (hibernation API, so an
 // idle hub costs nothing), voice-room presence and WebRTC signaling. Files live in R2.
 import { DurableObject } from 'cloudflare:workers';
+import { cloudUsage, LIMITS } from './usage.js';
 
 // Reactions: any single emoji (≤ 16 chars, must contain a pictographic char) or a custom emote "e:<id>".
 const isReaction = (r) => typeof r === 'string' && ((r.length <= 16 && /\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(r)) || /^e:[0-9a-f]{16}$/.test(r));
@@ -187,6 +188,13 @@ async function youtubeFor(track) {
 }
 
 export default {
+  async scheduled(_event, env, ctx) {
+    const key = env.ADMIN_KEY || env.RELEASE_KEY;
+    if (!env.CF_API_TOKEN || !env.CF_ACCOUNT_ID || !key) return;
+    ctx.waitUntil(env.HUB.get(env.HUB.idFromName('main')).fetch('https://hub/api/admin', {
+      method: 'POST', headers: { 'x-release-key': key, 'content-type': 'application/json' }, body: JSON.stringify({ op: 'usage:refresh' }),
+    }).catch(() => {}));
+  },
   async fetch(req, env) {
     const url = new URL(req.url);
     if (req.method === 'OPTIONS') return new Response(null, { headers: cors });
@@ -448,6 +456,39 @@ export class Hub extends DurableObject {
         dms: Object.values(this.dms).filter((x) => x.members.includes(u.id)).length,
         online: this.isOnline(u.id),
       })) });
+    }
+    // Owner panel (web/public/painel.html): Bando's own numbers + the last Cloudflare usage reading.
+    if (d.op === 'stats') {
+      const today = Math.floor(Date.now() / 86400000);
+      let uploadsToday = 0;
+      for (const row of this.sql.exec("SELECT v FROM kv WHERE k LIKE 'quota:%'")) { try { const q = JSON.parse(row.v); if (q.day === today) uploadsToday += q.bytes || 0; } catch {} }
+      const count = (sql) => [...this.sql.exec(sql)][0]?.n || 0;
+      const usage = JSON.parse([...this.sql.exec("SELECT v FROM kv WHERE k = 'usage:last'")][0]?.v || 'null');
+      return json({ ok: true, now: Date.now(), limits: LIMITS, usage, autoUsage: !!(this.env.CF_API_TOKEN && this.env.CF_ACCOUNT_ID), bando: {
+        users: Object.keys(this.users).length,
+        online: this.onlineIds().length,
+        inCall: this.sockets().filter((x) => x.att.voice).length,
+        live: this.sockets().filter((x) => x.att.voice?.screen).length,
+        guilds: Object.keys(this.guilds).length,
+        dms: Object.keys(this.dms).length,
+        messages: count('SELECT COUNT(*) AS n FROM messages'),
+        sessions: count('SELECT COUNT(*) AS n FROM sessions'),
+        dbBytes: this.ctx.storage.sql.databaseSize,
+        uploadsToday,
+      } });
+    }
+    // A reading pushed from the owner's PC (scripts/painel.js) or the hourly cron.
+    if (d.op === 'usage:put' && d.usage?.values) {
+      this.sql.exec('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', 'usage:last', JSON.stringify({ at: String(d.usage.at || new Date().toISOString()), values: d.usage.values, detail: d.usage.detail || {}, from: String(d.from || 'pc').slice(0, 10) }));
+      return json({ ok: true });
+    }
+    if (d.op === 'usage:refresh') {
+      if (!this.env.CF_API_TOKEN || !this.env.CF_ACCOUNT_ID) return json({ ok: false, error: 'sem token' });
+      try {
+        const u = await cloudUsage(this.env.CF_API_TOKEN, this.env.CF_ACCOUNT_ID);
+        this.sql.exec('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', 'usage:last', JSON.stringify({ ...u, from: 'servidor' }));
+        return json({ ok: true, usage: u });
+      } catch (e) { return json({ ok: false, error: String(e.message || e).slice(0, 200) }); }
     }
     if (d.op === 'delete') {
       const ids = (Array.isArray(d.ids) ? d.ids : []).slice(0, 200);

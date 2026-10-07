@@ -20,6 +20,7 @@ Uso longo, noturno, tela cheia → tema escuro único. Identidade: grafite quase
 | `--danger` | `#FF5C61` | sair da call, apagar, mudo |
 | `--online` | `#3DDC84` | presença |
 | `--live` | `#FF4D4D` | selo AO VIVO |
+| `--warning` | `#FAB219` | status "atenção" (só no painel do dono, /painel; sempre com ícone + texto) |
 
 ## Composição (decidida em 2026-10-06, pra não ser cópia do Discord)
 
