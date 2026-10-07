@@ -98,13 +98,19 @@ async function makeStage(s) {
     let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
     return { name: s, run: (i, o) => { for (let k = 0; k < i.length; k++) { const x = i[k]; const y = (b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2) / a0; x2 = x1; x1 = x; y2 = y1; y1 = y; o[k] = y; } } };
   }
-  if (s === 'softgate_vad' || s === 'softgate_rms') {
-    const kind = s.slice(9), floor = 10 ** (-25 / 20), aAtt = Math.exp(-1 / (0.005 * SR)), aRel = Math.exp(-1 / (0.2 * SR));
-    const holdBlocks = Math.round(0.2 * SR / B); let open = false, hold = 0, g = floor;
+  // softgate_vad / softgate_rms use the defaults below; tuned variants are spelled
+  //   sgv_<open>_<close>_<holdMs>_<floorDb>   (VAD-keyed, thresholds are probabilities)
+  //   sgr_<openDb>_<closeDb>_<holdMs>_<floorDb> (RMS-keyed, thresholds in dBFS)
+  if (s === 'softgate_vad' || s === 'softgate_rms' || s.startsWith('sgv_') || s.startsWith('sgr_')) {
+    let kind, pOpen, pClose, holdMs, floorDb;
+    if (s.startsWith('sg')) { const p = s.split('_'); kind = p[0] === 'sgv' ? 'vad' : 'rms'; [pOpen, pClose, holdMs, floorDb] = p.slice(1).map(Number); }
+    else { kind = s.slice(9); holdMs = 200; floorDb = -25; [pOpen, pClose] = kind === 'vad' ? [0.6, 0.35] : [-50, -56]; }
+    const floor = 10 ** (floorDb / 20), aAtt = Math.exp(-1 / (0.005 * SR)), aRel = Math.exp(-1 / (0.2 * SR));
+    const holdBlocks = Math.round(holdMs / 1000 * SR / B); let open = false, hold = 0, g = floor;
     return { name: s, run: (i, o) => {
       let act;
-      if (kind === 'vad') act = open ? shared.vad > 0.35 : shared.vad > 0.6;
-      else { let e = 0; for (const x of i) e += x * x; const db = 10 * Math.log10(e / i.length + 1e-12); act = open ? db > -56 : db > -50; }
+      if (kind === 'vad') act = open ? shared.vad > pClose : shared.vad > pOpen;
+      else { let e = 0; for (const x of i) e += x * x; const db = 10 * Math.log10(e / i.length + 1e-12); act = open ? db > pClose : db > pOpen; }
       if (act) { open = true; hold = holdBlocks; } else if (hold > 0) hold--; else open = false;
       shared.gN++; if (open) shared.gOpen++;
       const tgt = open ? 1 : floor;

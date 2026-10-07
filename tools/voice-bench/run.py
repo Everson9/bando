@@ -27,6 +27,13 @@ CONFIGS = {
     'dfn3':           ('hpf', 'dfn3', 'AGC off, DeepFilterNet3 WASM, no attenuation limit'),
     'dfn3_lim24':     ('hpf', 'dfn3_lim24', 'AGC off, DeepFilterNet3 WASM, attenuation limit 24 dB'),
     'dfn3_lim18':     ('hpf', 'dfn3_lim18', 'AGC off, DeepFilterNet3 WASM, attenuation limit 18 dB'),
+    # proposed combos (round 3)
+    'rnn_noagc':      ('hpf', 'rnnoise', 'AGC off, RNNoise, no gate (isolates the AGC effect vs current_open)'),
+    'fix_a2':         ('hpf', 'hpf,rnnoise_vad,sgv_0.5_0.2_300_-20', 'AGC off, +HPF 90, RNNoise, tuned soft VAD gate (0.5/0.2, hold 300 ms, floor -20 dB)'),
+    'rnn_sgr':        ('hpf', 'hpf,rnnoise,sgr_-55_-61_300_-20', 'AGC off, +HPF 90, RNNoise, soft RMS gate (-55/-61 dBFS, hold 300 ms, floor -20 dB)'),
+    'dfn3_rec':       ('hpf', 'hpf,dfn3_lim24', 'PROPOSED: AGC off, +HPF 90, DFN3 lim 24 dB, no gate'),
+    'dfn3_rec_gate':  ('hpf', 'hpf,dfn3_lim24,sgr_-55_-61_300_-20', 'PROPOSED + soft RMS gate'),
+    'dfn3_agc':       ('hpf,agc', 'dfn3_lim24', 'DFN3 lim 24 dB with Chrome AGC left on'),
     # denoiser-only rows (no Chrome APM in front): apples-to-apples with rnnoise_only
     'gtcrn_raw':      (None, 'gtcrn', 'GTCRN alone, no Chrome processing'),
     'speex_raw':      (None, 'speex', 'Speex alone, no Chrome processing'),
