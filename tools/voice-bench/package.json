@@ -1,0 +1,9 @@
+{
+  "name": "bando-voice-bench",
+  "private": true,
+  "description": "Offline noise-suppression benchmark for the Bando mic chain (runs on GitHub Actions)",
+  "dependencies": {
+    "@sapphi-red/web-noise-suppressor": "0.4.1",
+    "deepfilternet3-noise-filter": "1.3.0"
+  }
+}

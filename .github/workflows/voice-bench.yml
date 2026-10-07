@@ -1,0 +1,79 @@
+name: voice-bench
+
+# Offline noise-suppression benchmark (fan / AC noise) for the Bando mic chain.
+# Manual only. Everything heavy runs here, never on a dev machine.
+on:
+  workflow_dispatch:
+    inputs:
+      configs:
+        description: 'Optional space-separated subset of configs (empty = all)'
+        required: false
+        default: ''
+
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: tools/voice-bench
+    env:
+      OMP_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'   # Electron 33 ships Node 20 / a close V8
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: System deps
+        run: |
+          which ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+          lscpu | grep -E 'Model name|^CPU\(s\)'
+
+      - name: Python deps
+        run: |
+          pip install -r requirements.txt
+          pip install --no-deps speechmos
+
+      - name: Node deps + DeepFilterNet3 assets
+        run: |
+          npm install --no-audit --no-fund
+          mkdir -p work/dl
+          base=https://cdn.mezon.ai/AI/models/datas/noise_suppression/deepfilternet3
+          curl -fsSL --retry 3 -o work/dl/df_bg.wasm "$base/v3/pkg/df_bg.wasm"
+          curl -fsSL --retry 3 -o work/dl/DeepFilterNet3_onnx.tar.gz "$base/v3/models/DeepFilterNet3_onnx.tar.gz"
+          ls -la work/dl
+          echo "vendored (app) vs npm 0.4.1 rnnoise files:"
+          sha256sum ../../app/renderer/vendor/noise/rnnoiseWorklet.js node_modules/@sapphi-red/web-noise-suppressor/dist/rnnoise/workletProcessor.js
+          sha256sum ../../app/renderer/vendor/noise/rnnoise_simd.wasm node_modules/@sapphi-red/web-noise-suppressor/dist/rnnoise_simd.wasm
+
+      - name: Build WebRTC APM tool (sonora)
+        run: cargo build --release --manifest-path wrtc/Cargo.toml
+
+      - name: Prepare data (download + mix)
+        run: python prep.py
+
+      - name: Run candidates
+        run: python run.py ${{ github.event.inputs.configs }}
+
+      - name: Metrics
+        run: python metrics.py
+
+      - name: Summary
+        if: always()
+        run: |
+          mkdir -p results
+          cp work/configs.json work/sources.json results/ 2>/dev/null || true
+          [ -f results/results.md ] && cat results/results.md >> "$GITHUB_STEP_SUMMARY" || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: voice-bench-results
+          path: tools/voice-bench/results/
+          retention-days: 14

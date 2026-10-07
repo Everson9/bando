@@ -1,0 +1,9 @@
+numpy
+scipy
+soundfile
+pystoi
+pesq
+librosa
+onnxruntime
+pandas
+tqdm

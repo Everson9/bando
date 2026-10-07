@@ -1,0 +1,148 @@
+"""Score every work/out/<cfg>/*.f32 against the clean reference.
+
+Per file: lag (algorithmic delay, from cross-correlation with the clean speech), SI-SDR and
+its improvement over the unprocessed mix, PESQ-WB and STOI (16 kHz, as the standards
+require), DNSMOS P.835 SIG/BAK/OVRL (16 kHz, no reference), residual noise in pauses
+(relative to the speech level, gain-invariant), and two sanity flags: passthrough (output
+is basically the input) and silent.
+Writes results/results.json, results/results.md and results/wav/ (listening samples).
+"""
+import glob, json, os, sys, platform, subprocess
+import numpy as np, soundfile as sf
+from scipy.signal import resample_poly, fftconvolve
+from scipy.ndimage import binary_erosion
+from multiprocessing import Pool
+
+SR = 48000
+W = 'work'; R = 'results'
+os.makedirs(f'{R}/wav', exist_ok=True)
+CFG = json.load(open(f'{W}/configs.json'))
+FILES = sorted(os.path.basename(f)[:-4] for f in glob.glob(f'{W}/mix/*.wav'))
+MAXLAG = int(0.2 * SR)
+
+def f32(p): return np.fromfile(p, dtype='<f4').astype(np.float64)
+def lag_of(y, c):
+    r = fftconvolve(np.concatenate([y, np.zeros(MAXLAG)])[:len(c) + MAXLAG], c[::-1], mode='full')
+    r = r[len(c) - 1:len(c) - 1 + MAXLAG]
+    return int(np.argmax(r))
+def align(y, lag, n): return np.concatenate([y[lag:], np.zeros(n)])[:n]
+def sisdr(est, ref):
+    a = np.dot(est, ref) / (np.dot(ref, ref) + 1e-12); t = a * ref; e = est - t
+    return 10 * np.log10(np.sum(t ** 2) / (np.sum(e ** 2) + 1e-12))
+
+def job(args):
+    cfg, n = args
+    from pesq import pesq
+    from pystoi import stoi
+    ci = n.split('_')[0]
+    c = sf.read(f'{W}/clean/{ci}.wav')[0]
+    act = np.load(f'{W}/clean/{ci}_act.npy')
+    x = f32(f'{W}/stage/noisy/{n}.f32')
+    y = f32(f'{W}/out/{cfg}/{n}.f32')
+    out = dict(cfg=cfg, file=n, noise='_'.join(n.split('_')[1:-1]), snr=int(n.split('snr')[1]))
+    if np.sqrt(np.mean(y ** 2)) < 1e-5:
+        out.update(silent=True); return out
+    lag = lag_of(y, c); y = align(y, lag, len(c)); x = x[:len(c)]
+    out['lag_ms'] = lag / SR * 1000
+    out['sisdr'] = sisdr(y, c); out['sisdr_in'] = sisdr(x, c); out['sisdr_i'] = out['sisdr'] - out['sisdr_in']
+    # passthrough check: how much of the output is NOT explained by a scaled copy of the input
+    xa = x[:len(y)]; a = np.dot(y, xa) / (np.dot(xa, xa) + 1e-12)
+    out['diff_from_input_db'] = 10 * np.log10(np.sum((y - a * xa) ** 2) / (np.sum(y ** 2) + 1e-12) + 1e-12)
+    pause = binary_erosion(~act, iterations=int(0.25 * SR))       # pauses, >=250 ms from speech
+    g = np.dot(y[act], c[act]) / np.dot(c[act], c[act])           # gain the chain applied to speech
+    out['speech_gain_db'] = 20 * np.log10(abs(g) + 1e-12)
+    out['resid_db'] = 10 * np.log10(np.mean(y[pause] ** 2) / (g * g * np.mean(c[act] ** 2)) + 1e-12)
+    yn = np.clip(y / max(1.0, np.abs(y).max()), -1, 1)
+    c16 = resample_poly(c, 1, 3); y16 = resample_poly(yn, 1, 3)
+    try: out['pesq'] = pesq(16000, c16, y16, 'wb')
+    except Exception as e: out['pesq'] = float('nan')
+    out['stoi'] = stoi(c16, y16, 16000, extended=False)
+    try:
+        from speechmos import dnsmos
+        d = dnsmos.run(np.clip(y16, -1, 1).astype(np.float32), sr=16000)
+        out.update(sig=float(d['sig_mos']), bak=float(d['bak_mos']), ovrl=float(d['ovrl_mos']))
+    except Exception as e:
+        out['dnsmos_err'] = repr(e)[:200]
+    return out
+
+def nanmean(v):
+    v = [x for x in v if x is not None and not (isinstance(x, float) and np.isnan(x))]
+    return float(np.mean(v)) if v else float('nan')
+
+if __name__ == '__main__':
+    cfgs = [c for c, r in CFG.items() if 'error' not in r]
+    jobs = [(c, n) for c in cfgs for n in FILES]
+    with Pool(os.cpu_count()) as p:
+        rows = p.map(job, jobs, chunksize=8)
+
+    agg = {}
+    for c in cfgs:
+        rs = [r for r in rows if r['cfg'] == c]
+        t = CFG[c]['timing']
+        a = dict(desc=CFG[c]['desc'], n=len(rs),
+                 silent=sum(1 for r in rs if r.get('silent')),
+                 passthrough=sum(1 for r in rs if r.get('diff_from_input_db', 0) < -30) if c != 'noisy' else None,
+                 cpu_ms_per_10ms=round(sum(s['ms_per_10ms'] for s in t), 4),
+                 worst_block_ms=max([s.get('worst_block_ms', 0) for s in t] or [0]),
+                 p99_block_ms=max([s.get('p99_block_ms', 0) for s in t] or [0]),
+                 timing=t)
+        for k in ('sisdr', 'sisdr_i', 'pesq', 'stoi', 'sig', 'bak', 'ovrl', 'resid_db', 'lag_ms', 'speech_gain_db', 'diff_from_input_db'):
+            a[k] = nanmean([r.get(k) for r in rs])
+            for snr in (0, 5, 10):
+                a[f'{k}@{snr}'] = nanmean([r.get(k) for r in rs if r['snr'] == snr])
+        a['by_noise_ovrl@5'] = {nz: nanmean([r.get('ovrl') for r in rs if r['snr'] == 5 and r['noise'] == nz])
+                                for nz in sorted({r['noise'] for r in rs})}
+        a['by_noise_sig@5'] = {nz: nanmean([r.get('sig') for r in rs if r['snr'] == 5 and r['noise'] == nz])
+                               for nz in sorted({r['noise'] for r in rs})}
+        a['dnsmos_errors'] = sorted({r['dnsmos_err'] for r in rs if 'dnsmos_err' in r})[:3]
+        agg[c] = a
+
+    try: cpu = subprocess.run(['lscpu'], capture_output=True, text=True).stdout
+    except Exception: cpu = platform.processor()
+    cpu_model = next((l.split(':', 1)[1].strip() for l in cpu.splitlines() if 'Model name' in l), platform.processor())
+    json.dump(dict(cpu=cpu_model, node=subprocess.run(['node', '-v'], capture_output=True, text=True).stdout.strip(),
+                   summary=agg, rows=rows, sources=json.load(open(f'{W}/sources.json'))),
+              open(f'{R}/results.json', 'w'), indent=1)
+
+    f = lambda v, d=2: '—' if v is None or (isinstance(v, float) and np.isnan(v)) else f'{v:.{d}f}'
+    L = [f'# Bando voice-bench results', '', f'Runner CPU: {cpu_model} — Node {subprocess.run(["node","-v"],capture_output=True,text=True).stdout.strip()}',
+         f'{len(FILES)} noisy files (6 clips x 6 fan/AC noises x SNR 0/5/10 dB), 48 kHz mono.', '',
+         '## Quality (mean over all files; SI-SDRi split by input SNR)', '',
+         '| config | SI-SDRi 0/5/10 dB | PESQ-WB | STOI | DNSMOS SIG | BAK | OVRL | pause noise dB | lag ms | CPU ms/10ms | worst 128-blk ms | flags |',
+         '|---|---|---|---|---|---|---|---|---|---|---|---|']
+    for c, a in agg.items():
+        flags = []
+        if a['silent']: flags.append(f"SILENT x{a['silent']}")
+        if a['passthrough']: flags.append(f"PASSTHROUGH x{a['passthrough']}")
+        if a['dnsmos_errors']: flags.append('dnsmos err')
+        L.append(f"| **{c}** | {f(a['sisdr_i@0'],1)} / {f(a['sisdr_i@5'],1)} / {f(a['sisdr_i@10'],1)} | {f(a['pesq'])} | {f(a['stoi'],3)} | "
+                 f"{f(a['sig'])} | {f(a['bak'])} | {f(a['ovrl'])} | {f(a['resid_db'],1)} | {f(a['lag_ms'],1)} | {f(a['cpu_ms_per_10ms'],3)} | "
+                 f"{f(a['worst_block_ms'],2)} | {' '.join(flags)} |")
+    L += ['', '## What each config is', ''] + [f'- **{c}**: {a["desc"]}' for c, a in agg.items()]
+    noises = sorted(next(iter(agg.values()))['by_noise_ovrl@5'])
+    L += ['', '## DNSMOS OVRL (SIG in brackets) per noise, SNR 5 dB', '', '| config | ' + ' | '.join(noises) + ' |', '|---|' + '---|' * len(noises)]
+    for c, a in agg.items():
+        L.append(f'| {c} | ' + ' | '.join(f"{f(a['by_noise_ovrl@5'][nz])} ({f(a['by_noise_sig@5'][nz])})" for nz in noises) + ' |')
+    L += ['', '## PESQ / DNSMOS OVRL by input SNR', '', '| config | PESQ 0/5/10 | OVRL 0/5/10 | pause noise dB 0/5/10 |', '|---|---|---|---|']
+    for c, a in agg.items():
+        L.append(f"| {c} | {f(a['pesq@0'])} / {f(a['pesq@5'])} / {f(a['pesq@10'])} | {f(a['ovrl@0'])} / {f(a['ovrl@5'])} / {f(a['ovrl@10'])} | "
+                 f"{f(a['resid_db@0'],1)} / {f(a['resid_db@5'],1)} / {f(a['resid_db@10'],1)} |")
+    L += ['', '## CPU per stage (runner CPU, one thread)', '', '| config | stage | ms per 10 ms (mean) | p99 128-block ms | worst 128-block ms |', '|---|---|---|---|---|']
+    for c, a in agg.items():
+        for s in a['timing']:
+            L.append(f"| {c} | {s['stage']} | {f(s['ms_per_10ms'],4)} | {f(s.get('p99_block_ms', s.get('p99_ms_per_10ms')),3)} | {f(s.get('worst_block_ms', s.get('worst_ms_per_10ms')),3)} |")
+    L += ['', 'Notes: CPU ms/10ms divided by 10 = share of one core. AudioWorklet budget per 128-sample block is 2.667 ms.',
+          'WebRTC APM rows are timed per 10 ms frame (worst column = worst 10 ms frame), worklet rows per 128-sample block.',
+          'pause noise dB = residual energy in speech pauses relative to the speech level (lower = quieter background).',
+          'lag ms = measured delay of the output vs the clean speech (whole chain).']
+    open(f'{R}/results.md', 'w').write('\n'.join(L) + '\n')
+
+    # listening samples: 3 clips x SNR 5 dB, different speakers and noises
+    picks = [n for n in ('c0_pc_fan_snr5', 'c3_desk_fan_snr5', 'c4_ac_window_snr5', 'c1_laptop_fan_snr5') if n in FILES][:3]
+    for n in picks:
+        ci = n.split('_')[0]
+        sf.write(f'{R}/wav/{n}__0_clean.wav', sf.read(f'{W}/clean/{ci}.wav')[0], SR, subtype='PCM_16')
+        for c in cfgs:
+            y = f32(f'{W}/out/{c}/{n}.f32')
+            sf.write(f'{R}/wav/{n}__{c}.wav', np.clip(y, -1, 1), SR, subtype='PCM_16')
+    print(open(f'{R}/results.md').read())
