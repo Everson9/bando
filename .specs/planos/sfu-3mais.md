@@ -47,3 +47,11 @@ Research done on 07/10, with numbers checked against the official pricing pages:
 - Cloudflare's policy for usage past the free tier on an account without a card is not documented. The brake removes the risk.
 - The SFU bug may not be any of the three suspects. If it is not fixed within a reasonable time, stop and take it back to the owner. Do not start rule 2 on a broken SFU.
 - The brake depends on the panel's automatic reading. Without the owner's CF_API_TOKEN it relies on the client-side estimate.
+
+## Result of step 1 (2026-10-07)
+
+- With SFU_TESTERS=zzsfu_* on the production server and `test/sfu-live.js EXPECT_SFU=1`:
+  - **VP8 through the SFU works.** The viewer decoded 121 frames over the SFU (libvpx, codec PT 96 on both legs) and every test passed. The old "VP8 doesn't even publish" was fixed along the way by round 2 (`sfu.js #ensure`).
+  - **Hardware H.264 through the SFU does not work.** The viewer receives about 6 MB, `codecId=undefined`, 0 frames and many PLIs. The publisher sends PT 106 and Cloudflare offers the viewer PT 125. Remapping 125→106 on the viewer was tried and did not help. So it is not only the PT. Possibly SPS/PPS from the MediaFoundation encoder; not investigated further.
+- **Decision:** the SFU leg uses **VP8** (software, 720p30 cap, encoded once). Hardware H.264 stays for P2P (2 people). Revisit H.264 through the SFU later, out of scope for now.
+- Watch out: in the first seconds after connecting to the SFU, the bandwidth estimate starts low (640x360, 0.3 Mbps in the 14 s test). Measure how the ramp-up goes over 30-60 s in step 2.

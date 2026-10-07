@@ -54,6 +54,7 @@ export class SfuClient {
         sessionDescription: { type: 'offer', sdp: this.pc.localDescription.sdp },
         tracks: trs.map((tr, i) => ({ location: 'local', mid: tr.mid, trackName: items[i].name })),
       });
+      if (window.__sfuDebug) console.warn('SFU push resp', JSON.stringify(r).slice(0, 1500));
       if (!r?.sessionDescription) throw new Error(r?.errorDescription || 'push falhou');
       const bad = (r.tracks || []).find((t) => t.error);
       if (bad) throw new Error(bad.error.errorDescription || 'push falhou');

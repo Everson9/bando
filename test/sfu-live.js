@@ -35,7 +35,7 @@ function mk(name, x) {
   ses.setDisplayMediaRequestHandler(async (_, cb) => { const s = await desktopCapturer.getSources({ types: [KIND] }); cb({ video: s.find((x) => x.id === pending?.id) || pickScreen(s) }); });
   const w = quietShow(new BrowserWindow(quiet({ x, y: 20, width: 900, height: 640, show: true, backgroundColor: '#0E0F12',
     webPreferences: { session: ses, preload: path.join(__dirname, '..', 'app', 'preload.js'), contextIsolation: true, sandbox: true, backgroundThrottling: false, additionalArguments: ['--versao=' + require('../package.json').version] } })));
-  w.webContents.on('console-message', (_e, level, msg) => { if (level >= 3) console.log(`[${name}]`, msg.slice(0, 200)); });
+  w.webContents.on('console-message', (_e, level, msg) => { if (level >= (process.env.EXPECT_SFU ? 2 : 3)) console.log(`[${name}]`, msg.slice(0, process.env.EXPECT_SFU ? 1600 : 200)); });
   return w;
 }
 const js = (w, code) => w.webContents.executeJavaScript(`(async () => { ${code} })()`);
@@ -57,7 +57,7 @@ app.whenReady().then(async () => {
     // Fixed test accounts (zzsfu_*): sign in, create only the first time (sign-ups are capped per IP).
     // SFU_USERS=a,b,c SFU_PW=...: reuse existing test accounts instead of creating new ones.
     const u = process.env.SFU_USERS ? process.env.SFU_USERS.split(',')[i] : 'zzsfu_' + names[i].toLowerCase();
-    const r = await js(W[i], `const auth = await window.__bandoE2E.authKey(${JSON.stringify(u)}, ${JSON.stringify(pw)}); let r = await window.__bandoNet.request('auth:login', { username: ${JSON.stringify(u)}, auth }); if (!r.ok) r = await window.__bandoNet.request('auth:register', { username: ${JSON.stringify(u)}, auth, name: ${JSON.stringify(names[i])}, terms: true }); if (r.ok) { localStorage.setItem('bando.token', JSON.stringify(r.token)); location.reload(); } return r.ok || r.error`);
+    const r = await js(W[i], `const auth = await window.__bandoE2E.authKey(${JSON.stringify(u)}, ${JSON.stringify(pw)}); let r = await window.__bandoNet.request('auth:login', { username: ${JSON.stringify(u)}, auth }); if (!r.ok) r = await window.__bandoNet.request('auth:register', { username: ${JSON.stringify(u)}, auth, name: ${JSON.stringify(names[i])}, terms: true }); if (r.ok) { localStorage.setItem('bando.token', JSON.stringify(r.token)); ${process.env.EXPECT_SFU ? "localStorage.setItem('bando.p2pViewers', '1');" : "localStorage.removeItem('bando.p2pViewers');"} location.reload(); } return r.ok || r.error`);
     if (r !== true) throw new Error('entrar ' + u + ': ' + r);
     await wait(3500);
   }
@@ -83,6 +83,8 @@ app.whenReady().then(async () => {
       await wait(1500);
       console.log('DBG windows', JSON.stringify((await desktopCapturer.getSources({ types: ['window'] })).map((s) => s.name).slice(0, 12)));
     }
+    // EXPECT_SFU: log the raw SFU push/pull answers (sfu.js) to find why viewers decode 0 frames.
+    if (process.env.EXPECT_SFU) for (const w of W) await js(w, 'window.__sfuDebug = true; return 1');
     // Ana goes live at the default quality.
     await js(W[0], `document.querySelector('[data-screen]').click(); return 1`);
     await wait(1500);
