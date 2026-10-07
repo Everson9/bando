@@ -68,6 +68,27 @@ try {
   const devs = await run(`const d = await navigator.mediaDevices.enumerateDevices(); return d.length`);
   ok(typeof devs === 'number', 'consegue listar microfone/câmera', String(devs));
   ok(await run(`return !!document.querySelector('#rail') && !document.querySelector('#app').hidden`), 'tela principal aberta');
+  // SHOTS=<dir>: screenshot every settings tab, closed and with "Opções avançadas" open (no keys).
+  if (process.env.SHOTS) {
+    const fs = await import('node:fs');
+    fs.mkdirSync(process.env.SHOTS, { recursive: true });
+    const snap = async (name) => { const r = await send('Page.captureScreenshot', { format: 'png' }); fs.writeFileSync(path.join(process.env.SHOTS, name + '.png'), Buffer.from(r.result.data, 'base64')); };
+    await send('Page.enable');
+    await run(`document.querySelector('[data-settings]').click(); return 1`);
+    await wait(800);
+    for (const tab of ['conta', 'voz', 'atalhos', 'notif', 'sobreposicao', 'desempenho']) {
+      const okTab = await run(`const b = document.querySelector('[data-tab="${tab}"]'); if (!b) return false; b.click(); return true`);
+      await wait(700);
+      if (!okTab) { ok(false, 'aba ' + tab + ' existe'); continue; }
+      await snap('set-' + tab);
+      const adv = await run(`const d = [...document.querySelectorAll('#settings-body details.advanced')]; d.forEach((x) => (x.open = true)); return d.length`);
+      await wait(400);
+      if (adv) await snap('set-' + tab + '-avancado');
+      const errs = await run(`return document.querySelector('#settings-body')?.textContent.trim().length || 0`);
+      ok(errs > 20, 'aba ' + tab + ' desenhou', adv ? 'com avançadas' : 'sem avançadas');
+      await run(`document.querySelectorAll('#settings-body details.advanced').forEach((x) => (x.open = false)); return 1`);
+    }
+  }
   // EXPECT_UPDATE=1: the server says a newer version exists (fake release info put in local R2).
   // An app that can't update itself (Mac, or not packaged) must show the "download" notice.
   if (process.env.EXPECT_UPDATE) {
