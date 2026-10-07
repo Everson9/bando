@@ -2,30 +2,45 @@ name: voice-bench
 
 # Offline noise-suppression benchmark (fan / AC noise) for the Bando mic chain.
 # Manual only. Everything heavy runs here, never on a dev machine.
+# Quality is scored in 4 parallel shards; CPU timing runs in one separate job so every
+# config is timed on the same machine, one process at a time.
 on:
   workflow_dispatch:
-    inputs:
-      configs:
-        description: 'Optional space-separated subset of configs (empty = all)'
-        required: false
-        default: ''
+
+env:
+  OMP_NUM_THREADS: '1'
 
 jobs:
   bench:
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: quality-1
+            mode: quality
+            configs: noisy,rnnoise_only,current_rec,current_open,current_leve,chrome_ns
+          - shard: quality-2
+            mode: quality
+            configs: fix_a,fix_b_mod,fix_a2,rnn_sgr,rnn_noagc,apm_none,apm_hpf
+          - shard: quality-3
+            mode: quality
+            configs: gtcrn,gtcrn_raw,speex_raw,dfn3,dfn3_lim18
+          - shard: quality-4
+            mode: quality
+            configs: dfn3_lim24,dfn3_lim24_raw,dfn3_rec,dfn3_rec_gate,dfn3_agc
+          - shard: timing
+            mode: timing
+            configs: ''
     defaults:
       run:
         working-directory: tools/voice-bench
-    env:
-      OMP_NUM_THREADS: '1'
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-node@v4
         with:
           node-version: '20'   # Electron 33 ships Node 20 / a close V8
-
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -40,13 +55,19 @@ jobs:
           pip install -r requirements.txt
           pip install --no-deps speechmos
 
+      - name: Cache downloads
+        uses: actions/cache@v4
+        with:
+          path: tools/voice-bench/work/dl
+          key: voice-bench-dl-v2
+
       - name: Node deps + DeepFilterNet3 assets
         run: |
           npm install --no-audit --no-fund
           mkdir -p work/dl
           base=https://cdn.mezon.ai/AI/models/datas/noise_suppression/deepfilternet3
-          curl -fsSL --retry 3 -o work/dl/df_bg.wasm "$base/v3/pkg/df_bg.wasm"
-          curl -fsSL --retry 3 -o work/dl/DeepFilterNet3_onnx.tar.gz "$base/v3/models/DeepFilterNet3_onnx.tar.gz"
+          [ -s work/dl/df_bg.wasm ] || curl -fsSL --retry 3 -o work/dl/df_bg.wasm "$base/v3/pkg/df_bg.wasm"
+          [ -s work/dl/DeepFilterNet3_onnx.tar.gz ] || curl -fsSL --retry 3 -o work/dl/DeepFilterNet3_onnx.tar.gz "$base/v3/models/DeepFilterNet3_onnx.tar.gz"
           ls -la work/dl
           echo "vendored (app) vs npm 0.4.1 rnnoise files:"
           sha256sum ../../app/renderer/vendor/noise/rnnoiseWorklet.js node_modules/@sapphi-red/web-noise-suppressor/dist/rnnoise/workletProcessor.js
@@ -55,28 +76,47 @@ jobs:
       - name: Build WebRTC APM tool (sonora)
         run: cargo build --release --manifest-path wrtc/Cargo.toml
 
-      - name: Cache downloads
-        uses: actions/cache@v4
-        with:
-          path: tools/voice-bench/work/dl
-          key: voice-bench-dl-v1
-
       - name: Prepare data (download + mix)
         run: python prep.py
 
       - name: Run candidates
-        run: python run.py ${{ github.event.inputs.configs }}
+        run: python run.py ${{ matrix.mode }} "${{ matrix.configs }}"
 
-      - name: Metrics
-        run: python metrics.py
+      - name: Metrics (quality shard)
+        if: matrix.mode == 'quality'
+        run: python metrics.py rows
 
-      - name: Summary
+      - uses: actions/upload-artifact@v4
         if: always()
-        run: |
-          mkdir -p results
-          cp work/configs.json work/sources.json results/ 2>/dev/null || true
-          [ -f results/results.md ] && cat results/results.md >> "$GITHUB_STEP_SUMMARY" || true
+        with:
+          name: shard-${{ matrix.shard }}
+          path: tools/voice-bench/results/
+          retention-days: 3
 
+  report:
+    needs: bench
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: tools/voice-bench
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy scipy soundfile
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: shard-*
+          path: tools/voice-bench/shards
+      - name: Merge
+        run: |
+          python metrics.py report shards
+          mkdir -p results/wav
+          cp shards/shard-quality-*/wav/*.wav results/wav/ 2>/dev/null || true
+          cp results/results.md "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

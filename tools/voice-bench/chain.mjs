@@ -50,6 +50,7 @@ async function ready(p, key = 'processor') {
   if (!p[key]) throw new Error('worklet init failed');
 }
 const shared = { vad: 0, gN: 0, gOpen: 0 };
+const dfnCache = {};
 
 function rnnoiseCode(withVad) {
   let code = fs.readFileSync(path.join(VENDOR, 'rnnoiseWorklet.js'), 'utf8');
@@ -86,8 +87,9 @@ async function makeStage(s) {
     while (!(dist.charCodeAt(j) === 34 && dist.charCodeAt(j - 1) !== 92)) j++;
     const code = JSON.parse(dist.slice(i0, j + 1));
     const { proc } = loadWorklet(code, {
-      wasmModule: await WebAssembly.compile(fs.readFileSync(path.join(DL, 'df_bg.wasm'))),
-      modelBytes: ab(path.join(DL, 'DeepFilterNet3_onnx.tar.gz')), suppressionLevel: lim,
+      // compile the 16 MB wasm once per process, not once per file
+      wasmModule: (dfnCache.mod ||= await WebAssembly.compile(fs.readFileSync(path.join(DL, 'df_bg.wasm')))),
+      modelBytes: (dfnCache.model ||= ab(path.join(DL, 'DeepFilterNet3_onnx.tar.gz'))).slice(0), suppressionLevel: lim,
     });
     if (!proc.isInitialized) throw new Error('dfn3 init failed (worklet would silently pass audio through)');
     return { name: s, run: (i, o) => proc.process([[i]], [[o]], {}) };

@@ -39,7 +39,11 @@ CONFIGS = {
     'apm_none':       ('none', None, 'DIAG: WebRTC APM with every block off'),
     'apm_hpf':        ('hpf', None, 'DIAG: WebRTC APM high-pass only'),
 }
-only = sys.argv[1:]  # optional subset
+# usage:
+#   python run.py quality [cfg,cfg,...]   produce work/out/<cfg>/*.f32 for all files (parallel)
+#   python run.py timing  [cfg,cfg,...]   CPU timing only, strictly sequential, on a 12-file subset
+MODE = sys.argv[1] if len(sys.argv) > 1 else 'quality'
+names = [n for n in CONFIGS if len(sys.argv) < 3 or not sys.argv[2] or n in sys.argv[2].split(',')]
 
 def sh(cmd):
     print('+', ' '.join(cmd), flush=True)
@@ -50,62 +54,55 @@ def sh(cmd):
     return r.stdout
 
 mixes = sorted(glob.glob(f'{W}/mix/*.wav'))
-# timing subset: 12 files (all 6 clips x 2 noises at SNR 5 dB), run strictly one at a time
-TSUB = [m for m in mixes if m.endswith('_snr5.wav') and ('_pc_fan_' in m or '_ac_unit_' in m)]
-wrtc_sets = sorted({c[0] for n, c in CONFIGS.items() if c[0] and (not only or n in only)})
+wrtc_sets = sorted({CONFIGS[n][0] for n in names if CONFIGS[n][0]})
+def wdir(opts): return f'{W}/stage/w_' + opts.replace(',', '_').replace('=', '')
 
-def wdir(opts, sub=''): return f'{W}/stage{sub}/w_' + opts.replace(',', '_').replace('=', '')
+if MODE == 'quality':
+    with ThreadPoolExecutor(4) as ex:
+        list(ex.map(lambda o: sh([WRTC_BIN, wdir(o), o] + mixes), wrtc_sets))
+    # Clean speech through the linear part of the APM (none / hpf): reference for a fair SI-SDR
+    # on chains that start with Chrome's processing (the APM's band-split + HPF change phase).
+    cleans = sorted(glob.glob(f'{W}/clean/c[0-9]*.wav'))
+    for opts in ('none', 'hpf'):
+        sh([WRTC_BIN, f'{W}/clean_ref/{opts}', opts] + cleans)
 
-def run_wrtc(opts):
-    sh([WRTC_BIN, wdir(opts), opts] + mixes)
-    return opts, wdir(opts)
+    def run_cfg(name):
+        opts, stages, desc = CONFIGS[name]
+        out = f'{W}/out/{name}'
+        src = wdir(opts) if opts else f'{W}/stage/noisy'
+        if stages:
+            try: sh(['node', 'chain.mjs', src, out, stages])
+            except RuntimeError as e: return name, dict(error=str(e), desc=desc)
+        else:
+            shutil.copytree(src, out, dirs_exist_ok=True)
+        return name, dict(desc=desc, webrtc=opts, stages=stages)
+    with ThreadPoolExecutor(4) as ex:
+        res = dict(ex.map(run_cfg, names))
+    json.dump(res, open(f'{W}/configs.json', 'w'), indent=1)
+    print('done; failed:', [n for n, r in res.items() if 'error' in r])
 
-# Phase 1: produce every output, 4 at a time (quality only, timing discarded)
-with ThreadPoolExecutor(4) as ex:
-    wdirs = dict(ex.map(run_wrtc, wrtc_sets))
-
-# Clean speech through the linear part of the APM (none / hpf): reference for a fair SI-SDR
-# on chains that start with Chrome's processing (the APM's band-split + HPF change phase).
-cleans = sorted(glob.glob(f'{W}/clean/c[0-9]*.wav'))
-for opts in ('none', 'hpf'):
-    sh([WRTC_BIN, f'{W}/clean_ref/{opts}', opts] + cleans)
-
-def run_cfg(name):
-    opts, stages, desc = CONFIGS[name]
-    out = f'{W}/out/{name}'
-    src = wdirs[opts] if opts else f'{W}/stage/noisy'
-    if stages:
-        try:
-            sh(['node', 'chain.mjs', src, out, stages])
-        except RuntimeError as e:
-            return name, dict(error=str(e), desc=desc)
-    else:
-        shutil.copytree(src, out, dirs_exist_ok=True)
-    return name, dict(desc=desc, webrtc=opts, stages=stages)
-
-names = [n for n in CONFIGS if not only or n in only]
-with ThreadPoolExecutor(4) as ex:
-    res = dict(ex.map(run_cfg, names))
-
-# Phase 2: CPU timing, strictly sequential on the subset, nothing else running
-os.makedirs(f'{W}/tsub/noisy', exist_ok=True)
-for m in TSUB:
-    b = os.path.basename(m)[:-4]
-    shutil.copy(f'{W}/stage/noisy/{b}.f32', f'{W}/tsub/noisy/{b}.f32')
-wt = {}
-for opts in wrtc_sets:
-    o = sh([WRTC_BIN, f'{W}/tsub/w', opts] + TSUB)
-    wt[opts] = json.loads(o.strip().splitlines()[-1])
-for name in names:
-    r = res[name]
-    if 'error' in r: continue
-    opts, stages, _ = CONFIGS[name]
-    timing = [wt[opts]] if opts else []
-    if stages:
-        sh(['node', 'chain.mjs', f'{W}/tsub/noisy', f'{W}/tsub/out_{name}', stages])
-        timing += json.load(open(f'{W}/tsub/out_{name}/_timing.json'))
-    r['timing'] = timing
-    json.dump(timing, open(f'{W}/out/{name}/_timing.json', 'w'))
-json.dump(res, open(f'{W}/configs.json', 'w'), indent=1)
-bad = [n for n, r in res.items() if 'error' in r]
-print('done; failed:', bad)
+else:
+    # 12 files (6 clips x 2 noises, SNR 5 dB), one process at a time, nothing else running
+    TSUB = [m for m in mixes if m.endswith('_snr5.wav') and ('_pc_fan_' in m or '_ac_unit_' in m)]
+    os.makedirs(f'{W}/tsub/noisy', exist_ok=True)
+    for m in TSUB:
+        b = os.path.basename(m)[:-4]
+        shutil.copy(f'{W}/stage/noisy/{b}.f32', f'{W}/tsub/noisy/{b}.f32')
+    wt = {o: json.loads(sh([WRTC_BIN, f'{W}/tsub/w', o] + TSUB).strip().splitlines()[-1]) for o in wrtc_sets}
+    timing = {}
+    for name in names:
+        opts, stages, _ = CONFIGS[name]
+        t = [wt[opts]] if opts else []
+        if stages:
+            try:
+                sh(['node', 'chain.mjs', f'{W}/tsub/noisy', f'{W}/tsub/out_{name}', stages])
+                t += json.load(open(f'{W}/tsub/out_{name}/_timing.json'))
+            except RuntimeError as e:
+                t = [dict(stage='error', error=str(e))]
+        timing[name] = t
+    lscpu = subprocess.run(['lscpu'], capture_output=True, text=True).stdout
+    timing['_cpu'] = next((l.split(':', 1)[1].strip() for l in lscpu.splitlines() if 'Model name' in l), '?')
+    timing['_node'] = subprocess.run(['node', '-v'], capture_output=True, text=True).stdout.strip()
+    os.makedirs('results', exist_ok=True)
+    json.dump(timing, open('results/timing.json', 'w'), indent=1)
+    print(json.dumps(timing, indent=1))

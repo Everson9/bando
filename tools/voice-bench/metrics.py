@@ -16,7 +16,7 @@ from multiprocessing import Pool
 SR = 48000
 W = 'work'; R = 'results'
 os.makedirs(f'{R}/wav', exist_ok=True)
-CFG = json.load(open(f'{W}/configs.json'))
+CFG = json.load(open(f'{W}/configs.json')) if os.path.exists(f'{W}/configs.json') else {}
 FILES = sorted(os.path.basename(f)[:-4] for f in glob.glob(f'{W}/mix/*.wav'))
 MAXLAG = int(0.2 * SR)
 
@@ -87,11 +87,53 @@ def nanmean(v):
     v = [x for x in v if x is not None and not (isinstance(x, float) and np.isnan(x))]
     return float(np.mean(v)) if v else float('nan')
 
+def apm_diag():
+    out = []
+    for refk in ('none', 'hpf'):
+        vals = []
+        for cp in sorted(glob.glob(f'{W}/clean/c[0-9].wav')):
+            ci = os.path.basename(cp)[:-4]; c = sf.read(cp)[0]
+            cr = f32(f'{W}/clean_ref/{refk}/{ci}.f32'); lg = lag_of(cr, c)
+            vals.append(sisdr(align(cr, lg, len(c)), c)); lags = lg
+        out.append(f'- APM[{refk}] on clean: SI-SDR {np.mean(vals):.1f} dB, lag {lags / SR * 1000:.2f} ms')
+    return out
+
+def write_wavs(cfgs):
+    # listening samples: 3 clips x SNR 5 dB, different speakers and noises
+    picks = [n for n in ('c0_pc_fan_snr5', 'c3_desk_fan_snr5', 'c4_ac_window_snr5', 'c1_laptop_fan_snr5') if n in FILES][:3]
+    for n in picks:
+        ci = n.split('_')[0]
+        sf.write(f'{R}/wav/{n}__0_clean.wav', sf.read(f'{W}/clean/{ci}.wav')[0], SR, subtype='PCM_16')
+        for c in cfgs:
+            y = f32(f'{W}/out/{c}/{n}.f32')
+            sf.write(f'{R}/wav/{n}__{c}.wav', np.clip(y, -1, 1), SR, subtype='PCM_16')
+
+# usage:
+#   python metrics.py rows            score this shard's configs -> results/rows.json + wav/
+#   python metrics.py report <dir>    merge every <dir>/**/rows.json + timing.json -> results.md/json
 if __name__ == '__main__':
-    cfgs = [c for c, r in CFG.items() if 'error' not in r]
-    jobs = [(c, n) for c in cfgs for n in FILES]
-    with Pool(os.cpu_count()) as p:
-        rows = p.map(job, jobs, chunksize=8)
+    mode = sys.argv[1] if len(sys.argv) > 1 else 'rows'
+    if mode == 'rows':
+        cfgs = [c for c, r in CFG.items() if 'error' not in r]
+        jobs = [(c, n) for c in cfgs for n in FILES]
+        with Pool(os.cpu_count()) as p:
+            rows = p.map(job, jobs, chunksize=4)
+        write_wavs(cfgs)
+        json.dump(dict(rows=rows, configs=CFG, diag=apm_diag(), sources=json.load(open(f'{W}/sources.json'))),
+                  open(f'{R}/rows.json', 'w'))
+        print('rows:', len(rows)); sys.exit(0)
+
+    src = sys.argv[2]
+    rows, CFG, diag, sources = [], {}, None, None
+    for p in sorted(glob.glob(f'{src}/**/rows.json', recursive=True)):
+        d = json.load(open(p)); rows += d['rows']; CFG.update(d['configs']); diag = diag or d['diag']; sources = d['sources']
+    tp = glob.glob(f'{src}/**/timing.json', recursive=True)
+    TIM = json.load(open(tp[0])) if tp else {}
+    cpu_model = TIM.pop('_cpu', '?'); node_v = TIM.pop('_node', '?')
+    order = list(TIM)  # run.py CONFIGS order
+    cfgs = [c for c in order if c in CFG and 'error' not in CFG[c]] + [c for c in CFG if c not in order and 'error' not in CFG[c]]
+    for c in cfgs: CFG[c]['timing'] = [s for s in TIM.get(c, []) if 'ms_per_10ms' in s]
+    FILES = sorted({r['file'] for r in rows})
 
     agg = {}
     for c in cfgs:
@@ -116,15 +158,11 @@ if __name__ == '__main__':
         a['dnsmos_errors'] = sorted({r['dnsmos_err'] for r in rs if 'dnsmos_err' in r})[:3]
         agg[c] = a
 
-    try: cpu = subprocess.run(['lscpu'], capture_output=True, text=True).stdout
-    except Exception: cpu = platform.processor()
-    cpu_model = next((l.split(':', 1)[1].strip() for l in cpu.splitlines() if 'Model name' in l), platform.processor())
-    json.dump(dict(cpu=cpu_model, node=subprocess.run(['node', '-v'], capture_output=True, text=True).stdout.strip(),
-                   summary=agg, rows=rows, sources=json.load(open(f'{W}/sources.json'))),
+    json.dump(dict(cpu=cpu_model, node=node_v, summary=agg, rows=rows, sources=sources),
               open(f'{R}/results.json', 'w'), indent=1)
 
     f = lambda v, d=2: '—' if v is None or (isinstance(v, float) and np.isnan(v)) else f'{v:.{d}f}'
-    L = [f'# Bando voice-bench results', '', f'Runner CPU: {cpu_model} — Node {subprocess.run(["node","-v"],capture_output=True,text=True).stdout.strip()}',
+    L = [f'# Bando voice-bench results', '', f'Timing CPU (GitHub runner): {cpu_model} — Node {node_v}',
          f'{len(FILES)} noisy files (6 clips x 6 fan/AC noises x SNR 0/5/10 dB), 48 kHz mono.', '',
          '## Quality (mean over all files; SI-SDRi split by input SNR)', '',
          '| config | SI-SDRi 0/5/10 dB (APM-matched ref) | SI-SDRi vs raw clean | PESQ-WB | STOI | DNSMOS SIG | BAK | OVRL | pause noise dB (vs own speech) | lag ms | CPU ms/10ms | worst 128-blk ms | flags |',
@@ -152,13 +190,7 @@ if __name__ == '__main__':
             L.append(f"| {c} | {s['stage']} | {f(s['ms_per_10ms'],4)} | {f(s.get('p99_block_ms', s.get('p99_ms_per_10ms')),3)} | {f(s.get('worst_block_ms', s.get('worst_ms_per_10ms')),3)} |")
     # diagnostics
     L += ['', '## Diagnostics', '', 'Clean speech through the WebRTC APM linear path (should be ~transparent; SI-SDR vs raw clean, higher = more transparent):', '']
-    for refk in ('none', 'hpf'):
-        vals = []
-        for cp in sorted(glob.glob(f'{W}/clean/c[0-9].wav')):
-            ci = os.path.basename(cp)[:-4]; c = sf.read(cp)[0]
-            cr = f32(f'{W}/clean_ref/{refk}/{ci}.f32'); lg = lag_of(cr, c)
-            vals.append(sisdr(align(cr, lg, len(c)), c)); lags = lg
-        L.append(f'- APM[{refk}] on clean: SI-SDR {np.mean(vals):.1f} dB, lag {lags / SR * 1000:.2f} ms')
+    L += diag or []
     L += ['', 'Soft-gate open fraction (gate should be open about as often as speech is present, plus hold):', '']
     for c, a in agg.items():
         if not np.isnan(a.get('gate_open', float('nan'))):
@@ -169,13 +201,4 @@ if __name__ == '__main__':
           'pause noise dB = residual energy in speech pauses relative to the speech level (lower = quieter background).',
           'lag ms = measured delay of the output vs the clean speech (whole chain).']
     open(f'{R}/results.md', 'w').write('\n'.join(L) + '\n')
-
-    # listening samples: 3 clips x SNR 5 dB, different speakers and noises
-    picks = [n for n in ('c0_pc_fan_snr5', 'c3_desk_fan_snr5', 'c4_ac_window_snr5', 'c1_laptop_fan_snr5') if n in FILES][:3]
-    for n in picks:
-        ci = n.split('_')[0]
-        sf.write(f'{R}/wav/{n}__0_clean.wav', sf.read(f'{W}/clean/{ci}.wav')[0], SR, subtype='PCM_16')
-        for c in cfgs:
-            y = f32(f'{W}/out/{c}/{n}.f32')
-            sf.write(f'{R}/wav/{n}__{c}.wav', np.clip(y, -1, 1), SR, subtype='PCM_16')
     print(open(f'{R}/results.md').read())

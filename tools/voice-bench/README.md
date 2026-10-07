@@ -1,7 +1,8 @@
 # voice-bench
 
 Offline benchmark of noise suppression for fan / AC / PC-fan noise in the Bando mic chain.
-It runs **only on GitHub Actions** (`.github/workflows/voice-bench.yml`, manual trigger):
+It runs **only on GitHub Actions** (`.github/workflows/voice-bench.yml`, manual trigger). Quality is scored in
+4 parallel shards; CPU timing runs in its own job (one machine, one process at a time); a final job merges them:
 
 ```
 gh workflow run voice-bench.yml -R Everson9/bando
