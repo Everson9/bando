@@ -23,7 +23,7 @@ ipcMain.handle('hotkeys:status', () => ({}));
 ipcMain.handle('asset:read', async (_, name) => { const b = fs.readFileSync(path.join(__dirname, '..', 'app', 'renderer', 'vendor', 'noise', name)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); });
 for (const ch of ['app:badge', 'perf:boost', 'app:attention', 'hotkeys:set', 'overlay:state']) ipcMain.on(ch, () => {});
 
-const PORT = 8801, INSPECTOR = 9301;
+const PORT = +process.env.SIM_PORT || 8801, INSPECTOR = process.env.SIM_PORT ? PORT + 500 : 9301;
 const SERVER = 'http://localhost:' + PORT;
 const PERSIST = path.join(process.env.TEMP || require('os').tmpdir(), 'bando-sim-mic-' + Date.now().toString(36));
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));

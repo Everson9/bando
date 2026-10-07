@@ -17,7 +17,11 @@ function apply(app) {
   app.commandLine.appendSwitch('enable-features', [
     'WebRtcHideLocalIpsWithMdns', 'PlatformH264CbpEncoding', 'MediaFoundationVideoEncodeAccelerator',
   ].join(','));
-  app.commandLine.appendSwitch('disable-features', 'HardwareMediaKeyHandling,MediaSessionService,SpareRendererForSitePerProcess,WebRtcScreenshareSwEncoding,CalculateNativeWinOcclusion');
+  // RestrictOwnAudioAddChromiumBack: the live's no-echo PC sound (restrictOwnAudio, app/capture.js)
+  // removes every Bando process from the capture at the OS level, and this feature then mixes back
+  // the sound of every Bando window/frame except the capturing document. Off, so nothing Bando plays
+  // (call voices, radio iframe, other windows) goes back into the live (test/live-audio-echo.js).
+  app.commandLine.appendSwitch('disable-features', 'HardwareMediaKeyHandling,MediaSessionService,SpareRendererForSitePerProcess,WebRtcScreenshareSwEncoding,CalculateNativeWinOcclusion,RestrictOwnAudioAddChromiumBack');
   // A game covering the window must not throttle capture/encode of the live.
   app.commandLine.appendSwitch('disable-renderer-backgrounding');
   app.commandLine.appendSwitch('disable-background-timer-throttling');

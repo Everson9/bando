@@ -26,7 +26,7 @@ ipcMain.handle('asset:read', async (_, name) => { const b = fs.readFileSync(path
 for (const ch of ['app:badge', 'perf:boost', 'app:attention', 'hotkeys:set', 'overlay:state']) ipcMain.on(ch, () => {});
 
 const PROD = process.env.SERVER || 'https://bando.ej061222.workers.dev';
-const PORT = 8803, INSPECTOR = 9303;
+const PORT = +process.env.SIM_PORT || 8803, INSPECTOR = process.env.SIM_PORT ? PORT + 500 : 9303;
 const LOCAL = 'http://localhost:' + PORT;
 const PERSIST = path.join(process.env.TEMP || require('os').tmpdir(), 'bando-sfu-p2p-' + Date.now().toString(36));
 const PART = process.env.PART || 'both';

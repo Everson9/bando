@@ -21,7 +21,8 @@ ipcMain.handle('hotkeys:status', () => ({}));
 ipcMain.handle('asset:read', async (_, name) => { const b = require('fs').readFileSync(path.join(__dirname, '..', 'app', 'renderer', 'vendor', 'noise', name)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); });
 for (const ch of ['app:badge', 'perf:boost', 'app:attention', 'hotkeys:set', 'overlay:state']) ipcMain.on(ch, () => {});
 
-const SERVER = 'http://localhost:8799';
+const SPORT = +process.env.SIM_PORT || 8799; // own wrangler dev port (SIM_PORT to run beside another battery)
+const SERVER = 'http://localhost:' + SPORT;
 // A fresh store per run: sign-up caps persist in SQLite, and an old folder can still be locked.
 const PERSIST = path.join(process.env.TEMP || require('os').tmpdir(), 'bando-call-restart-' + Date.now().toString(36));
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -32,23 +33,23 @@ const ok = (c, label, extra = '') => { console.log((c ? 'PASS ' : 'FAIL ') + lab
 const WIN = process.platform === 'win32';
 function serverPids() {
   try {
-    if (WIN) return [...new Set(execSync('netstat -ano').toString().split('\n').filter((l) => /:8799\s.*LISTENING/.test(l)).map((l) => l.trim().split(/\s+/).pop()))];
-    return execSync('lsof -ti tcp:8799 -sTCP:LISTEN').toString().split(/\s+/).filter(Boolean);
+    if (WIN) return [...new Set(execSync('netstat -ano').toString().split('\n').filter((l) => new RegExp(':' + SPORT + '\\s.*LISTENING').test(l)).map((l) => l.trim().split(/\s+/).pop()))];
+    return execSync('lsof -ti tcp:' + SPORT + ' -sTCP:LISTEN').toString().split(/\s+/).filter(Boolean);
   } catch { return []; }
 }
 async function startServer() {
-  spawn('npx', ['wrangler', 'dev', '--port', '8799', '--compatibility-date', '2026-06-24', '--persist-to', PERSIST], { cwd: path.join(__dirname, '..', 'web'), shell: true, stdio: 'ignore', detached: !WIN, env: { ...process.env, ELECTRON_RUN_AS_NODE: '' } }).unref();
+  spawn('npx', ['wrangler', 'dev', '--port', String(SPORT), '--compatibility-date', '2026-06-24', '--persist-to', PERSIST], { cwd: path.join(__dirname, '..', 'web'), shell: true, stdio: 'ignore', detached: !WIN, env: { ...process.env, ELECTRON_RUN_AS_NODE: '' } }).unref();
   for (let i = 0; i < 90; i++) { await wait(1000); try { if ((await fetch(SERVER + '/')).ok) return; } catch {} }
   throw new Error('server did not start');
 }
 function stopServer() {
   for (const p of serverPids()) try { if (WIN) execSync(`taskkill /PID ${p} /T /F`, { stdio: 'ignore' }); else process.kill(+p, 'SIGKILL'); } catch {}
   // macOS: the wrangler parent restarts its runtime if only that dies; take both down.
-  if (!WIN) for (const pat of ['wrangler.*dev --port 8799', 'workerd']) try { execSync("pkill -9 -f '" + pat + "'", { stdio: 'ignore' }); } catch {}
+  if (!WIN) for (const pat of ['wrangler.*dev --port ' + SPORT, 'workerd']) try { execSync("pkill -9 -f '" + pat + "'", { stdio: 'ignore' }); } catch {}
   // Windows: killing the listener leaves the npx/wrangler parents behind (one set per restart).
   if (WIN) {
     try {
-      const ps = "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'w[r]angler.*dev --port 8799' -and $_.ProcessId -ne $PID } | ForEach-Object { $_.ProcessId }";
+      const ps = "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'w[r]angler.*dev --port " + SPORT + "' -and $_.ProcessId -ne $PID } | ForEach-Object { $_.ProcessId }";
       for (const p of execSync(`powershell -NoProfile -Command "${ps}"`).toString().split(/\s+/).filter(Boolean)) {
         try { execSync(`taskkill /PID ${p} /T /F`, { stdio: 'ignore' }); } catch {}
       }

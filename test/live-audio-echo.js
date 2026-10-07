@@ -1,25 +1,34 @@
 // Live with PC sound must not carry Bando's own playback (friends' voices, radio) back to the call.
 // Run: env -u ELECTRON_RUN_AS_NODE npx electron test/live-audio-echo.js
 //
-// One Bando window plays a 660 Hz tone (stands for a friend's voice coming out of the call), a
-// process OUTSIDE Bando's tree plays 1000 Hz (stands for the game; started through WMI so its
-// parent is not us), and a sharer window goes live with PC sound through the product's code
-// (app/capture.js handler + app/renderer/live-audio.js fallback chain). Its captured audio is
-// analysed: in the no-echo mode the 660 Hz tone must be absent and the 1000 Hz one present.
-// A forced plain 'loopback' run is the control: there the 660 Hz tone must be heard, otherwise
-// this PC can't produce/capture system audio and the test says SKIP (not PASS).
-const { app, BrowserWindow, ipcMain, desktopCapturer } = require('electron');
+// Three tones play while a sharer window goes live with PC sound through the product's code
+// (app/capture.js handler + app/renderer/live-audio.js fallback chain, app/switches.js flags):
+//   880 Hz  in the sharer's own document (where Bando plays the call voices),
+//   660 Hz  in ANOTHER Bando window (other windows / frames of the app),
+//   1000 Hz from a process OUTSIDE Bando's tree (the game; started through WMI so its parent isn't us).
+// The captured audio is analysed: in the no-echo mode 880 and 660 must be absent and 1000 present.
+// A forced plain 'loopback' run is the control: Bando's tones must be heard there, otherwise this PC
+// can't produce/capture system audio and the test says SKIP (not PASS).
+// ECHO_ADD_BACK=1 re-enables Chromium's RestrictOwnAudioAddChromiumBack (app/switches.js turns it
+// off) to show why: then the other window's 660 Hz comes back into the live.
+const { app, BrowserWindow, ipcMain, desktopCapturer, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
-const { execFileSync } = require('child_process');
+const { execFileSync, spawn } = require('child_process');
 const { pathToFileURL } = require('url');
 const { quiet, pickScreen } = require('./_quiet');
 const { ownAudioExcludable, makeDisplayMediaHandler } = require('../app/capture');
 
-require('../app/switches').apply(app); // same Chromium flags as the productapp.setPath('userData', path.join(os.tmpdir(), 'bando-test-echo'));
+require('../app/switches').apply(app); // same Chromium flags as the product
+const ADD_BACK = !!process.env.ECHO_ADD_BACK;
+if (ADD_BACK) { // last --disable-features wins: the product list minus the add-back switch
+  const list = app.commandLine.getSwitchValue('disable-features').split(',').filter((f) => f && f !== 'RestrictOwnAudioAddChromiumBack');
+  app.commandLine.appendSwitch('disable-features', list.join(','));
+}
+app.setPath('userData', path.join(os.tmpdir(), 'bando-test-echo'));
 
-const OWN_HZ = 660, EXT_HZ = 1000;
+const SELF_HZ = 880, OTHER_HZ = 660, EXT_HZ = 1000;
 const results = [];
 const check = (ok, label) => { results.push({ ok, label }); console.log(`${ok ? 'OK  ' : 'FAIL'} ${label}`); };
 
@@ -33,11 +42,11 @@ function writeTone(file, hz, secs) {
   fs.writeFileSync(file, buf);
 }
 
-// Starts the external player through WMI (parent = WmiPrvSE, not this process tree) with a hidden
-// window. Returns its PID (killed by PID at the end) or null.
+// The external player: on Windows through WMI (parent = WmiPrvSE, not this process tree) with a
+// hidden window. Returns its PID (killed by PID at the end) or null.
 function startExternalTone(wav) {
   if (process.platform === 'darwin') {
-    const p = require('child_process').spawn('afplay', [wav], { detached: true, stdio: 'ignore' });
+    const p = spawn('afplay', [wav], { detached: true, stdio: 'ignore' });
     p.unref();
     return p.pid;
   }
@@ -57,16 +66,23 @@ let pending = null;
 const audioModesSeen = [];
 ipcMain.handle('screen:select', (_, sel) => { pending = sel; });
 
+const TONE = `window.play = async (hz) => {
+  const ctx = new AudioContext(); await ctx.resume();
+  const o = ctx.createOscillator(), g = ctx.createGain();
+  o.frequency.value = hz; g.gain.value = 0.12; o.connect(g); g.connect(ctx.destination); o.start();
+  (window.players ||= []).push(ctx); return ctx.state;
+};`;
+
 const SHARER = `<!doctype html><meta charset="utf-8"><body>sharer<script>
 const { ipcRenderer } = require('electron');
+${TONE}
 window.capture = async (sourceId, excludable, forceMode) => {
   const { captureScreen } = await import(${JSON.stringify(pathToFileURL(path.join(__dirname, '..', 'app', 'renderer', 'live-audio.js')).href)});
   const r = await captureScreen({ sourceId, audio: true, excludable, forceMode, select: (sel) => ipcRenderer.invoke('screen:select', sel),
     video: { width: { max: 640 }, height: { max: 360 }, frameRate: { max: 5 } } });
   window.cur = r.stream;
   const at = r.stream.getAudioTracks()[0];
-  return { audioMode: r.audioMode, fellBack: r.fellBack, tried: r.tried, settings: at ? at.getSettings() : null, state: at?.readyState || null,
-    supported: !!navigator.mediaDevices.getSupportedConstraints().restrictOwnAudio };
+  return { audioMode: r.audioMode, fellBack: r.fellBack, tried: r.tried, settings: at ? at.getSettings() : null, state: at?.readyState || null };
 };
 // Peak of each tone above the spectrum's median, in dB, over ms milliseconds.
 window.measure = async (ms, freqs) => {
@@ -98,16 +114,10 @@ window.measure = async (ms, freqs) => {
 window.stop = () => { window.cur?.getTracks().forEach((t) => t.stop()); window.cur = null; };
 </script>`;
 
-const PLAYER = `<!doctype html><meta charset="utf-8"><body>bando playback<script>
-window.play = async (hz) => {
-  const ctx = new AudioContext(); await ctx.resume();
-  const o = ctx.createOscillator(), g = ctx.createGain();
-  o.frequency.value = hz; g.gain.value = 0.12; o.connect(g); g.connect(ctx.destination); o.start();
-  window.ctx = ctx; return ctx.state;
-};
-</script>`;
+const PLAYER = `<!doctype html><meta charset="utf-8"><body>bando playback<script>${TONE}</script>`;
 
 const heard = (m, hz) => !!m && m[hz].snr >= 25 && m[hz].db > -95;
+const fmt = (m) => [SELF_HZ, OTHER_HZ, EXT_HZ].map((f) => `${f} Hz ${m?.[f] ? `${m[f].snr} dB snr` : '-'}`).join(' | ');
 
 app.whenReady().then(async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bando-echo-'));
@@ -122,9 +132,11 @@ app.whenReady().then(async () => {
     const macProbe = process.platform === 'darwin' && !!process.env.MAC_AUDIO;
     if (process.platform !== 'win32' && !macProbe) { console.log('SKIP: system audio capture is Windows-only in Bando'); return; }
     const excludable = ownAudioExcludable();
-    console.log(`Windows build ${os.release()} | electron ${process.versions.electron} | chrome ${process.versions.chrome} | excludable=${excludable}`);
-    const sesHandler = makeDisplayMediaHandler({ desktopCapturer, takePending: () => { const s = pending; pending = null; return s; }, onAudio: (m) => audioModesSeen.push(m), platform: macProbe ? 'win32' : process.platform });
-    require('electron').session.defaultSession.setDisplayMediaRequestHandler(sesHandler);
+    console.log(`OS ${process.platform} ${os.release()} | electron ${process.versions.electron} | chrome ${process.versions.chrome} | excludable=${excludable} | addBack=${ADD_BACK}`);
+    session.defaultSession.setDisplayMediaRequestHandler(makeDisplayMediaHandler({
+      desktopCapturer, takePending: () => { const s = pending; pending = null; return s; },
+      onAudio: (m) => audioModesSeen.push(m), platform: macProbe ? 'win32' : process.platform,
+    }));
 
     const mk = async (name, html) => {
       const w = new BrowserWindow(quiet({ width: 320, height: 200, webPreferences: { nodeIntegration: true, contextIsolation: false, sandbox: false, backgroundThrottling: false } }));
@@ -135,7 +147,9 @@ app.whenReady().then(async () => {
     const player = await mk('player', PLAYER);
     const sharer = await mk('sharer', SHARER);
     const src = pickScreen(await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } }));
-    console.log('own playback ctx:', await player.webContents.executeJavaScript(`play(${OWN_HZ})`));
+    if (!src) { console.log('SKIP: no screen to capture here'); return; }
+    await sharer.webContents.executeJavaScript(`play(${SELF_HZ})`);
+    await player.webContents.executeJavaScript(`play(${OTHER_HZ})`);
     extPid = startExternalTone(wav);
     console.log('external player pid:', extPid);
     await new Promise((r) => setTimeout(r, 1500));
@@ -143,20 +157,20 @@ app.whenReady().then(async () => {
     const run = async (label, forceMode, tryExclude = excludable) => {
       const r = await sharer.webContents.executeJavaScript(`capture(${JSON.stringify(src.id)}, ${tryExclude}, ${JSON.stringify(forceMode || null)})`);
       await new Promise((res) => setTimeout(res, 700));
-      const m = await sharer.webContents.executeJavaScript(`measure(3000, [${OWN_HZ}, ${EXT_HZ}])`);
+      const m = await sharer.webContents.executeJavaScript(`measure(3000, [${SELF_HZ}, ${OTHER_HZ}, ${EXT_HZ}])`);
       await sharer.webContents.executeJavaScript('stop()');
-      console.log(`${label}: mode=${r.audioMode} fellBack=${r.fellBack} track=${r.state} deviceId=${r.settings?.deviceId} restrictOwnAudio=${r.settings?.restrictOwnAudio} (supported=${r.supported}) tried=${JSON.stringify(r.tried)}`);
-      console.log(`${label}: bando ${OWN_HZ} Hz ${JSON.stringify(m?.[OWN_HZ])} | external ${EXT_HZ} Hz ${JSON.stringify(m?.[EXT_HZ])}`);
+      console.log(`${label}: mode=${r.audioMode} fellBack=${r.fellBack} track=${r.state} deviceId=${r.settings?.deviceId} restrictOwnAudio=${r.settings?.restrictOwnAudio} tried=${JSON.stringify(r.tried)}`);
+      console.log(`${label}: ${fmt(m)}`);
       return { r, m };
     };
 
     const ctl = await run('control (forced loopback)', 'loopback');
     check(ctl.r.audioMode === 'loopback', 'forced loopback mode goes live with PC sound');
-    if (!heard(ctl.m, OWN_HZ)) {
-      console.log('SKIP: Bando\'s own tone is not heard even in plain loopback: this PC has no working audio output to capture.');
+    if (!heard(ctl.m, SELF_HZ) || !heard(ctl.m, OTHER_HZ)) {
+      console.log('SKIP: Bando\'s own tones are not heard even in plain loopback: this PC has no working audio output to capture.');
       return;
     }
-    check(true, 'control: Bando playback IS in the plain loopback capture (test can detect the echo)');
+    check(true, 'control: Bando playback IS in the plain loopback capture (the test can detect the echo)');
     const extOk = heard(ctl.m, EXT_HZ);
     if (!extOk) console.log('NOTE: external (game) tone not heard in plain loopback: the external control is unavailable here.');
 
@@ -165,20 +179,25 @@ app.whenReady().then(async () => {
     const ex = await run('no-echo attempt', null, true);
     if (ex.r.audioMode === 'exclude') {
       check(ex.r.settings?.deviceId === 'loopbackWithoutChrome', `no-echo capture uses loopbackWithoutChrome (got ${ex.r.settings?.deviceId})`);
-      check(!heard(ex.m, OWN_HZ), `no-echo mode: Bando playback (${OWN_HZ} Hz) is NOT in the live (snr ${ex.m?.[OWN_HZ]?.snr} dB)`);
-      if (extOk) check(heard(ex.m, EXT_HZ), `no-echo mode: the game sound (${EXT_HZ} Hz) still IS in the live (snr ${ex.m?.[EXT_HZ]?.snr} dB)`);
+      check(!heard(ex.m, SELF_HZ), `no-echo: sound of the sharing window (${SELF_HZ} Hz, call voices) is NOT in the live (${ex.m?.[SELF_HZ]?.snr} dB)`);
+      if (ADD_BACK) {
+        console.log(`NOTE: with Chromium's add-back on, another Bando window's sound is ${heard(ex.m, OTHER_HZ) ? 'BACK in' : 'still out of'} the live (${ex.m?.[OTHER_HZ]?.snr} dB)`);
+      } else {
+        check(!heard(ex.m, OTHER_HZ), `no-echo: sound of another Bando window (${OTHER_HZ} Hz) is NOT in the live (${ex.m?.[OTHER_HZ]?.snr} dB)`);
+      }
+      if (extOk) check(heard(ex.m, EXT_HZ), `no-echo: the game sound (${EXT_HZ} Hz) still IS in the live (${ex.m?.[EXT_HZ]?.snr} dB)`);
       check(ex.r.fellBack === false, 'no fallback flagged');
       if (!macProbe) check(excludable, 'the gate (app/capture.js) agrees: this Windows can exclude');
     } else {
-      console.log(`NOTE: the no-echo mode did not work on this PC (Windows ${os.release()}); fell back to ${ex.r.audioMode}`);
-      check(ex.r.fellBack === true && ex.r.audioMode === 'loopback', 'fallback to the full mix is flagged (echo warning shows)');
-      check(heard(ex.m, OWN_HZ), 'fallback capture really is the full mix (Bando playback heard), so the warning is true');
+      console.log(`NOTE: the no-echo mode did not work here (${os.release()}); fell back to ${ex.r.audioMode}`);
+      check(ex.r.fellBack === true && ex.r.audioMode === 'loopback', 'fallback to the full mix is flagged (the echo warning shows)');
+      check(heard(ex.m, SELF_HZ), 'the fallback capture really is the full mix (Bando playback heard), so the warning is true');
       if (!macProbe) check(!excludable, `the gate (app/capture.js) agrees: this Windows can't exclude (excludable=${excludable})`);
     }
     // The product path with the real gate.
     const pr = await run('product');
     check(pr.r.audioMode === (excludable ? 'exclude' : 'loopback') && pr.r.fellBack === false, `product path picks ${excludable ? 'exclude' : 'loopback'} without a fallback`);
-    if (excludable) check(!heard(pr.m, OWN_HZ), 'product path: no Bando playback in the live');
+    if (excludable) check(!heard(pr.m, SELF_HZ) && (ADD_BACK || !heard(pr.m, OTHER_HZ)), 'product path: no Bando playback in the live');
     check(audioModesSeen.includes('loopback'), 'main received the forced mode from the renderer');
   } catch (e) {
     check(false, 'exception: ' + (e.stack || e));

@@ -42,7 +42,7 @@ ipcMain.handle('screen:sources', async () => screensFirst(await desktopCapturer.
 let pending = null;
 ipcMain.handle('screen:select', (_, sel) => { pending = sel; });
 
-const PORT = 8801, INSPECTOR = 9301;
+const PORT = +process.env.SIM_PORT || 8801, INSPECTOR = process.env.SIM_PORT ? PORT + 500 : 9301;
 const SERVER = 'http://localhost:' + PORT;
 const PERSIST = path.join(process.env.TEMP || require('os').tmpdir(), 'bando-sim-live-rede-' + Date.now().toString(36));
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
