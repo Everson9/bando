@@ -9,3 +9,7 @@ CLAUDE.local.md
 dist-old/
 dist-ci/
 scripts/.release-key
+
+# agent scratch (worktrees, review reports)
+.claude/worktrees/
+.claude/codex-review/
