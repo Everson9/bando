@@ -6,7 +6,8 @@
 - Ferramenta: `node scripts/admin.js contas | teste [--apagar] | apagar <usuario>` (/api/admin, chave do release). 176 contas de teste apagadas; 37 restam.
 - Selo da live via SFU: tamanho/fps lidos do vídeo da tela. Aviso de versão nova no Mac testado no Bando.app real (Mac do GitHub).
 - **NÃO rodar test/e2e.js com o Bando do dono aberto:** os atalhos simulados chegam no app dele.
-- Próximo: configurações simples (`.specs/planos/config-simples.md`, pronto pra implementar); consertar SFU.
+- **Configurações simples IMPLEMENTADAS, não publicadas** (commits 95ff731 + b7c73f7, plano `.specs/planos/config-simples.md`): Recomendado + Opções avançadas em todas as abas, live "Automática" que desce/sobe sozinha (qualityLimitationReason), migração do localStorage. Testado: 6 abas desenham (fotos via `SHOTS=<dir> node test/smoke-app.mjs`), DMs 15/15, call+câmeras 9/9, live 2 espectadores ok. **Falta antes de publicar** (precisa do dono fora da call / Bando fechado): `test/e2e.js` completo (simula atalhos), olhar a janela da live por dentro, ver a qualidade automática agir com jogo pesando.
+- Depois: consertar SFU.
 - Correção: a linha do 0.2.21 abaixo ("SFU ok, quadros fluindo") estava errada — o vídeo contado era a câmera da Ana, não a live via SFU.
 
 ## Lote 0.2.21 PUBLICADO (2026-10-06 ~20h, dono autorizou; servidor 19h50, app 20h00)
