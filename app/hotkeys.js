@@ -31,8 +31,11 @@ function createHotkeys({ ipcMain, globalShortcut, systemPreferences, platform, s
   // stay open. Also released when bindings change or the listener stops.
   // pttSent tracks "a ptt down went out" for every key type (modifier and mouse PTT never set
   // pttKey), so rebind / listener stop / shutdown always release the mic.
-  let pttKey = null, pttTimer = null, pttSent = false;
-  const pttRelease = () => { clearInterval(pttTimer); pttKey = null; if (!pttSent) return; pttSent = false; log('  -> ptt up (fail-safe)'); send({ action: 'ptt', down: false }); };
+  let pttKey = null, pttTimer = null, pttSent = false, pttCap = null;
+  // Modifier and mouse PTT have no repeats to watch: a lost key-up would keep the mic open forever.
+  // A generous cap (a short one would cut people mid-sentence) bounds that to 90 s.
+  const pttCapStart = () => { clearTimeout(pttCap); pttCap = setTimeout(() => { log('  -> ptt cap'); pttRelease(); }, 90000); };
+  const pttRelease = () => { clearInterval(pttTimer); clearTimeout(pttCap); pttKey = null; if (!pttSent) return; pttSent = false; log('  -> ptt up (fail-safe)'); send({ action: 'ptt', down: false }); };
   const pttWatch = (k) => {
     pttKey = k; clearInterval(pttTimer);
     pttTimer = setInterval(() => { const t = held.get('k' + k); if (!t || Date.now() - t > 1200) { held.delete('k' + k); pttRelease(); } }, 300);
@@ -122,7 +125,12 @@ function createHotkeys({ ipcMain, globalShortcut, systemPreferences, platform, s
       log(`  -> ${action} ${down ? 'down' : 'up'}`);
       // Modifier keys (Alt, AltGr, Ctrl, Shift) don't always auto-repeat, so the repeat-based
       // fail-safe would cut the mic mid-sentence: for them it relies on listener stop / rebind / leaving.
-      if (action === 'ptt') { pttSent = down; if (down && !MOD_KEYS.has(e.keycode)) pttWatch(e.keycode); else if (!down) { pttKey = null; clearInterval(pttTimer); } }
+      if (action === 'ptt') {
+        pttSent = down;
+        if (down && !MOD_KEYS.has(e.keycode)) pttWatch(e.keycode);
+        else if (down) pttCapStart();
+        else { pttKey = null; clearInterval(pttTimer); clearTimeout(pttCap); }
+      }
       send({ action, down });
     }
   }
@@ -133,7 +141,7 @@ function createHotkeys({ ipcMain, globalShortcut, systemPreferences, platform, s
     log(`mouse ${btn} ${down ? 'down' : 'up'} active=${+active}`);
     if (recording) { if (down) finish({ m: btn }); return; }
     if (!active) return;
-    for (const [action, b] of Object.entries(bindings)) if (b?.m === btn) { log(`  -> ${action}`); if (action === 'ptt') pttSent = down; send({ action, down }); }
+    for (const [action, b] of Object.entries(bindings)) if (b?.m === btn) { log(`  -> ${action}`); if (action === 'ptt') { pttSent = down; if (down) pttCapStart(); else clearTimeout(pttCap); } send({ action, down }); }
   }
 
   ipcMain.on('hotkeys:set', (_, cfg = {}) => {

@@ -28,7 +28,8 @@ const LS = {
 };
 // Server address must be http(s): it's used for fetch() too, and a bad value would make
 // new WebSocket() throw at startup (boot loop with no way back to the login form).
-const okServer = (s) => { try { const u = new URL(s); return u.protocol === 'https:' || u.protocol === 'http:' ? s : null; } catch { return null; } };
+// Plain http only for a local dev server: elsewhere tokens and signaling would travel in the clear.
+const okServer = (s) => { try { const u = new URL(s); if (u.protocol === 'https:') return s; if (u.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname)) return s; return null; } catch { return null; } };
 const fmtTime = (ts) => new Date(ts).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
 const fmtDate = (ts) => {
   const d = new Date(ts), now = new Date();
@@ -410,6 +411,7 @@ net.on('disconnect', () => {
 setTimeout(() => { if (!net.connected && !S.booted) setConn('conectando ao servidor…', true); }, 1500);
 
 function showAuth() {
+  e2e.lock(); // leaving the session: the old account's key must not stay usable
   $('#app').hidden = true;
   $('#rail').innerHTML = '';
   $('#auth').hidden = false;
@@ -460,6 +462,7 @@ $('#auth-form').onsubmit = async (e) => {
   } catch { res = { ok: false, error: 'Não deu certo' }; }
   btn.disabled = false;
   if (!res.ok) { $('#auth-error').textContent = res.error || 'Não deu certo'; return; }
+  e2e.lock(); // a new sign-in never runs on an earlier account's key
   applyBootstrap(res);
   e2eStart(res, password);
 };
@@ -614,7 +617,9 @@ net.on('voice:update', ({ roomId, participants: raw }) => {
     const sm = !!mine?.serverMuted;
     if (sm !== !!S.serverMuted) {
       S.serverMuted = sm;
-      if (sm && !engine.muted) engine.setMuted(true);
+      // Remember the moderator was what closed the mic, so lifting it opens the mic again.
+      if (sm && !engine.muted) { engine.setMuted(true); S.modForcedMute = true; }
+      if (!sm) releaseModMute();
       toast(sm ? 'Um moderador te silenciou nesta call' : 'Você pode falar de novo');
       mark('user', 'voicepanel');
     }
@@ -732,9 +737,11 @@ net.on('call:ring', ({ roomId, from }) => {
 });
 net.on('voice:kicked', async ({ reason }) => {
   await engine.leave();
+  disposeStageTiles();
   S.screenBy.clear();
   S.watchVia.clear(); S.decodeWatch.clear(); // engine.leave() dropped the watch set; S.watching stays (rejoin resumes it)
   stopMusic();
+  releaseModMute();
   S.serverMuted = false;
   sound.leave();
   if (reason) toast(reason, true);
@@ -746,6 +753,9 @@ engine.addEventListener('change', () => {
   // A new (or ended) live starts from "Ninguém assistindo ainda", not the last live's state.
   const liveId = engine.screen?.id || null;
   if (liveId !== S.liveQFor) { S.liveQFor = liveId; S.liveQ = null; }
+  // Out of the call by any path (incl. a failed resume inside the engine): the watch transports are
+  // gone, so a rejoin must replay startWatching -> setWatchState. S.watching (the opt-in) stays.
+  if (!engine.roomId) S.watchVia.clear();
   mark('sidebar', 'rail', 'voicepanel', 'user', 'stage'); syncGlobalKeys();
 });
 // Ctrl+Shift+M / D also work with a game in focus, but only while in a call.
@@ -914,7 +924,7 @@ function go(g, c) {
     const ch = guild.channels.find((x) => x.id === c);
     if (ch?.type === 'text') { S.lastChan[g] = c; LS.set('lastChan', S.lastChan); }
   }
-  if (S.view.c !== c) { S.reply = null; S.editing = null; S.pending = []; }
+  if (S.view.c !== c) { S.reply = null; S.editing = null; S.pending.forEach(dropPreview); S.pending = []; }
   S.view = { g, c: c || null };
   LS.set('view', S.view);
   if (c) S.unread.delete(c);
@@ -1139,10 +1149,16 @@ function toggleDeafen() {
   mark('user', 'voicepanel', 'stage');
 }
 
+// Undo a moderator mute only if it was what muted the mic; never undeafen (setMuted(false) does).
+function releaseModMute() {
+  if (S.modForcedMute && engine.muted && !engine.deafened) engine.setMuted(false);
+  S.modForcedMute = false;
+}
 async function joinVoice(roomId, { quiet } = {}) {
   if (engine.roomId === roomId) return;
   if (engine.roomId) stopMusic(); // switching rooms: the old room's radio must not keep playing
   // A moderator mute belongs to the old room; if the new room still has it, voice:update re-sets it.
+  releaseModMute();
   S.serverMuted = false;
   try {
     await engine.join(roomId);
@@ -1158,8 +1174,10 @@ async function joinVoice(roomId, { quiet } = {}) {
 async function leaveVoice() {
   if (!engine.roomId) return;
   await engine.leave();
+  disposeStageTiles();
   S.screenBy.clear();
   S.watchVia.clear(); S.decodeWatch.clear(); // engine.leave() dropped the watch set; S.watching stays (rejoin resumes it)
+  releaseModMute();
   S.serverMuted = false; // same as voice:kicked: a moderator mute doesn't follow you out of the call
   sound.leave();
   S.focusKey = null;
@@ -1356,7 +1374,10 @@ function chatHeadHTML(channelId, ctx) {
   if (ctx.dm) {
     const inCall = (S.voice[channelId] || []).length;
     const joined = engine.roomId === channelId;
-    const prot = sealTarget(channelId)
+    const changed = sealBlocked(channelId) === 'changed';
+    const prot = changed
+      ? `<button class="e2e-tag" data-safety title="A chave de ${esc(ctx.other.name)} não é a mesma de antes. Clique e confira o código de segurança antes de mandar algo.">${icon('lock')}Chave mudou</button>`
+      : sealTarget(channelId)
       ? `<button class="e2e-tag on" data-safety title="Só você e ${esc(ctx.other.name)} conseguem ler. Clique pra ver o código de segurança.">${icon('lock')}Protegida</button>`
       : !e2e.ready() ? `<button class="e2e-tag" data-unlock title="Digite sua senha pra proteger e ler as conversas privadas neste PC">${icon('lock')}Proteger</button>`
       : `<span class="e2e-tag off" title="${esc(ctx.other.name)} ainda usa uma versão do Bando sem proteção. As mensagens vão sem criptografia de ponta a ponta.">Sem proteção: ${esc(ctx.other.name)} precisa atualizar</span>`;
@@ -1376,15 +1397,21 @@ function refreshChatHead(channelId, ctx) {
   const sf = $('[data-safety]', head);
   if (sf) sf.onclick = async () => {
     const code = await e2e.safetyCode(e2e.myPub(), ctx.other.pub);
+    const changed = sealBlocked(channelId) === 'changed';
     const m = modal(`<div class="modal-head"><h2>Conversa protegida</h2><p>Só você e ${esc(ctx.other.name)} conseguem ler estas mensagens e anexos. Nem o servidor do Bando lê.</p></div>
       <div class="field"><span>Código de segurança</span><b class="safety-code">${esc(code)}</b></div>
       <p class="muted">Quer ter certeza absoluta? Compare este código com o de ${esc(ctx.other.name)} (por ligação ou pessoalmente). Se for igual nos dois PCs, ninguém está no meio.</p>
-      <div class="modal-foot"><button class="btn primary" data-x>Fechar</button></div>`);
+      ${changed ? `<p class="form-error">A chave de ${esc(ctx.other.name)} mudou desde a última conversa. Só confirme se o código for igual no PC dele(a).</p>` : ''}
+      <div class="modal-foot">${changed ? '<button class="btn ghost" data-x>Fechar</button><button class="btn primary" data-trust>Conferi, é igual</button>' : '<button class="btn primary" data-x>Fechar</button>'}</div>`);
     $('[data-x]', m.el).onclick = () => m.close();
+    // The only way to accept a changed key: the person compared the codes.
+    const tr = $('[data-trust]', m.el);
+    if (tr) tr.onclick = () => { LS.set(pinKey(ctx.other.id), ctx.other.pub); m.close(); refreshChatHead(channelId, ctx); };
   };
 }
 
 function mountChat(main, channelId, ctx) {
+  disposeStageTiles(); // a DM call's stage (if any) is rebuilt below
   const callHere = ctx.dm && engine.roomId === channelId;
   main.innerHTML = `
     <header class="main-head"></header>
@@ -1499,6 +1526,34 @@ function sealTarget(channelId) {
   if (!dm || !e2e.ready()) return null;
   return dmOther(dm)?.pub || null;
 }
+// Trust on first use: remember the other person's key on this PC. A different key later (the
+// server could swap it to sit in the middle) blocks sending until the safety code is checked.
+const pinKey = (otherId) => 'e2ePin:' + S.me.id + ':' + otherId;
+function pinCheck(other) {
+  if (!other?.pub) return 'none';
+  const pinned = LS.get(pinKey(other.id), null);
+  if (!pinned) { LS.set(pinKey(other.id), other.pub); return 'ok'; }
+  return pinned === other.pub ? 'ok' : 'changed';
+}
+// Why this DM must not be sent right now, or null. Never fall back to plain text for a DM whose
+// other person has a key: 'locked' = our key isn't open on this PC, 'changed' = their key changed.
+function sealBlocked(channelId) {
+  const dm = S.dms.get(channelId);
+  const other = dm && dmOther(dm);
+  if (!other?.pub) return null;
+  if (!e2e.ready()) return 'locked';
+  return pinCheck(other) === 'changed' ? 'changed' : null;
+}
+function sealBlockedToast(channelId, why, what) {
+  if (why === 'locked') { toast(`Abra suas conversas protegidas (senha) pra ${what} nesta conversa`, true); askUnlock(true); return; }
+  const other = dmOther(S.dms.get(channelId));
+  toast(`A chave de ${other.name} mudou. Confira o código de segurança (cadeado no topo) antes de ${what}.`, true);
+}
+// Decrypted attachment list comes from the other app: keep only well-formed entries (a bad one
+// would throw on every render of this DM). 10 = the server's per-message cap.
+const safeAtt = (list) => (Array.isArray(list) ? list : [])
+  .filter((a) => a && typeof a === 'object' && typeof a.url === 'string').slice(0, 10)
+  .map((a) => ({ url: a.url, name: String(a.name || 'arquivo').slice(0, 200), type: String(a.type || ''), size: Number(a.size) || 0, ...(typeof a.iv === 'string' ? { iv: a.iv } : {}) }));
 async function openMsg(m) {
   if (!m?.enc || m.opened) return m;
   if (!e2e.ready()) { Object.assign(m, { locked: true, content: '', attachments: [] }); return m; }
@@ -1510,28 +1565,70 @@ async function openMsg(m) {
     const other = dm ? dmOther(dm)?.pub : null;
     const sender = mine ? e2e.myPub() : other, recip = mine ? other : e2e.myPub();
     const keyMismatch = !!dm && (!!sender && !!recip && (m.enc.from !== sender || m.enc.to !== recip));
-    Object.assign(m, { content: String(body.content || ''), attachments: Array.isArray(body.attachments) ? body.attachments : [], opened: true, locked: false, broken: false, keyMismatch });
+    Object.assign(m, { content: String(body.content || ''), attachments: safeAtt(body.attachments), opened: true, locked: false, broken: false, keyMismatch });
   } catch { Object.assign(m, { broken: true, locked: false, content: '', attachments: [] }); }
   return m;
 }
 const openAll = (list) => Promise.all(list.map(openMsg));
 const sealedFiles = new Map(); // url -> Promise<object URL>
+// Opening a DM must not download and decrypt its whole history at once (25 MB files add up):
+// pictures load when scrolled near, video/audio/files on the first click, at most 3 at a time.
 function hydrateSealed(el) {
   for (const n of $$('[data-sealed]', el)) {
-    const { sealed: url, iv, mime, k } = n.dataset;
-    const [dmId, pub] = k.split('|');
+    const url = n.dataset.sealed;
     n.removeAttribute('data-sealed');
-    if (!sealedFiles.has(url)) {
-      sealedFiles.set(url, fetch(S.server + url)
-        .then((r) => { if (!r.ok) throw new Error('arquivo'); return r.arrayBuffer(); })
-        .then((b) => e2e.openFile(dmId, pub, iv, b))
-        .then((pt) => { const u = URL.createObjectURL(new Blob([pt], { type: mime || 'application/octet-stream' })); sealedSrc.set(url, u); return u; }));
-      sealedFiles.get(url).catch(() => sealedFiles.delete(url));
+    n.dataset.sealedUrl = url;
+    if (sealedSrc.has(url)) sealedShow(n); // already opened: no new download
+    else if (n.tagName === 'IMG') sealedIO().observe(n);
+    else if (n.tagName === 'A') n.onclick = (e) => {
+      if (n.dataset.ready) return; // decrypted: the browser downloads it
+      e.preventDefault();
+      if (n._loading) return;
+      n._loading = true;
+      sealedShow(n).then((ok) => { n._loading = false; if (ok) n.click(); });
+    };
+    else {
+      n.title = 'Clique pra carregar';
+      const load = () => {
+        n.removeEventListener('pointerdown', load); n.removeEventListener('play', load);
+        sealedShow(n).then((ok) => ok && n.play?.().catch(() => {}));
+      };
+      n.addEventListener('pointerdown', load); n.addEventListener('play', load);
     }
-    sealedTouch(url).then((src) => { if (n.tagName === 'A') n.href = src; else n.src = src; })
-      .catch(() => { n.classList.add('sealed-bad'); n.title = 'Não deu pra abrir o anexo'; });
   }
   setTimeout(sealedTrim, 0); // after this pass has set the src values
+}
+let sealedObs = null;
+const sealedIO = () => sealedObs || (sealedObs = new IntersectionObserver((list) => {
+  for (const e of list) if (e.isIntersecting) { sealedObs.unobserve(e.target); sealedShow(e.target); }
+}, { rootMargin: '400px' }));
+let sealedActive = 0;
+const sealedQueue = [];
+function sealedGate(fn) {
+  return new Promise((res, rej) => {
+    // Each finish starts the next one and re-runs the trim (a file still opening can't be trimmed).
+    const run = () => { sealedActive++; fn().then(res, rej).finally(() => { sealedActive--; sealedQueue.shift()?.(); sealedTrim(); }); };
+    sealedActive < 3 ? run() : sealedQueue.push(run);
+  });
+}
+// Download + decrypt one attachment node; resolves true once its src/href is set.
+function sealedShow(n) {
+  const { sealedUrl: url, iv, mime, k } = n.dataset;
+  const [dmId, pub] = k.split('|');
+  if (!sealedFiles.has(url)) {
+    sealedFiles.set(url, sealedGate(() => fetch(S.server + url)
+      .then((r) => {
+        if (!r.ok) throw new Error('arquivo');
+        // The sender's declared size is inside the ciphertext and can lie; the server's can't.
+        if (+r.headers.get('content-length') > MAX_UPLOAD + 4096) throw new Error('grande demais');
+        return r.arrayBuffer();
+      })
+      .then((b) => e2e.openFile(dmId, pub, iv, b))
+      .then((pt) => { const u = URL.createObjectURL(new Blob([pt], { type: mime || 'application/octet-stream' })); sealedSrc.set(url, u); return u; })));
+    sealedFiles.get(url).catch(() => sealedFiles.delete(url));
+  }
+  return sealedTouch(url).then((src) => { if (n.tagName === 'A') n.href = src; else n.src = src; n.dataset.ready = '1'; n.title = ''; return true; })
+    .catch(() => { n.classList.add('sealed-bad'); n.title = 'Não deu pra abrir o anexo'; return false; });
 }
 // Decrypted attachments are blob URLs held in memory: keep only the most recent ones (LRU).
 const SEALED_MAX = 40;
@@ -1624,10 +1721,10 @@ function attachmentsHTML(list, m) {
       if (type.startsWith('audio/')) return `<audio ${sa} controls preload="none"></audio>`;
       return `<a class="file-chip" ${sa} href="#" download="${esc(a.name)}">${icon('lock')}<span>${esc(a.name)}<br><small>${fmtSize(a.size)}</small></span></a>`;
     }
-    const url = esc(S.server + a.url);
-    if (a.type.startsWith('image/')) return `<img src="${url}" alt="${esc(a.name)}" loading="lazy" data-zoom>`;
-    if (a.type.startsWith('video/')) return `<video src="${url}" controls preload="metadata"></video>`;
-    if (a.type.startsWith('audio/')) return `<audio src="${url}" controls preload="none"></audio>`;
+    const url = esc(S.server + a.url), t = String(a?.type || '');
+    if (t.startsWith('image/')) return `<img src="${url}" alt="${esc(a.name)}" loading="lazy" data-zoom>`;
+    if (t.startsWith('video/')) return `<video src="${url}" controls preload="metadata"></video>`;
+    if (t.startsWith('audio/')) return `<audio src="${url}" controls preload="none"></audio>`;
     return `<a class="file-chip" href="${url}" target="_blank" download>${icon('clip')}<span>${esc(a.name)}<br><small>${fmtSize(a.size)}</small></span></a>`;
   }).join('')}</div>`;
 }
@@ -1741,6 +1838,7 @@ function bindMessages(box, only) {
     }));
     $$('[data-react]', el).forEach((b) => (b.onclick = () => net.emit('msg:react', { messageId: id, emoji: b.dataset.react }, () => {})));
     $$('[data-zoom]', el).forEach((img) => (img.onclick = () => {
+      if (!img.src) return; // protected picture not opened yet
       const lb = document.createElement('div');
       lb.className = 'lightbox';
       lb.innerHTML = `<img src="${esc(img.src)}" alt="">`;
@@ -1785,6 +1883,8 @@ function startEdit(m) {
       if (!content && !m.attachments?.length) return deleteMessage(m);
       if (content !== m.content) {
         const pub = m.enc ? sealTarget(m.channelId) : null;
+        const why = m.enc && sealBlocked(m.channelId);
+        if (why === 'changed') { sealBlockedToast(m.channelId, why, 'editar'); return replaceMessage(m); }
         if (m.enc && !pub) { toast('Abra suas conversas protegidas (senha) pra editar', true); return replaceMessage(m); }
         await net.request('msg:edit', pub ? { messageId: m.id, enc: await e2e.seal(m.channelId, pub, { content, attachments: m.attachments || [] }) } : { messageId: m.id, content });
       }
@@ -1794,6 +1894,8 @@ function startEdit(m) {
   };
 }
 
+// A dropped attachment's thumbnail is a blob URL: free it, or each one stays in memory.
+function dropPreview(p) { if (p.preview) { URL.revokeObjectURL(p.preview); p.preview = null; } }
 function renderComposerExtras() {
   const box = $('#composer-extras');
   if (!box) return;
@@ -1806,7 +1908,7 @@ function renderComposerExtras() {
   box.innerHTML = html;
   const x = $('[data-x]', box);
   if (x) x.onclick = () => { S.reply = null; renderComposerExtras(); };
-  $$('[data-rm]', box).forEach((b) => (b.onclick = () => { S.pending = S.pending.filter((p) => p.id !== b.dataset.rm); renderComposerExtras(); }));
+  $$('[data-rm]', box).forEach((b) => (b.onclick = () => { S.pending = S.pending.filter((p) => p.id !== b.dataset.rm || (dropPreview(p), false)); renderComposerExtras(); }));
 }
 
 // Pictures go up as WebP: avatars/icons cropped to a 256 px square from the center, chat images
@@ -1865,13 +1967,15 @@ async function uploadFile(file, shrink) {
 }
 
 function addFiles(files) {
-  const dmId = S.view.c, pub = sealTarget(dmId);
+  const dmId = S.view.c, why = sealBlocked(dmId);
+  if (why) return sealBlockedToast(dmId, why, 'anexar'); // never upload a protected DM's file in the clear
+  const pub = sealTarget(dmId);
   for (const f of files.slice(0, 10)) {
     if (f.size > MAX_UPLOAD) { toast(`${f.name} passa de 25 MB`, true); continue; }
     const p = { id: Math.random().toString(36).slice(2), name: f.name || 'imagem colada', status: 'loading', preview: f.type.startsWith('image/') ? URL.createObjectURL(f) : null };
     S.pending.push(p);
     (pub ? uploadSealed(f, dmId, pub) : uploadFile(f)).then((res) => { p.status = 'done'; p.res = res; renderComposerExtras(); })
-      .catch((e) => { S.pending = S.pending.filter((x) => x !== p); toast(e.message, true); renderComposerExtras(); });
+      .catch((e) => { dropPreview(p); S.pending = S.pending.filter((x) => x !== p); toast(e.message, true); renderComposerExtras(); });
   }
   renderComposerExtras();
 }
@@ -1898,6 +2002,8 @@ async function sendMessage(channelId) {
     if (S.view.c === channelId && !S.pending.length) { S.pending = kept; S.reply = keptReply; renderComposerExtras(); } else revoke();
   };
   const pub = sealTarget(channelId);
+  const why = sealBlocked(channelId);
+  if (why) { restore(); sealBlockedToast(channelId, why, 'enviar'); return; }
   let payload = { channelId, content, attachments, replyTo };
   // Files sealed for another chat would fail again: give back only the text.
   if (attachments.some((a) => a.iv) && !pub) { toast('O anexo foi protegido pra outra conversa. Anexe de novo.', true); revoke(); ta.value = content; return; }
@@ -2256,6 +2362,7 @@ function renderTyping() {
 
 // ---------- call stage ----------
 function mountStage(main, ch) {
+  disposeStageTiles(); // the old stage's tiles are about to be detached
   main.innerHTML = `
     <header class="main-head"><h3>${icon('volume')}${esc(ch.name)}</h3><span class="spacer"></span>
       <button class="icon-btn" data-full title="Tela cheia">${icon('max')}</button></header>
@@ -2264,13 +2371,22 @@ function mountStage(main, ch) {
   setupStageControls();
 }
 
+let stageRO = null; // one at a time: each mount used to leave one behind on a detached stage
 function setupStageControls() {
   const stage = $('#stage');
   if (!stage) return;
-  new ResizeObserver(() => layoutStage()).observe(stage);
+  stageRO?.disconnect();
+  stageRO = new ResizeObserver(() => layoutStage());
+  stageRO.observe(stage);
 }
 
 const tileEls = new Map(); // key -> element (reused so <video> doesn't flicker)
+// Detached tiles kept their <video> holding remote streams (decoders, frames). Only for a remount
+// or leaving the call: never from renderStage, which would blank the live videos.
+function disposeStageTiles() {
+  for (const el of tileEls.values()) { for (const v of el.querySelectorAll('video')) v.srcObject = null; el.remove(); }
+  tileEls.clear();
+}
 function stageTiles() {
   const roomId = engine.roomId;
   const list = [...(S.voice[roomId] || [])];
