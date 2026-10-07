@@ -27,8 +27,9 @@ SCREEN_PRESETS['540p30'] = { label: '540p · 30fps', hint: '', width: 960, heigh
 export const LIVE_LADDER = ['720p60', '720p30', '540p30'];
 // Seconds. Down: 6 of the last 8 s limited (>= 0.5 s each). Up: 30 clean s, at most once per 60 s;
 // dropping again within 20 s of a step up holds that rung for 5 min (anti-yoyo). Starting values,
-// tune with test/live-bench.js.
-const AUTO = { window: 8, badNeeded: 6, badLimitedS: 0.5, cleanForUp: 30, upEveryS: 60, cooldownS: 10, warmupS: 5, yoyoS: 20, yoyoHoldS: 300, floor: 500_000, gpuDeadTicks: 5 };
+// tune with test/live-bench.js. watchWarmupS: after the first viewer joins, the bandwidth estimate
+// ramps up from below the start bitrate and reads as a 'bandwidth' limitation; only cpu counts then.
+const AUTO = { window: 8, badNeeded: 6, badLimitedS: 0.5, cleanForUp: 30, upEveryS: 60, cooldownS: 10, warmupS: 5, watchWarmupS: 15, yoyoS: 20, yoyoHoldS: 300, floor: 500_000, gpuDeadTicks: 5 };
 
 const CAMERA = { width: 1280, height: 720, fps: 30, bitrate: 1_800_000 };
 
@@ -189,6 +190,7 @@ function makeFramePipe(source, getPreset, watched = () => true) {
     // No cancel() here: cancelling can end the old capture track, whose 'ended' handler stops the
     // live. The old loop sees reader !== r and exits; switchScreen stops the old track itself.
     setSource(s) { reader = null; start(s); },
+    get drawn() { return last > 0; }, // the capture delivered at least one frame
     stop() { stopped = true; clearInterval(refresh); reader?.cancel().catch(() => {}); track.stop(); },
   };
 }
@@ -230,6 +232,7 @@ function makeVideoPipe(source, getPreset) {
   return {
     track,
     setSource(s) { v.srcObject = s; v.play().catch(() => {}); },
+    get drawn() { return last > 0; },
     stop() { stopped = true; clearInterval(watchdog); track.stop(); v.srcObject = null; },
   };
 }
@@ -473,6 +476,14 @@ export class VoiceEngine extends EventTarget {
   }
 
   #stopLocal() {
+    // Leaving while live never goes through stopScreen: end the live's side effects here too, or the
+    // auto tick keeps running and the next call's camera stays lightened.
+    if (this.screen) {
+      clearInterval(this.liveTimer); this.liveTimer = null;
+      this.camLight = false;
+      this.pipe?.stop(); this.pipe = null;
+      window.bando.boost?.(false);
+    }
     this.mic?.release ? this.mic.release() : this.mic?.getTracks().forEach((t) => t.stop());
     for (const s of [this.cam, this.screen, this.screen?.source]) s?.getTracks().forEach((t) => t.stop());
     this.mic = this.cam = this.screen = null;
@@ -908,16 +919,43 @@ export class VoiceEngine extends EventTarget {
     this.lastSample = null;
   }
 
-  // One encoder sample per second, as deltas from the previous one. null when the busiest sender
-  // changed (its counters aren't comparable) or there's nothing to read yet.
+  // One encoder sample per second, as deltas from each live sender's previous counters (a Map per
+  // sender). Limitation is the worst link's, encoded frames the busiest link's: with several direct
+  // viewers the struggling link must drive the decision, not the healthiest one. null until at least
+  // one sender has a baseline.
   async #liveSample() {
-    const s = await this.outboundStats();
-    if (!s?.id) { this.lastSample = null; return null; }
-    const cur = { id: s.id, enc: s.framesEncoded || 0, cpu: s.limDur.cpu || 0, net: s.limDur.bandwidth || 0 };
-    const prev = this.lastSample;
-    this.lastSample = cur;
-    if (!prev || prev.id !== cur.id) return null;
-    return { fps: s.fps, cpuS: Math.max(0, cur.cpu - prev.cpu), netS: Math.max(0, cur.net - prev.net), encodedD: cur.enc - prev.enc };
+    const senders = this.#screenSenders();
+    const prev = this.lastSample || new Map(), next = new Map();
+    let any = false, cpuS = 0, netS = 0, encodedD = 0;
+    for (const sender of senders) {
+      const stats = await sender.getStats().catch(() => null);
+      stats?.forEach((r) => {
+        if (r.type !== 'outbound-rtp' || r.kind === 'audio') return;
+        const lim = r.qualityLimitationDurations || {};
+        const cur = { id: r.id, enc: r.framesEncoded || 0, cpu: lim.cpu || 0, net: lim.bandwidth || 0 };
+        next.set(sender, cur);
+        const p = prev.get(sender);
+        if (!p || p.id !== cur.id) return; // new or renegotiated link: baseline only
+        any = true;
+        cpuS = Math.max(cpuS, cur.cpu - p.cpu);
+        netS = Math.max(netS, cur.net - p.net);
+        encodedD = Math.max(encodedD, cur.enc - p.enc);
+      });
+    }
+    this.lastSample = next;
+    return any ? { cpuS, netS, encodedD } : null;
+  }
+
+  // Every sender carrying the live's video: direct viewers plus the SFU upload.
+  #screenSenders() {
+    const senders = [];
+    for (const p of this.peers.values()) {
+      const sender = [...p.senderStreams].find(([s, k]) => k === 'screen' && s.track?.kind === 'video')?.[0];
+      if (sender) senders.push(sender);
+    }
+    const vt = this.screen?.getVideoTracks()[0];
+    for (const s of this.sfu?.pc?.getSenders() || []) if (vt && s.track === vt) senders.push(s);
+    return senders;
   }
 
   async #autoLiveTick() {
@@ -942,16 +980,19 @@ export class VoiceEngine extends EventTarget {
       a.bad = []; a.clean = 0; a.idle = true; this.lastSample = null;
       return;
     }
-    if (a.idle) { a.idle = false; a.warmUntil = now + AUTO.warmupS; a.pauseUntil = Math.max(a.pauseUntil, a.warmUntil); }
+    if (a.idle) { a.idle = false; a.warmUntil = now + AUTO.watchWarmupS; a.pauseUntil = Math.max(a.pauseUntil, a.warmUntil); }
     const s = await this.#liveSample();
     if (!s || !this.screen || this.auto !== a) return;
     // GPU dead-man: the canvas pipe stalled (no frames encoded with a viewer watching).
-    if (this.pipe && now >= a.warmUntil && s.encodedD === 0) a.gpuDead++; else a.gpuDead = 0;
+    // Only once the capture has delivered a frame: a source that sends nothing from the start (a
+    // minimized window) would look the same on the CPU path, and turning the GPU off wouldn't help.
+    if (this.pipe?.drawn && now >= a.warmUntil && s.encodedD === 0) a.gpuDead++; else a.gpuDead = 0;
     if (a.gpuDead === AUTO.gpuDeadTicks) { this.#emit('livegpufail'); return; }
     // fps isn't used: a static screen legitimately sends few frames. Encoder drops under load show
     // up as a 'cpu' limitation.
-    const isBad = s.cpuS + s.netS >= AUTO.badLimitedS;
-    a.bad.push({ isBad, reason: s.cpuS >= s.netS ? 'cpu' : 'net' });
+    const netS = now < a.warmUntil ? 0 : s.netS; // bandwidth estimate still ramping
+    const isBad = s.cpuS + netS >= AUTO.badLimitedS;
+    a.bad.push({ isBad, reason: s.cpuS >= netS ? 'cpu' : 'net' });
     if (a.bad.length > AUTO.window) a.bad.shift();
     a.clean = isBad ? 0 : a.clean + 1;
     const bads = a.bad.filter((x) => x.isBad);
@@ -1400,13 +1441,7 @@ export class VoiceEngine extends EventTarget {
     if (!this.screen) return null;
     // Every link sending the live (direct viewers + the SFU upload): show the one actually encoding,
     // not an idle one (a direct link nobody watches on reads 0 fps).
-    const senders = [];
-    for (const p of this.peers.values()) {
-      const sender = [...p.senderStreams].find(([s, k]) => k === 'screen' && s.track?.kind === 'video')?.[0];
-      if (sender) senders.push(sender);
-    }
-    const vt = this.screen.getVideoTracks()[0];
-    for (const s of this.sfu?.pc?.getSenders() || []) if (vt && s.track === vt) senders.push(s);
+    const senders = this.#screenSenders();
     let best = null;
     for (const sender of senders) {
       const stats = await sender.getStats().catch(() => null);

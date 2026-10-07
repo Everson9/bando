@@ -702,7 +702,12 @@ net.on('voice:kicked', async ({ reason }) => {
 });
 net.on('call:declined', ({ userId }) => toast(`${user(userId).name} recusou a chamada`));
 
-engine.addEventListener('change', () => { mark('sidebar', 'rail', 'voicepanel', 'user', 'stage'); syncGlobalKeys(); });
+engine.addEventListener('change', () => {
+  // A new (or ended) live starts from "Ninguém assistindo ainda", not the last live's state.
+  const liveId = engine.screen?.id || null;
+  if (liveId !== S.liveQFor) { S.liveQFor = liveId; S.liveQ = null; }
+  mark('sidebar', 'rail', 'voicepanel', 'user', 'stage'); syncGlobalKeys();
+});
 // Ctrl+Shift+M / D also work with a game in focus, but only while in a call.
 let globalKeys = false;
 // Customizable shortcuts (Configurações → Atalhos). Codes are uiohook key codes (main process).

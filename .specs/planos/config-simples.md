@@ -375,6 +375,7 @@ function saveHotkey(id, got) { // returns an error message or null
   - **Mutar / desmutar microfone**: when the key equals `DEFAULT_HOTKEYS.mute`, put `<span class="rec-tag">Padrão</span>` after the name
   - **Ensurdecer / voltar a ouvir**: same rule
   - **Apertar pra falar**: only when `engine.settings.inputMode === 'ptt'`
+    - Not in PTT mode, its row moves into this tab's Opções avançadas instead, so the key can be set ahead of time (test/e2e.js also clicks `[data-rec=ptt]` here without switching modes).
 - When not in PTT mode, add `<small class="muted">Quer falar só segurando uma tecla? <button class="btn ghost" data-goto-voz>Muda em Voz e vídeo</button></small>`. It calls `body.closest('.settings').querySelector('[data-tab="voz"]').click()`.
 - Rename the record button from `Gravar` to `Trocar`. Keep the ✕ "Tirar atalho".
 
@@ -463,7 +464,7 @@ The current values are read with today's defaults (`names true`, `onlySpeaking f
 - All `data-*` handlers stay the same. Bind them after render, and guard with `?.` where needed.
 
 ### 5.3 `openGuildSettings` (app.js:2800-2815)
-- **Convite:** `<div class="row"><div class="invite-code"><code>…</code></div><button type="button" class="btn" data-copy>Copiar</button></div><small class="muted">Manda pros amigos entrarem.</small>`. The `data-copy` handler: `navigator.clipboard.writeText(g.invite).then(() => toast('Convite copiado'))`.
+- **Convite:** `<div class="invite-code"><code>…</code><button type="button" class="btn" data-copy>Copiar</button></div><small class="muted">Manda pros amigos entrarem.</small>`. The button sits inside `.invite-code`, like the invite card at app.js:2826, so it takes the existing 50px `.invite-code .btn` height. The `data-copy` handler uses the existing `copyText(g.invite)`.
 - **Banidos do bando** and **Banidos das calls:** render each whole `field` only when its list is non-empty. Drop the "Ninguém banido." texts. Unban handlers unchanged.
 - Footer unchanged.
 
