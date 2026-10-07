@@ -55,6 +55,12 @@ jobs:
       - name: Build WebRTC APM tool (sonora)
         run: cargo build --release --manifest-path wrtc/Cargo.toml
 
+      - name: Cache downloads
+        uses: actions/cache@v4
+        with:
+          path: tools/voice-bench/work/dl
+          key: voice-bench-dl-v1
+
       - name: Prepare data (download + mix)
         run: python prep.py
 
