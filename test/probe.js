@@ -1,9 +1,10 @@
 // Dev-only: print GPU video encode status + idle RAM of the real app window.
 const { app, BrowserWindow } = require('electron');
+const { quiet, quietShow, pickScreen } = require('./_quiet');
 const path = require('path');
 if (process.argv.includes('--blocklist-off')) app.commandLine.appendSwitch('ignore-gpu-blocklist');
 app.whenReady().then(async () => {
-  const w = new BrowserWindow({ width: 1280, height: 780, show: true, webPreferences: { preload: path.join(__dirname, '..', 'app', 'preload.js'), sandbox: true, contextIsolation: true, spellcheck: false } });
+  const w = quietShow(new BrowserWindow(quiet({ width: 1280, height: 780, show: true, webPreferences: { preload: path.join(__dirname, '..', 'app', 'preload.js'), sandbox: true, contextIsolation: true, spellcheck: false } })));
   w.loadFile(path.join(__dirname, '..', 'app', 'renderer', 'index.html'));
   await new Promise((r) => setTimeout(r, 3000));
   const st = app.getGPUFeatureStatus();

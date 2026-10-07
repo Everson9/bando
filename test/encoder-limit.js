@@ -3,6 +3,7 @@
 // canvas; we read which encoder each one got and the fps it reaches. No server needed.
 // Run: npx electron test/encoder-limit.js
 const { app, BrowserWindow } = require('electron');
+const { quiet, quietShow, pickScreen } = require('./_quiet');
 
 app.commandLine.appendSwitch('enable-features', ['MediaFoundationH264Encoding', 'MediaFoundationH264CbpEncoding', 'UseMediaFoundationVideoEncodeAcceleratorForH264',
   'RtcHardwareVideoEncoding', 'MediaFoundationVideoEncodeAccelerator', 'PlatformH264Encoder'].join(','));
@@ -41,7 +42,7 @@ window.run = run;
 </script></body>`;
 
 app.whenReady().then(async () => {
-  const w = new BrowserWindow({ width: 1300, height: 760, show: true, webPreferences: { backgroundThrottling: false } });
+  const w = quietShow(new BrowserWindow(quiet({ width: 1300, height: 760, show: true, webPreferences: { backgroundThrottling: false } })));
   await w.loadURL('data:text/html,' + encodeURIComponent(PAGE));
   await new Promise((r) => setTimeout(r, 1000));
   const cases = (process.env.CASES || '1,2,3,4,6,8').split(',').map(Number);

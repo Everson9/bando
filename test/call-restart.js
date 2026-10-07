@@ -3,6 +3,7 @@
 // Starts (and restarts) its own local "wrangler dev" on :8799. Windows and macOS.
 // Run: npx electron test/call-restart.js
 const { app, BrowserWindow, session, ipcMain } = require('electron');
+const { quiet, quietShow, pickScreen } = require('./_quiet');
 const path = require('path');
 const { spawn, execSync } = require('child_process');
 app.commandLine.appendSwitch('use-fake-device-for-media-stream');
@@ -48,8 +49,8 @@ function stopServer() {
 function mk(name, x) {
   const ses = session.fromPartition('restart-' + name + Date.now());
   ses.setPermissionRequestHandler((_, __, cb) => cb(true));
-  const w = new BrowserWindow({ x, y: 20, width: 900, height: 640, show: true, backgroundColor: '#0E0F12',
-    webPreferences: { session: ses, preload: path.join(__dirname, '..', 'app', 'preload.js'), contextIsolation: true, sandbox: true, backgroundThrottling: false, additionalArguments: ['--versao=' + require('../package.json').version] } });
+  const w = quietShow(new BrowserWindow(quiet({ x, y: 20, width: 900, height: 640, show: true, backgroundColor: '#0E0F12',
+    webPreferences: { session: ses, preload: path.join(__dirname, '..', 'app', 'preload.js'), contextIsolation: true, sandbox: true, backgroundThrottling: false, additionalArguments: ['--versao=' + require('../package.json').version] } })));
   w.webContents.on('console-message', (_e, level, msg) => { if (level >= (process.env.VERBOSE ? 2 : 3)) console.log(`[${name}]`, msg.slice(0, 200)); });
   return w;
 }

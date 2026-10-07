@@ -12,7 +12,7 @@ const SERVER = process.env.SERVER || 'http://localhost:8799';
 const PORT = 9333 + Math.floor(Math.random() * 500);
 const bin = process.argv[2];
 const args = ['--perfil=smoke' + Date.now().toString(36), `--remote-debugging-port=${PORT}`];
-const env = { ...process.env };
+const env = { ...process.env, BANDO_QUIET: '1' }; // 2nd monitor, no focus (app/main.js)
 delete env.ELECTRON_RUN_AS_NODE;
 const child = bin
   ? spawn(bin, args, { env, stdio: 'ignore' })

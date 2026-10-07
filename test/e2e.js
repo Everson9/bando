@@ -1,6 +1,7 @@
 // Dev-only smoke run: two windows (separate sessions) register, create/join a bando, chat,
 // join voice with fake devices, turn on camera, and save screenshots. Run: npx electron test/e2e.js <outDir>
 const { app, BrowserWindow, session, desktopCapturer, ipcMain } = require('electron');
+const { quiet, quietShow, pickScreen, screensFirst } = require('./_quiet');
 const path = require('path');
 const fs = require('fs');
 
@@ -18,7 +19,7 @@ app.commandLine.appendSwitch('disable-features', 'HardwareMediaKeyHandling,Media
 app.commandLine.appendSwitch('force-fieldtrials', 'WebRTC-Video-MinVideoBitrate/Enabled,br:1000kbps/');
 
 ipcMain.handle('screen:sources', async () => {
-  const s = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 320, height: 180 } });
+  const s = screensFirst(await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 320, height: 180 } }));
   return s.map((x) => ({ id: x.id, name: x.name, kind: x.id.startsWith('screen') ? 'screen' : 'window', thumb: x.thumbnail.toDataURL(), icon: null }));
 });
 let pending = null;
@@ -59,12 +60,12 @@ function mk(name, x) {
   ses.setPermissionRequestHandler((_, __, cb) => cb(true));
   ses.setDisplayMediaRequestHandler(async (_, cb) => {
     const s = await desktopCapturer.getSources({ types: ['screen'] });
-    cb({ video: s.find((x) => x.id === pending?.id) || s[0] });
+    cb({ video: s.find((x) => x.id === pending?.id) || pickScreen(s) });
   });
-  const w = new BrowserWindow({
+  const w = quietShow(new BrowserWindow(quiet({
     x, y: 20, width: 1280, height: 780, show: true, backgroundColor: '#0E0F12',
     webPreferences: { session: ses, preload: path.join(__dirname, '..', 'app', 'preload.js'), contextIsolation: true, sandbox: true, backgroundThrottling: false, additionalArguments: ['--versao=' + require('../package.json').version] },
-  });
+  })));
   w.loadFile(path.join(__dirname, '..', 'app', 'renderer', 'index.html'));
   w.webContents.on('console-message', (_e, level, msg) => { if (level >= 2) console.log(`[${name}]`, msg); });
   return w;

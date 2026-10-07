@@ -67,7 +67,14 @@ function createWindow() {
       new Notification({ title: 'O Bando continua aberto', body: 'Ele fica aqui na bandeja (perto do relógio). Clique direito no ícone → Sair pra fechar de vez.', silent: true }).show();
     }
   });
-  win.once('ready-to-show', () => win.show());
+  // BANDO_QUIET=1 (tests only, see test/smoke-app.mjs): open on the 2nd monitor without taking
+  // focus, so a test run never pulls the owner out of a game.
+  win.once('ready-to-show', () => {
+    if (!process.env.BANDO_QUIET) return win.show();
+    const other = screen.getAllDisplays().find((d) => d.id !== screen.getPrimaryDisplay().id);
+    if (other) win.setPosition(other.bounds.x + 40, other.bounds.y + 40);
+    win.showInactive();
+  });
   for (const ev of ['focus', 'blur', 'show', 'hide', 'minimize', 'restore']) win.on(ev, () => overlay?.onMainFocus());
   win.on('closed', () => { win = null; overlay?.destroy(); }); // no stale call list left on screen
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));

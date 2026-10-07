@@ -3,6 +3,7 @@
 // ciphertext; then the receiver reloads (key from this PC) and signs in on a "new PC" (key from
 // the password). Run: SERVER=http://localhost:8799 npx electron test/e2e-dm.js
 const { app, BrowserWindow, session, ipcMain } = require('electron');
+const { quiet, quietShow, pickScreen } = require('./_quiet');
 const path = require('path');
 app.commandLine.appendSwitch('mute-audio');
 for (const ch of ['update:state', 'update:check']) ipcMain.handle(ch, () => ({ status: 'manual' }));
@@ -17,8 +18,8 @@ const ok = (c, label) => { console.log((c ? 'PASS ' : 'FAIL ') + label); if (!c)
 
 function mk(name, x) {
   const ses = session.fromPartition('e2edm-' + name + Date.now());
-  const w = new BrowserWindow({ x, y: 20, width: 1100, height: 760, show: true, backgroundColor: '#0E0F12',
-    webPreferences: { session: ses, preload: path.join(__dirname, '..', 'app', 'preload.js'), contextIsolation: true, sandbox: true, backgroundThrottling: false, additionalArguments: ['--versao=' + require('../package.json').version] } });
+  const w = quietShow(new BrowserWindow(quiet({ x, y: 20, width: 1100, height: 760, show: true, backgroundColor: '#0E0F12',
+    webPreferences: { session: ses, preload: path.join(__dirname, '..', 'app', 'preload.js'), contextIsolation: true, sandbox: true, backgroundThrottling: false, additionalArguments: ['--versao=' + require('../package.json').version] } })));
   w.webContents.on('console-message', (_e, level, msg) => { if (level >= 2) console.log(`[${name}]`, msg); });
   return w;
 }

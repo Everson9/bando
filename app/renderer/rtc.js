@@ -152,18 +152,31 @@ function makeCanvasPipe(source, getPreset, watched = () => true) {
 // it arrives. No hidden <video>, no compositor: a game covering the window can't throttle it, and
 // a static screen sends nothing new except a 2 fps refresh so a viewer who just joined gets a
 // keyframe right away.
+// The output keeps ONE size for the whole live (the preset's, even numbers). It used to follow
+// each captured frame, so a shared WINDOW being resized (or an odd size like 1037x611) changed the
+// encoded resolution mid-live, and the hardware encoder sometimes never came back: black live for
+// friends. Now the window is fitted inside, with black bars, and lower quality is the encoder's
+// job (scaleResolutionDownBy), not a new canvas size.
+function liveCanvasSize(pr) {
+  return { w: Math.max(2, Math.round(pr.width / 2) * 2), h: Math.max(2, Math.round(pr.height / 2) * 2) };
+}
 function makeFramePipe(source, getPreset, watched = () => true) {
   const c = document.createElement('canvas');
   let ctx = c.getContext('2d', { alpha: false });
-  let stopped = false, lost = false, last = 0, reader = null;
+  let stopped = false, lost = false, last = 0, lastSrc = 0, reader = null, srcW = 0, srcH = 0, noticed = false;
   c.addEventListener('contextlost', (e) => { e.preventDefault(); lost = true; });
-  c.addEventListener('contextrestored', () => { lost = false; ctx = c.getContext('2d', { alpha: false }); });
+  c.addEventListener('contextrestored', () => { lost = false; ctx = c.getContext('2d', { alpha: false }); srcW = srcH = 0; });
+  let size = liveCanvasSize(getPreset());
+  c.width = size.w; c.height = size.h;
   const track = c.captureStream(0).getVideoTracks()[0];
-  const fit = (sw, sh) => {
-    const pr = getPreset();
-    const k = Math.min(1, pr.width / sw, pr.height / sh);
-    const w = Math.max(2, Math.round((sw * k) / 2) * 2), h = Math.max(2, Math.round((sh * k) / 2) * 2);
-    if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+  const clear = () => { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, c.width, c.height); };
+  clear();
+  const draw = (f) => {
+    const sw = f.displayWidth, sh = f.displayHeight;
+    if (sw !== srcW || sh !== srcH) { srcW = sw; srcH = sh; clear(); } // new shape: wipe old bars
+    const k = Math.min(c.width / sw, c.height / sh);
+    const w = Math.round(sw * k), h = Math.round(sh * k);
+    ctx.drawImage(f, Math.floor((c.width - w) / 2), Math.floor((c.height - h) / 2), w, h);
   };
   const pump = async (vt) => {
     const r = (reader = new MediaStreamTrackProcessor({ track: vt, maxBufferSize: 1 }).readable.getReader());
@@ -172,10 +185,10 @@ function makeFramePipe(source, getPreset, watched = () => true) {
       try { res = await r.read(); } catch { break; }
       if (res.done) break;
       const f = res.value;
+      lastSrc = performance.now(); noticed = false;
       try {
         if (!lost && reader === r && (watched() || performance.now() - last >= 200)) {
-          fit(f.displayWidth, f.displayHeight);
-          ctx.drawImage(f, 0, 0, c.width, c.height);
+          draw(f);
           track.requestFrame();
           last = performance.now();
         }
@@ -184,13 +197,28 @@ function makeFramePipe(source, getPreset, watched = () => true) {
   };
   const start = (stream) => { const vt = stream.getVideoTracks()[0]; if (vt) pump(vt); };
   start(source);
-  const refresh = setInterval(() => { if (!stopped && !lost && last && performance.now() - last > 500) { track.requestFrame(); last = performance.now(); } }, 250);
+  const refresh = setInterval(() => {
+    if (stopped || lost || !last) return;
+    // A minimized window delivers no frames: keep the last image but say why it froze.
+    if (lastSrc && performance.now() - lastSrc > 2500 && !noticed) {
+      noticed = true;
+      const bh = Math.round(c.height * 0.09);
+      ctx.fillStyle = 'rgba(14,15,18,0.82)'; ctx.fillRect(0, c.height - bh, c.width, bh);
+      ctx.fillStyle = '#EEF0F3'; ctx.font = `700 ${Math.round(bh * 0.45)}px "Barlow Condensed", sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText('Janela minimizada ou parada · a imagem volta quando ela voltar', c.width / 2, c.height - bh / 2);
+      track.requestFrame(); last = performance.now();
+    }
+    if (performance.now() - last > 500) { track.requestFrame(); last = performance.now(); }
+  }, 250);
   return {
     track,
     // No cancel() here: cancelling can end the old capture track, whose 'ended' handler stops the
     // live. The old loop sees reader !== r and exits; switchScreen stops the old track itself.
-    setSource(s) { reader = null; start(s); },
+    setSource(s) { reader = null; srcW = srcH = 0; start(s); },
     get drawn() { return last > 0; }, // the capture delivered at least one frame
+    get height() { return c.height; },
+    // Manual quality change (a different preset size): the one deliberate size change of a live.
+    resize(pr) { const n = liveCanvasSize(pr); if (n.w !== c.width || n.h !== c.height) { c.width = n.w; c.height = n.h; srcW = srcH = 0; clear(); } },
     stop() { stopped = true; clearInterval(refresh); reader?.cancel().catch(() => {}); track.stop(); },
   };
 }
@@ -237,11 +265,12 @@ function makeVideoPipe(source, getPreset) {
   };
 }
 
-function applyScreenParams(params, pr) {
+function applyScreenParams(params, pr, canvasH = 0) {
   const enc = params.encodings[0];
   enc.maxBitrate = Math.round(pr.bitrate * 1.15);
   enc.maxFramerate = pr.fps;
-  enc.scaleResolutionDownBy = 1;
+  // Canvas height fixed for the live (makeFramePipe): smaller presets are an encoder downscale.
+  enc.scaleResolutionDownBy = canvasH && pr.height && canvasH > pr.height ? canvasH / pr.height : 1;
   enc.priority = enc.networkPriority = 'high';
   params.degradationPreference = pr.keep === 'resolution' || (!pr.keep && pr.content === 'detail') ? 'maintain-resolution' : 'maintain-framerate';
 }
@@ -781,6 +810,7 @@ export class VoiceEngine extends EventTarget {
       this.liveAuto = false;
       preset = VoiceEngine.makePreset(presetKey, mbps, priority);
       if (this.screenCodec === 'VP8') preset = softCap(preset);
+      this.pipe?.resize?.(preset); // a chosen quality may be a different size; auto steps never resize
     }
     await this.#applyScreenPreset(preset);
   }
@@ -1259,7 +1289,7 @@ export class VoiceEngine extends EventTarget {
         if (!params.encodings?.length) continue;
         const enc = params.encodings[0];
         if (kind === 'screen' && sender.track.kind === 'video') {
-          applyScreenParams(params, this.#loadedPreset());
+          applyScreenParams(params, this.#loadedPreset(), this.pipe?.height);
         } else if (kind === 'cam') {
           // The camera goes out once per friend (mesh): lighter as the call grows, so it doesn't
           // eat the upload and the encoder the live and the voice need.

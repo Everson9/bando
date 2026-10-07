@@ -2,6 +2,7 @@
 // asked). No keyboard input at all — safe to run while the owner's Bando is open in a call.
 // Needs the real server (only it has SFU keys). Run: npx electron test/sfu-live.js
 const { app, BrowserWindow, session, desktopCapturer, ipcMain } = require('electron');
+const { quiet, quietShow, pickScreen, screensFirst } = require('./_quiet');
 const path = require('path');
 app.commandLine.appendSwitch('use-fake-device-for-media-stream');
 app.commandLine.appendSwitch('use-fake-ui-for-media-stream');
@@ -17,7 +18,9 @@ ipcMain.handle('audio:excludable', () => false);
 ipcMain.handle('hotkeys:status', () => ({}));
 ipcMain.handle('asset:read', async (_, name) => { const b = require('fs').readFileSync(path.join(__dirname, '..', 'app', 'renderer', 'vendor', 'noise', name)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); });
 for (const ch of ['app:badge', 'perf:boost', 'app:attention', 'hotkeys:set', 'overlay:state']) ipcMain.on(ch, () => {});
-ipcMain.handle('screen:sources', async () => (await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 160, height: 90 } })).map((s) => ({ id: s.id, name: s.name, kind: 'screen', thumb: s.thumbnail.toDataURL(), icon: null })));
+const KIND = process.env.WINDOW ? 'window' : 'screen';
+let animWin = null;
+ipcMain.handle('screen:sources', async () => screensFirst(await desktopCapturer.getSources({ types: [KIND], thumbnailSize: { width: 160, height: 90 } })).filter((s) => KIND === 'screen' || s.name === 'janela-teste-live').map((s) => ({ id: s.id, name: s.name, kind: KIND, thumb: s.thumbnail.toDataURL(), icon: null })));
 let pending = null;
 ipcMain.handle('screen:select', (_, sel) => { pending = sel; });
 
@@ -29,9 +32,9 @@ const ok = (c, label, extra = '') => { console.log((c ? 'PASS ' : 'FAIL ') + lab
 function mk(name, x) {
   const ses = session.fromPartition('sfulive-' + name + Date.now());
   ses.setPermissionRequestHandler((_, __, cb) => cb(true));
-  ses.setDisplayMediaRequestHandler(async (_, cb) => { const s = await desktopCapturer.getSources({ types: ['screen'] }); cb({ video: s.find((x) => x.id === pending?.id) || s[0] }); });
-  const w = new BrowserWindow({ x, y: 20, width: 900, height: 640, show: true, backgroundColor: '#0E0F12',
-    webPreferences: { session: ses, preload: path.join(__dirname, '..', 'app', 'preload.js'), contextIsolation: true, sandbox: true, backgroundThrottling: false, additionalArguments: ['--versao=' + require('../package.json').version] } });
+  ses.setDisplayMediaRequestHandler(async (_, cb) => { const s = await desktopCapturer.getSources({ types: [KIND] }); cb({ video: s.find((x) => x.id === pending?.id) || pickScreen(s) }); });
+  const w = quietShow(new BrowserWindow(quiet({ x, y: 20, width: 900, height: 640, show: true, backgroundColor: '#0E0F12',
+    webPreferences: { session: ses, preload: path.join(__dirname, '..', 'app', 'preload.js'), contextIsolation: true, sandbox: true, backgroundThrottling: false, additionalArguments: ['--versao=' + require('../package.json').version] } })));
   w.webContents.on('console-message', (_e, level, msg) => { if (level >= 3) console.log(`[${name}]`, msg.slice(0, 200)); });
   return w;
 }
@@ -72,9 +75,18 @@ app.whenReady().then(async () => {
     // The badges checked below are the technical ones ("Mostrar detalhes da live").
     for (const w of W) await js(w, "localStorage.setItem('bando.liveDetails', 'true'); return 1");
     if (process.env.GPU === '0') await js(W[0], 'window.__bando.engine.settings.liveGpu = false; return 1');
+    if (process.env.WINDOW) {
+      // The window to share runs in its own process (an app can't capture its own windows).
+      animWin = require('child_process').spawn(process.execPath, [path.join(__dirname, '_anim-window.js')], { stdio: ['pipe', 'pipe', 'ignore'], env: Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== 'ELECTRON_RUN_AS_NODE')) });
+      await new Promise((r) => { animWin.stdout.on('data', (d) => { if (String(d).includes('ready')) r(); }); setTimeout(r, 8000); });
+      animWin.cmd = (c) => animWin.stdin.write(c + String.fromCharCode(10));
+      await wait(1500);
+      console.log('DBG windows', JSON.stringify((await desktopCapturer.getSources({ types: ['window'] })).map((s) => s.name).slice(0, 12)));
+    }
     // Ana goes live at the default quality.
     await js(W[0], `document.querySelector('[data-screen]').click(); return 1`);
     await wait(1500);
+    if (process.env.WINDOW) { await js(W[0], "document.querySelector('[data-k=window]')?.click(); return 1"); await wait(600); await js(W[0], "document.querySelector('[data-s]')?.click(); return 1"); await wait(400); }
     await js(W[0], `document.querySelector('[data-go]').click(); return 1`);
     await wait(5000);
     ok(await js(W[0], `return !!window.__bando.engine.screen`), 'Ana está ao vivo');
@@ -83,6 +95,18 @@ app.whenReady().then(async () => {
     await js(W[1], `document.querySelector('[data-act="watch"]').click(); return 1`);
     await wait(8000);
     const beto = await js(W[1], VIEW);
+    if (process.env.WINDOW && animWin) {
+      // Resize the shared window twice mid-live, then minimize and restore it.
+      const size0 = beto.w;
+      animWin.cmd('size 1400 820'); await wait(3000);
+      animWin.cmd('size 700 900'); await wait(3000);
+      const a = await js(W[1], VIEW); await wait(2000); const b = await js(W[1], VIEW);
+      ok(b.frames > a.frames && b.w === size0, 'janela redimensionada: Beto segue recebendo, mesma resolução', `${a.frames}→${b.frames}, ${size0}→${b.w}`);
+      animWin.cmd('min'); await wait(4000);
+      animWin.cmd('restore'); await wait(4000);
+      const c = await js(W[1], VIEW); await wait(2000); const d = await js(W[1], VIEW);
+      ok(d.frames > c.frames && d.w === size0, 'janela minimizada e restaurada: imagem volta', `${c.frames}→${d.frames}, w ${d.w}`);
+    }
     ok(beto.via === 'p2p' && beto.frames > 30, 'Beto (1º) assiste direto', JSON.stringify(beto));
     ok(await js(W[0], `return !window.__bando.engine.sfuScreen`), 'com 1 assistindo direto, ainda não sobe cópia pro servidor');
 
@@ -119,6 +143,7 @@ app.whenReady().then(async () => {
     ok(beto3.frames > beto2.frames, 'Beto continua assistindo direto', `${beto2.frames} → ${beto3.frames}`);
   } catch (e) { if (e !== 'done') ok(false, 'roteiro', String(e).slice(0, 200)); }
 
+  try { animWin?.cmd?.('quit'); animWin?.kill?.(); } catch {}
   console.log(fails ? `\n${fails} FALHA(S)` : '\nTUDO OK');
   app.exit(fails ? 1 : 0);
 }).catch((e) => { console.log('FAIL entrar ' + String(e).slice(0, 200)); app.exit(1); });
