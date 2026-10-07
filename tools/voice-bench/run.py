@@ -19,11 +19,8 @@ CONFIGS = {
     'current_leve':   ('hpf,agc,ns=high', 'hardgate', 'TODAY Leve: Chrome HPF+AGC+NS -> hard gate'),
     'chrome_ns':      ('hpf,ns=high', None, 'Chrome HPF+NS(high), AGC off, nothing else'),
     'fix_a':          ('hpf', 'hpf,rnnoise_vad,softgate_vad', 'AGC off, +HPF 90 Hz, RNNoise, soft VAD gate'),
-    'fix_b':          ('hpf,ns=high', 'rnnoise_vad,softgate_vad', 'AGC off, Chrome NS high -> RNNoise -> soft VAD gate'),
     'fix_b_mod':      ('hpf,ns=moderate', 'rnnoise_vad,softgate_vad', 'AGC off, Chrome NS moderate -> RNNoise -> soft VAD gate'),
-    'speex':          ('hpf', 'speex', 'AGC off, Speex preprocessor (sapphi 0.4.1)'),
     'gtcrn':          ('hpf', 'gtcrn', 'AGC off, GTCRN (sapphi 0.4.1, 48k mode)'),
-    'gtcrn_soft':     ('hpf', 'gtcrn,softgate_rms', 'AGC off, GTCRN -> soft RMS gate'),
     'dfn3':           ('hpf', 'dfn3', 'AGC off, DeepFilterNet3 WASM, no attenuation limit'),
     'dfn3_lim24':     ('hpf', 'dfn3_lim24', 'AGC off, DeepFilterNet3 WASM, attenuation limit 24 dB'),
     'dfn3_lim18':     ('hpf', 'dfn3_lim18', 'AGC off, DeepFilterNet3 WASM, attenuation limit 18 dB'),
@@ -53,46 +50,62 @@ def sh(cmd):
     return r.stdout
 
 mixes = sorted(glob.glob(f'{W}/mix/*.wav'))
+# timing subset: 12 files (all 6 clips x 2 noises at SNR 5 dB), run strictly one at a time
+TSUB = [m for m in mixes if m.endswith('_snr5.wav') and ('_pc_fan_' in m or '_ac_unit_' in m)]
 wrtc_sets = sorted({c[0] for n, c in CONFIGS.items() if c[0] and (not only or n in only)})
 
-def run_wrtc(opts):
-    d = f'{W}/stage/w_' + opts.replace(',', '_').replace('=', '')
-    if os.path.exists(f'{d}/_timing.json'): return opts, d
-    out = sh([WRTC_BIN, d, opts] + mixes)
-    json.dump([json.loads(out.strip().splitlines()[-1])], open(f'{d}/_timing.json', 'w'))
-    return opts, d
+def wdir(opts, sub=''): return f'{W}/stage{sub}/w_' + opts.replace(',', '_').replace('=', '')
 
-with ThreadPoolExecutor(1) as ex:  # sequential on purpose: clean CPU timing
+def run_wrtc(opts):
+    sh([WRTC_BIN, wdir(opts), opts] + mixes)
+    return opts, wdir(opts)
+
+# Phase 1: produce every output, 4 at a time (quality only, timing discarded)
+with ThreadPoolExecutor(4) as ex:
     wdirs = dict(ex.map(run_wrtc, wrtc_sets))
 
 # Clean speech through the linear part of the APM (none / hpf): reference for a fair SI-SDR
 # on chains that start with Chrome's processing (the APM's band-split + HPF change phase).
 cleans = sorted(glob.glob(f'{W}/clean/c[0-9]*.wav'))
-cleans = [c for c in cleans if not c.endswith('_act.wav')]
 for opts in ('none', 'hpf'):
-    d = f'{W}/clean_ref/{opts}'
-    if not os.path.exists(d): sh([WRTC_BIN, d, opts] + cleans)
+    sh([WRTC_BIN, f'{W}/clean_ref/{opts}', opts] + cleans)
 
 def run_cfg(name):
     opts, stages, desc = CONFIGS[name]
     out = f'{W}/out/{name}'
-    timing = []
     src = wdirs[opts] if opts else f'{W}/stage/noisy'
-    if opts: timing += json.load(open(f'{src}/_timing.json'))
     if stages:
         try:
             sh(['node', 'chain.mjs', src, out, stages])
         except RuntimeError as e:
             return name, dict(error=str(e), desc=desc)
-        timing += json.load(open(f'{out}/_timing.json'))
     else:
         shutil.copytree(src, out, dirs_exist_ok=True)
-    json.dump(timing, open(f'{out}/_timing.json', 'w'))
-    return name, dict(desc=desc, webrtc=opts, stages=stages, timing=timing)
+    return name, dict(desc=desc, webrtc=opts, stages=stages)
 
 names = [n for n in CONFIGS if not only or n in only]
-with ThreadPoolExecutor(1) as ex:  # sequential on purpose: clean CPU timing
+with ThreadPoolExecutor(4) as ex:
     res = dict(ex.map(run_cfg, names))
+
+# Phase 2: CPU timing, strictly sequential on the subset, nothing else running
+os.makedirs(f'{W}/tsub/noisy', exist_ok=True)
+for m in TSUB:
+    b = os.path.basename(m)[:-4]
+    shutil.copy(f'{W}/stage/noisy/{b}.f32', f'{W}/tsub/noisy/{b}.f32')
+wt = {}
+for opts in wrtc_sets:
+    o = sh([WRTC_BIN, f'{W}/tsub/w', opts] + TSUB)
+    wt[opts] = json.loads(o.strip().splitlines()[-1])
+for name in names:
+    r = res[name]
+    if 'error' in r: continue
+    opts, stages, _ = CONFIGS[name]
+    timing = [wt[opts]] if opts else []
+    if stages:
+        sh(['node', 'chain.mjs', f'{W}/tsub/noisy', f'{W}/tsub/out_{name}', stages])
+        timing += json.load(open(f'{W}/tsub/out_{name}/_timing.json'))
+    r['timing'] = timing
+    json.dump(timing, open(f'{W}/out/{name}/_timing.json', 'w'))
 json.dump(res, open(f'{W}/configs.json', 'w'), indent=1)
 bad = [n for n, r in res.items() if 'error' in r]
 print('done; failed:', bad)

@@ -6,7 +6,7 @@ Output (work/):
   mix/cK_<noise>_snrS.wav  noisy mixture, float32 48 kHz mono
 Everything is 48 kHz mono float32: the same rate the Bando AudioContext runs at.
 """
-import glob, json, os, re, subprocess, sys, urllib.request, zipfile
+import glob, json, os, re, subprocess, sys, time, urllib.request, zipfile
 import numpy as np, soundfile as sf
 
 SR = 48000
@@ -17,14 +17,14 @@ UA = {'User-Agent': 'Mozilla/5.0 (bando voice-bench)'}
 # Clean speech: VCTK / Valentini "clean_testset_wav" (48 kHz studio speech). License CC BY 4.0.
 VCTK = 'https://datashare.ed.ac.uk/bitstream/handle/10283/2791/clean_testset_wav.zip'
 # Fan / AC noise: Freesound, all CC0 (public domain). id -> short name. Preview MP3 URL is
-# scraped from the sound page (the HQ preview is public, no API key needed).
+# pinned below (license checked on each sound page: CC0 1.0). The HQ preview is public.
 NOISES = {
-    555790: 'pc_fan',        # savvytoo - "PC fan noise"
-    868380: 'laptop_fan',    # cb9382 - "Macbook Fans"
-    529339: 'room_fan',      # zawmbbeh - "My room, and its noisy fan"
-    732459: 'desk_fan',      # Yanqooba - "Fan noise"
-    625419: 'ac_window',     # abhisheky948 - "Household Air Conditioner Window Mounted 02"
-    648721: 'ac_unit',       # itinerantmonk108 - "Air Conditioner.wav"
+    555790: ('pc_fan', '555/555790_12463302'),        # savvytoo - "PC fan noise"
+    868380: ('laptop_fan', '868/868380_19181807'),    # cb9382 - "Macbook Fans"
+    529339: ('room_fan', '529/529339_11733594'),      # zawmbbeh - "My room, and its noisy fan"
+    732459: ('desk_fan', '732/732459_15903881'),      # Yanqooba - "Fan noise"
+    625419: ('ac_window', '625/625419_13366994'),     # abhisheky948 - "Household Air Conditioner Window Mounted 02"
+    648721: ('ac_unit', '648/648721_2397507'),       # itinerantmonk108 - "Air Conditioner.wav"
 }
 
 def get(url, dst):
@@ -38,7 +38,7 @@ def get(url, dst):
                     f.write(b)
             os.replace(dst + '.part', dst); return
         except Exception as e:
-            print('retry', url, e, file=sys.stderr)
+            print('retry', url, e, file=sys.stderr); time.sleep(10 * (attempt + 1))
     raise SystemExit(f'download failed: {url}')
 
 def decode48k(src):
@@ -91,16 +91,13 @@ with zipfile.ZipFile(zp) as z:
 
 # ---- noise
 noise_meta = {}
-for sid, name in NOISES.items():
-    page = urllib.request.urlopen(urllib.request.Request(f'https://freesound.org/s/{sid}/', headers=UA), timeout=60).read().decode('utf8', 'ignore')
-    m = re.search(r'https://cdn\.freesound\.org/previews/\d+/\d+_\d+-hq\.mp3', page)
-    if not m: raise SystemExit(f'no preview for {sid}')
-    lic = 'CC0' if 'publicdomain/zero' in page else 'UNKNOWN'
-    dst = f'{W}/dl/{name}.mp3'; get(m.group(0), dst)
+for sid, (name, pv) in NOISES.items():
+    url = f'https://cdn.freesound.org/previews/{pv}-hq.mp3'; lic = 'CC0'
+    dst = f'{W}/dl/{name}.mp3'; get(url, dst)
     x = decode48k(dst)
     x = x[int(0.5 * SR):len(x) - int(0.5 * SR)]   # drop fade in/out
     x -= x.mean()
-    noise_meta[name] = dict(freesound_id=sid, url=f'https://freesound.org/s/{sid}/', preview=m.group(0), license=lic, seconds=round(len(x) / SR, 1))
+    noise_meta[name] = dict(freesound_id=sid, url=f'https://freesound.org/s/{sid}/', preview=url, license=lic, seconds=round(len(x) / SR, 1))
     need = max(len(c) for c, _ in cleans) + SR
     if len(x) < need:  # loop with a 50 ms crossfade
         fade = int(0.05 * SR); ramp = np.linspace(0, 1, fade)
