@@ -165,12 +165,21 @@ function makeFramePipe(source, getPreset, watched = () => true) {
   let ctx = c.getContext('2d', { alpha: false });
   let stopped = false, lost = false, last = 0, lastSrc = 0, reader = null, srcW = 0, srcH = 0, noticed = false;
   c.addEventListener('contextlost', (e) => { e.preventDefault(); lost = true; });
-  c.addEventListener('contextrestored', () => { lost = false; ctx = c.getContext('2d', { alpha: false }); srcW = srcH = 0; });
   let size = liveCanvasSize(getPreset());
   c.width = size.w; c.height = size.h;
   const track = c.captureStream(0).getVideoTracks()[0];
   const clear = () => { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, c.width, c.height); };
   clear();
+  // A restored context is blank and a static window may never send another frame: paint a
+  // slate instead of silent black. The next real frame redraws over it (srcW was reset).
+  c.addEventListener('contextrestored', () => {
+    lost = false; ctx = c.getContext('2d', { alpha: false }); srcW = srcH = 0;
+    clear();
+    const bh = Math.round(c.height * 0.09);
+    ctx.fillStyle = '#EEF0F3'; ctx.font = `700 ${Math.round(bh * 0.45)}px "Barlow Condensed", sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('Imagem reiniciando · volta quando a janela mudar', c.width / 2, c.height / 2);
+    noticed = false; try { track.requestFrame(); } catch {} last = performance.now();
+  });
   const draw = (f) => {
     const sw = f.displayWidth, sh = f.displayHeight;
     if (sw !== srcW || sh !== srcH) { srcW = sw; srcH = sh; clear(); } // new shape: wipe old bars
@@ -214,11 +223,24 @@ function makeFramePipe(source, getPreset, watched = () => true) {
     track,
     // No cancel() here: cancelling can end the old capture track, whose 'ended' handler stops the
     // live. The old loop sees reader !== r and exits; switchScreen stops the old track itself.
-    setSource(s) { reader = null; srcW = srcH = 0; start(s); },
+    // Wipe the old source right away (one black frame) so a new window that sends nothing
+    // can't keep re-broadcasting the previous screen; the stale-banner timer restarts too.
+    setSource(s) { reader = null; srcW = srcH = 0; if (!lost) { clear(); track.requestFrame(); } lastSrc = performance.now(); noticed = false; start(s); },
     get drawn() { return last > 0; }, // the capture delivered at least one frame
     get height() { return c.height; },
     // Manual quality change (a different preset size): the one deliberate size change of a live.
-    resize(pr) { const n = liveCanvasSize(pr); if (n.w !== c.width || n.h !== c.height) { c.width = n.w; c.height = n.h; srcW = srcH = 0; clear(); } },
+    // Keep the last picture (stretched for one frame) instead of black: a static source may
+    // never repaint it.
+    resize(pr) {
+      const n = liveCanvasSize(pr);
+      if (n.w === c.width && n.h === c.height) return;
+      let snap = null;
+      try { snap = document.createElement('canvas'); snap.width = c.width; snap.height = c.height; snap.getContext('2d').drawImage(c, 0, 0); } catch { snap = null; }
+      c.width = n.w; c.height = n.h; // resizing resets the 2D context state
+      srcW = srcH = 0; clear();
+      if (snap && !lost) { try { ctx.drawImage(snap, 0, 0, c.width, c.height); } catch {} }
+      try { track.requestFrame(); last = performance.now(); } catch {}
+    },
     stop() { stopped = true; clearInterval(refresh); reader?.cancel().catch(() => {}); track.stop(); },
   };
 }
@@ -288,6 +310,8 @@ export class VoiceEngine extends EventTarget {
     this.roomId = null;
     this.peers = new Map(); // socketId -> peer
     this.mic = null;
+    this.callGen = 0; // bumped on join/leave: a slow mic/camera/screen request from an old call is dropped
+    this.micReq = 0; // newest setInput request wins
     this.cam = null;
     this.screen = null;
     this.screenPreset = SCREEN_PRESETS[DEFAULT_PRESET];
@@ -303,7 +327,8 @@ export class VoiceEngine extends EventTarget {
     this.sfuAvailable = false;
     this.sfuScreen = null; // what we publish: { session, video, audio, mids }
     this.sfuStreams = new Map(); // streamId -> { stream, mids, el, userId } pulled from the SFU
-    this.watchState = { watch: null, via: null };
+    // Every live we watch (streamId -> via). Sent as a comma-joined 'watch' so each sharer counts us.
+    this.watchSet = new Map();
     this.ctx = null;
     this.meters = new Map(); // key -> { analyser, buf }
     this.speaking = new Set();
@@ -463,6 +488,8 @@ export class VoiceEngine extends EventTarget {
 
   async join(roomId) {
     if (this.roomId) await this.leave();
+    this.callGen++;
+    if (this.screen) this.stopScreen(true); // an orphan live must never ride into a new call
     await this.#loadIce();
     try {
       this.mic = await this.#getMic();
@@ -487,6 +514,7 @@ export class VoiceEngine extends EventTarget {
 
   async leave() {
     if (!this.roomId) return;
+    this.callGen++;
     clearTimeout(this.pttTimer); this.pttDown = false;
     this.socket.emit('voice:leave', {}, () => {});
     for (const id of [...this.peers.keys()]) this.#dropPeer(id);
@@ -494,7 +522,7 @@ export class VoiceEngine extends EventTarget {
     this.sfuScreen = null;
     this.sfu?.destroy();
     this.sfu = null;
-    this.watchState = { watch: null, via: null };
+    this.watchSet.clear();
     this.#stopLocal();
     this.roomId = null;
     this.speaking.clear();
@@ -527,14 +555,21 @@ export class VoiceEngine extends EventTarget {
       deafened: this.deafened,
       video: this.cam?.id || null,
       screen: this.screen?.id || null,
-      watch: this.watchState.watch,
-      via: this.watchState.via,
+      watch: [...this.watchSet.keys()].join(',') || null,
+      via: [...this.watchSet.values()][0] || null, // one value is enough while the SFU is off (all p2p)
       sfu: this.sfuScreen ? { session: this.sfuScreen.session, video: this.sfuScreen.video, audio: this.sfuScreen.audio } : null,
     });
   }
 
-  setWatchState(watch, via) {
-    this.watchState = { watch: watch || null, via: watch ? via : null };
+  // Old single-value view (tests read it): the joined list and the first via.
+  get watchState() {
+    return { watch: [...this.watchSet.keys()].join(',') || null, via: [...this.watchSet.values()][0] || null };
+  }
+
+  // via set: we watch this live; via null: we stopped watching it (the others stay).
+  setWatchState(id, via) {
+    if (!id) return;
+    if (via) this.watchSet.set(id, via); else this.watchSet.delete(id);
     this.#pushState();
   }
 
@@ -616,7 +651,23 @@ export class VoiceEngine extends EventTarget {
       if (this.sfuStreams.get(streamId) !== entry) return this.sfu.close(got.map((g) => g.mid));
       entry.mids = got.map((g) => g.mid);
       entry.stream = new MediaStream(got.map((g) => g.track));
-      const at = got.find((g) => g.track.kind === 'audio')?.track;
+      // A track arriving is not proof of video: SFU viewers once got packets and 0 decoded frames
+      // forever. Wait (up to 8 s) for a decoded frame, else fail so the app falls back to P2P.
+      const vt = got.find((g) => g.track.kind === 'video')?.track;
+      if (vt) {
+        const deadline = Date.now() + 8000;
+        let ok = false;
+        while (!ok && Date.now() < deadline && this.sfuStreams.get(streamId) === entry) {
+          await new Promise((r) => setTimeout(r, 500));
+          try {
+            const st = await this.sfu?.pc?.getStats(vt);
+            st?.forEach((s) => { if (s.type === 'inbound-rtp' && s.kind === 'video' && (s.framesDecoded || 0) > 0) ok = true; });
+          } catch {}
+        }
+        if (this.sfuStreams.get(streamId) !== entry) return; // unwatched meanwhile: unwatchSfu closed the mids
+        if (!ok) { this.sfu?.close(entry.mids); throw new Error('SFU sem frames'); }
+      }
+      const at =got.find((g) => g.track.kind === 'audio')?.track;
       if (at) {
         const el = new Audio();
         el.autoplay = true;
@@ -716,16 +767,23 @@ export class VoiceEngine extends EventTarget {
   async setInput(deviceId) {
     this.settings.inputId = deviceId;
     if (!this.roomId || !this.mic) return;
+    const gen = this.callGen, req = ++this.micReq;
     const fresh = await this.#getMic();
+    const drop = () => (fresh.release ? fresh.release() : fresh.getTracks().forEach((t) => t.stop()));
+    // Left the call, or a newer device pick took over while this one was opening.
+    if (gen !== this.callGen || req !== this.micReq || !this.mic) return drop();
+    // Swap this.mic first, so leave() and newer requests always see (and release) the latest one.
+    const old = this.mic;
+    this.mic = fresh;
+    this.#meter('me', this.mic);
     const track = fresh.getAudioTracks()[0];
     track.enabled = this.#micOpen();
     for (const p of this.peers.values()) {
+      if (req !== this.micReq || gen !== this.callGen) break; // a newer request (or leave) took over
       const sender = p.pc.getSenders().find((s) => s.track?.kind === 'audio' && p.senderStreams.get(s) === 'mic');
       if (sender) await sender.replaceTrack(track);
     }
-    this.mic.release ? this.mic.release() : this.mic.getTracks().forEach((t) => t.stop());
-    this.mic = fresh;
-    this.#meter('me', this.mic);
+    old.release ? old.release() : old.getTracks().forEach((t) => t.stop());
   }
 
   setOutput(deviceId) {
@@ -832,13 +890,14 @@ export class VoiceEngine extends EventTarget {
   // watching (same stream id, no renegotiation).
   async switchScreen(sourceId, withAudio) {
     if (!this.screen) return;
+    const live = this.screen; // taken before awaiting: the live may end (or be replaced) meanwhile
     const preset = this.screenPreset;
     await window.bando.selectScreen({ id: sourceId, audio: !!withAudio });
     const fresh = await navigator.mediaDevices.getDisplayMedia({
       video: { width: { ideal: preset.width, max: preset.width }, height: { ideal: preset.height, max: preset.height }, frameRate: { ideal: preset.fps, max: preset.fps } },
       audio: withAudio ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2 } : false,
     });
-    const live = this.screen;
+    if (this.screen !== live) { fresh.getTracks().forEach((t) => t.stop()); return; }
     const nv = fresh.getVideoTracks()[0];
     nv.contentHint = preset.content;
     if (this.pipe) {
@@ -850,14 +909,17 @@ export class VoiceEngine extends EventTarget {
     const oldV = this.pipe ? null : live.getVideoTracks()[0];
     const oldA = live.getAudioTracks()[0];
     const na = fresh.getAudioTracks()[0] || null;
+    // Asked for audio but the new capture brought none: keep the old track. Windows loopback is
+    // the whole PC's sound, not the window's, so it is still right. (stopScreen stops live's tracks.)
+    const keepA = !!withAudio && !!oldA && !na;
     const senders = [...[...this.peers.values()].flatMap((p) => p.pc.getSenders()), ...(this.sfu?.pc?.getSenders() || [])];
     for (const s of senders) {
       if (oldV && s.track === oldV) await s.replaceTrack(nv).catch(() => {});
-      else if (oldA && s.track === oldA) await s.replaceTrack(na).catch(() => {});
+      else if (oldA && !keepA && s.track === oldA) await s.replaceTrack(na).catch(() => {});
     }
     if (oldV) { live.removeTrack(oldV); live.addTrack(nv); oldV.stop(); }
-    if (oldA) { live.removeTrack(oldA); oldA.stop(); if (na) live.addTrack(na); }
-    live.source?.getTracks().forEach((t) => t !== nv && t !== na && t.stop());
+    if (oldA && !keepA) { live.removeTrack(oldA); oldA.stop(); if (na) live.addTrack(na); }
+    live.source?.getTracks().forEach((t) => t !== nv && t !== na && !(keepA && t === oldA) && t.stop());
     live.source = fresh;
     this.screenSourceId = sourceId;
     this.#emit('change');
@@ -867,6 +929,15 @@ export class VoiceEngine extends EventTarget {
   // presetKey 'auto' captures at the top rung's size (1280x720@60) so stepping up never needs a new
   // capture, then starts on the top rung this PC can do.
   async startScreen(presetKey, sourceId, withAudio, mbps, priority) {
+    // Leaving the call (or a newer start) while the capture/GPU check is pending must not bring
+    // a live back to life outside the call: drop the fresh capture instead.
+    const room = this.roomId, gen = this.callGen, op = (this.screenGen = (this.screenGen || 0) + 1);
+    if (!room) throw new Error('Fora da call');
+    const stale = (s) => {
+      if (this.roomId === room && this.callGen === gen && this.screenGen === op) return false;
+      s?.getTracks().forEach((t) => t.stop());
+      return true;
+    };
     const auto = presetKey === 'auto';
     const preset = VoiceEngine.makePreset(auto ? LIVE_LADDER[0] : presetKey, auto ? 0 : mbps, auto ? undefined : priority);
     this.screenSourceId = sourceId;
@@ -891,15 +962,18 @@ export class VoiceEngine extends EventTarget {
       stream = await capture(false);
       this.#emit('error', 'Som do PC não funcionou neste computador: live sem o som do PC.');
     }
+    if (stale(stream)) throw new Error('Saiu da call');
     const vt = stream.getVideoTracks()[0];
     vt.contentHint = preset.content;
     try { await vt.applyConstraints({ frameRate: { ideal: preset.fps, max: preset.fps }, width: { max: preset.width }, height: { max: preset.height } }); } catch {}
+    // GPU path when the PC has a hardware H.264 encoder (settings.liveGpu === false forces VP8/CPU).
+    // Checked before touching the current live, so a stale start changes nothing.
+    const gpu = this.settings.liveGpu !== false && (await gpuH264Available(preset));
+    if (stale(stream)) throw new Error('Saiu da call');
     vt.addEventListener('ended', () => this.stopScreen());
     if (this.screen) this.stopScreen(true);
     this.liveAuto = auto;
     this.liveKeep = auto ? priority : undefined;
-    // GPU path when the PC has a hardware H.264 encoder (settings.liveGpu === false forces VP8/CPU).
-    const gpu = this.settings.liveGpu !== false && (await gpuH264Available(preset));
     this.screenCodec = gpu ? 'H264' : 'VP8';
     // No hardware encoder: the processor encodes the live while the game also needs it. 720p60
     // there gave friends 1-2 fps; hold it to 720p30 and a lighter bitrate. In auto mode that is
@@ -909,6 +983,7 @@ export class VoiceEngine extends EventTarget {
     else if (!gpu) this.screenPreset = softCap(this.screenPreset);
     if (auto || !gpu) {
       try { await vt.applyConstraints({ frameRate: { ideal: this.screenPreset.fps, max: this.screenPreset.fps }, width: { max: this.screenPreset.width }, height: { max: this.screenPreset.height } }); } catch {}
+      if (stale(stream)) throw new Error('Saiu da call');
     }
     this.screenAudience = 0;
     this.pipe = gpu ? makeCanvasPipe(new MediaStream([vt]), () => this.screenPreset, () => this.screenAudience > 0) : null;
@@ -1065,7 +1140,11 @@ export class VoiceEngine extends EventTarget {
   }
 
   async startCamera(deviceId = this.settings.camId) {
-    this.cam = await VoiceEngine.openCamera(deviceId);
+    const gen = this.callGen;
+    const cam = await VoiceEngine.openCamera(deviceId);
+    // Left (or changed) the call while the camera opened, or a double click already turned it on.
+    if (gen !== this.callGen || !this.roomId || this.cam) { cam.getTracks().forEach((t) => t.stop()); return; }
+    this.cam = cam;
     for (const p of this.peers.values()) this.#addStream(p, this.cam, 'cam');
     this.#pushState();
     this.#emit('change');
@@ -1189,7 +1268,18 @@ export class VoiceEngine extends EventTarget {
         if (!p.meterStream && !this.screenIds.has(stream.id)) { p.meterStream = stream.id; this.#meter(socketId, stream); }
         this.#applyVolume(p);
       }
-      stream.onremovetrack = () => this.#emit('change');
+      // An ended live leaves an empty stream: drop it and its audio chain, or every live a friend
+      // does piles up another <audio> + boost nodes until they disconnect. screenIds/unwatched are
+      // the app's (from voice state). The mic's metered stream is left alone.
+      stream.onremovetrack = () => {
+        if (!stream.getTracks().length && p.streams.get(stream.id) === stream && p.meterStream !== stream.id) {
+          const el = p.audioEls.get(stream.id);
+          if (el) { this.#level(el, null, 0); el.srcObject = null; p.audioEls.delete(stream.id); }
+          p.streams.delete(stream.id);
+          p.recvByStream.delete(stream.id);
+        }
+        this.#emit('change');
+      };
       this.#emit('change');
     };
     pc.onconnectionstatechange = () => {

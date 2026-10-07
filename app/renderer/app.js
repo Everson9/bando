@@ -106,6 +106,7 @@ const S = {
   watchVia: new Map(), // streamId -> 'p2p' | 'sfu'
   seenVoiceUsers: new Set(), // roomId+socketId already drawn (so only arrivals animate)
   seenScreens: new Set(),
+  screenBy: new Map(), // sharer socketId -> current screen stream id
   autoWatch: LS.get('autoWatch', false),
   ping: null,
   booted: false,
@@ -606,7 +607,16 @@ net.on('voice:update', ({ roomId, participants: raw }) => {
     else if (left) sound.otherLeave();
     // Friend lives: decide once per stream whether we receive it (opt-in unless auto-watch is on).
     for (const p of participants) {
-      if (!p.screen || p.socketId === net.id) continue;
+      if (p.socketId === net.id) continue;
+      if (!p.screen) { S.screenBy.delete(p.socketId); continue; }
+      const prevId = S.screenBy.get(p.socketId);
+      S.screenBy.set(p.socketId, p.screen);
+      // Same live, new stream id (the sharer's GPU fallback restarts the capture): keep watching
+      // it, no 'went live' sound. A manual stop sends screen=null in between, so that stays opt-in.
+      if (prevId && prevId !== p.screen && !S.seenScreens.has(p.screen)) {
+        S.seenScreens.add(p.screen);
+        if (S.watching.delete(prevId)) S.watching.add(p.screen);
+      }
       engine.markScreen(p.screen);
       if (!S.seenScreens.has(p.screen)) {
         S.seenScreens.add(p.screen);
@@ -623,12 +633,12 @@ net.on('voice:update', ({ roomId, participants: raw }) => {
     // "in advance" ran a 2nd encode + upload for the whole live. It comes down again when nobody
     // has watched through it for 15 s. Viewer count also tells the live pipe how hard to work.
     if (engine.screen) {
-      const watchers = participants.filter((p) => p.socketId !== net.id && p.watch === engine.screen.id);
+      const watchers = participants.filter((p) => p.socketId !== net.id && watches(p, engine.screen.id));
       engine.setScreenAudience(watchers.length);
       const viaSfu = watchers.filter((p) => p.via === 'sfu').length;
       clearTimeout(S.sfuIdle);
       if (engine.sfuScreen && !viaSfu) S.sfuIdle = setTimeout(() => {
-        const now = (S.voice[engine.roomId] || []).filter((p) => p.socketId !== net.id && p.watch === engine.screen?.id && p.via === 'sfu').length;
+        const now = (S.voice[engine.roomId] || []).filter((p) => p.socketId !== net.id && watches(p, engine.screen?.id) && p.via === 'sfu').length;
         if (!now) engine.unpublishScreenFromSfu();
       }, 15000);
     }
@@ -694,6 +704,7 @@ net.on('call:ring', ({ roomId, from }) => {
 });
 net.on('voice:kicked', async ({ reason }) => {
   await engine.leave();
+  S.screenBy.clear();
   stopMusic();
   S.serverMuted = false;
   sound.leave();
@@ -819,19 +830,24 @@ engine.addEventListener('speaking', () => updateSpeaking());
 // session also shows the "Live travando?" tip in Versão e desempenho.
 engine.addEventListener('livequality', (e) => { S.liveQ = e.detail; if (e.detail.state === 'cpu' || e.detail.state === 'net') S.liveTrouble = true; });
 // The GPU live pipe stalled (no frames encoded with someone watching): restart the live on the CPU
-// encoder, once per session, and remember it ("Usar a placa de vídeo" turns off).
-let gpuFellBack = false;
+// encoder, once per live, and remember it ("Usar a placa de vídeo" turns off).
+let gpuFallbackFor = null; // the live stream a GPU fallback was already tried for
 engine.addEventListener('livegpufail', async () => {
-  if (gpuFellBack || !engine.screen) return;
-  gpuFellBack = true;
+  const live = engine.screen;
+  if (!live || gpuFallbackFor === live) return;
+  gpuFallbackFor = live;
   engine.settings.liveGpu = false; saveVoiceSettings();
-  const audio = engine.screen.getAudioTracks().length > 0;
+  const audio = live.getAudioTracks().length > 0;
   const keep = LS.get('liveKeep', 'auto');
   const q = engine.liveAuto ? 'auto' : engine.screenPreset.key;
   try {
     await engine.startScreen(q, engine.screenSourceId, audio, q === 'auto' ? 0 : engine.screenPreset.mbps || 0, keep === 'fps' || keep === 'res' ? keep : undefined);
     toast('A live trocou pro modo leve pra não travar.');
-  } catch (err) { console.error(err); }
+  } catch (err) {
+    console.error(err);
+    // Don't leave a frozen live up: end it and say so.
+    if (engine.screen === live) { stopLive(); toast('A live travou e não deu pra reiniciar. Começa de novo.', true); }
+  }
 });
 engine.addEventListener('error', (e) => toast(e.detail, true));
 engine.addEventListener('device', (e) => {
@@ -920,7 +936,7 @@ function voiceUsersHTML(roomId) {
     const fresh = !S.seenVoiceUsers.has(roomId + p.socketId);
     S.seenVoiceUsers.add(roomId + p.socketId);
     return `<div class="vu ${fresh && S.booted ? 'enter' : ''}" data-user="${u.id}">${avatar(u, { sid })}<span class="name">${esc(u.name)}</span><span class="flags">
-      ${p.screen ? (() => { const n = list.filter((x) => x.watch === p.screen && x.socketId !== p.socketId).length; return `<span class="live-tag" title="${n} assistindo">AO VIVO${n ? ` · ${icon('eye')}${n}` : ''}</span>`; })() : ''}
+      ${p.screen ? (() => { const n = list.filter((x) => watches(x, p.screen) && x.socketId !== p.socketId).length; return `<span class="live-tag" title="${n} assistindo">AO VIVO${n ? ` · ${icon('eye')}${n}` : ''}</span>`; })() : ''}
       ${p.video ? icon('video').replace('class="i"', 'class="i" style="color:var(--muted)"') : ''}
       ${p.socketId !== net.id && p.ver && newer(window.bando.version, p.ver) ? `<span class="old-dot" title="Versão antiga (${esc(p.ver)}): peça pra atualizar">!</span>` : ''}${p.serverMuted ? icon('hammer') : ''}${p.deafened ? icon('headOff') : p.muted ? icon('micOff') : ''}
     </span></div>`;
@@ -1105,6 +1121,7 @@ async function joinVoice(roomId, { quiet } = {}) {
 async function leaveVoice() {
   if (!engine.roomId) return;
   await engine.leave();
+  S.screenBy.clear();
   sound.leave();
   S.focusKey = null;
   stopMusic();
@@ -2213,10 +2230,12 @@ function tileAction(act, t, e) {
 
 // Hybrid live: up to P2P_VIEWERS watch directly; after that, new viewers pull from the SFU
 // (the sharer then uploads one extra copy to Cloudflare instead of one per viewer).
+// A participant's 'watch' is a comma-joined list of the lives they receive (several can be on stage).
+function watches(p, id) { return !!id && !!p.watch && p.watch.split(',').includes(id); }
 function startWatching(t) {
   const room = S.voice[engine.roomId] || [];
   const sharer = room.find((p) => p.socketId === t.sid);
-  const p2pViewers = room.filter((p) => p.socketId !== net.id && p.watch === t.streamId && p.via === 'p2p').length;
+  const p2pViewers = room.filter((p) => p.socketId !== net.id && watches(p, t.streamId) && p.via === 'p2p').length;
   const useSfu = engine.sfuAvailable && p2pViewers >= P2P_VIEWERS;
   S.watchVia.set(t.streamId, useSfu ? 'sfu' : 'p2p');
   engine.setWatchState(t.streamId, useSfu ? 'sfu' : 'p2p');
@@ -2238,7 +2257,7 @@ function stopWatching(streamId) {
   engine.setWatching(streamId, false);
   engine.unwatchSfu(streamId);
   S.watchVia.delete(streamId);
-  if (engine.watchState.watch === streamId) engine.setWatchState(null);
+  engine.setWatchState(streamId, null); // drops only this one; other watched lives stay
 }
 function pullSfu(sharer, streamId) {
   engine.watchSfu(streamId, sharer.userId, sharer.sfu).catch((e) => {
@@ -2328,7 +2347,7 @@ function renderStage() {
     let vw = $('.viewers', el);
     if (isScr) {
       const sid = t.isMe ? engine.screen?.id : t.streamId;
-      const who = (S.voice[engine.roomId] || []).filter((p) => p.watch && p.watch === sid && p.socketId !== t.sid).map((p) => user(p.userId).name);
+      const who = (S.voice[engine.roomId] || []).filter((p) => watches(p, sid) && p.socketId !== t.sid).map((p) => user(p.userId).name);
       if (!vw) { vw = document.createElement('span'); vw.className = 'viewers'; el.append(vw); }
       vw.innerHTML = `${icon('eye')}${who.length}`;
       vw.title = who.length ? `Assistindo: ${who.join(', ')}` : 'Ninguém assistindo ainda';
@@ -3024,6 +3043,7 @@ async function openScreenPicker() {
   if (stop) stop.onclick = () => { m.close(); stopLive(); };
   $('[data-go]', m.el).onclick = async () => {
     if (!chosen) return toast('Escolhe uma tela ou janela');
+    if (!engine.roomId) { m.close(); return toast('Você saiu da call'); } // left while the picker was open
     LS.set('liveQuality', quality); LS.set('liveKeep', keep); LS.set('liveCap', cap); LS.set('shareAudio', audio);
     m.close();
     try {

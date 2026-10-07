@@ -117,11 +117,15 @@ app.whenReady().then(async () => {
   // getDisplayMedia() in the renderer lands here. The renderer already chose the source
   // in its own picker (thumbnails), so we just hand it over.
   ses.setDisplayMediaRequestHandler(async (_, callback) => {
+    // Consume the pick before awaiting, so overlapping requests (or a throw) can't steal
+    // or leave behind a stale selection.
+    const sel = pendingSource; pendingSource = null;
     try {
       const sources = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 0, height: 0 } });
-      const chosen = sources.find((s) => s.id === pendingSource?.id) || sources[0];
-      const wantAudio = pendingSource?.audio && process.platform === 'win32';
-      pendingSource = null;
+      const chosen = sources.find((s) => s.id === sel?.id);
+      // The picked window/screen is gone (closed, id changed): never share something else.
+      if (!chosen) { callback({}); return; }
+      const wantAudio = sel?.audio && process.platform === 'win32';
       // Windows 11 (build ≥ 20348) can capture the PC sound *without* Bando's own playback, so
       // friends don't hear the call echoed back. Windows 10 falls back to the full mix.
       callback(wantAudio ? { video: chosen, audio: ownAudioExcludable() ? 'loopbackWithoutChrome' : 'loopback' } : { video: chosen });
