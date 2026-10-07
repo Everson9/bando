@@ -1,5 +1,22 @@
 # STATE
 
+## 07/10 (owner awake): 0.2.25, calls with 3+ people via the SFU (off for friends)
+- **SFU fixed:** VP8 through Cloudflare works. Hardware H.264 doesn't (viewer decodes 0 frames, codecId undefined; remapping the PT didn't help). So the SFU leg uses VP8 and H.264 GPU stays for P2P.
+- **Calls with 3+ people via the SFU** (plan `.specs/planos/sfu-3mais.md` + design `sfu-3mais-design.md`). Mode per call, switching without a gap (worst 0.5 s), automatic fallback to P2P. Rides the existing `sfu` field of the voice state, with no server change.
+  - **Off for friends:** the server only gives the SFU to `SFU_TESTERS=zzsfu_*`. That is a plain var passed with `--var` on deploy, so **any deploy without `--var "SFU_TESTERS:zzsfu_*"` turns it off for the tests too**.
+  - To turn it on for everyone: `SFU_ENABLED=1`. Friends pick it up on the next call join (they re-ask every 30 min in the background).
+- **0.2.25:** SFU engine (inactive for friends) + "Atualizando o Bando…" card on Windows (`app/update-bridge.js`; it only shows on the NEXT update, since the old version is the one doing the install) + 3 round-3 fixes + sticker file freed + `app/switches.js`.
+- **Server** (deployed with no one in a call): SFU only for testers + session owner check + sticker freed.
+- **Tests:** full battery 289 checks / 0 failures. New: `sfu-3mais`, `sfu-p2p-safe`, `sfu-mode-unit`, `sfu-mode-clock`, `sim-*` (6).
+- **Pending SFU work:**
+  - automatic brake at 80/95% of the 1 TB;
+  - call report;
+  - measure how the live bitrate over the SFU ramps up;
+  - a live started inside an SFU call stays VP8 if the call drops to P2P;
+  - not tested: a real call with 12+ people, double live audio.
+- **Server ping ~160 ms is the floor:** the DO sits in the US. Hint 'sam' lands in MIA/IAD; Miami saves ~20 ms; not worth migrating. It doesn't affect voice.
+- Runner lesson: PowerShell output comes back with \r, so `tr -d '\r'` before taskkill. Don't edit a .sh while bash is running it.
+
 ## Noite 06→07/10 (dono dormindo, /loop)
 - **0.2.24 (~01h):** rodada 2 do Codex: 48 achados, 38 confirmados e corrigidos (10 descartados com motivo), + ajustes dos revisores. Principais: call não cai mais por ACK perdido no resume; mic volta sozinho se o USB cair/voltar; sem piso global de 1 Mbps (live consegue descer em rede ruim); vigia de live travada que reinicia o "assistir" (2x, depois avisa); trocar senha / "desconectar outros PCs" gera token novo (cópia roubada cai); limite de tentativa de senha também no trocar senha/apagar conta/chave; limites de tamanho de mensagem/sinal; tetos de bando/sessão; apagar conta em lotes; DM protegida não cai pra texto aberto com a chave travada; anexos cifrados carregam só quando aparecem na tela; PTT com teto de 90 s se o soltar se perder. Servidor 09a3e83c (ninguém em call). Testes verdes: call+câmeras 9/9, call+reinício 12/12, DMs 15/15, live tela 7/7 e janela 9/9, app real 8/8, hotkeys-unit.
 - `test/call-restart.js` deixava 4 wrangler órfãos por rodada no Windows: corrigido (mata a árvore pelo comando).
