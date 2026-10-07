@@ -202,7 +202,8 @@ function makeFramePipe(source, getPreset, watched = () => true) {
       try { res = await r.read(); } catch { break; }
       if (res.done) break;
       const f = res.value;
-      lastSrc = performance.now(); noticed = false;
+      // Only the current reader counts as "the source is alive": an old one must not hide the slate.
+      if (reader === r) { lastSrc = performance.now(); noticed = false; }
       try {
         if (!lost && reader === r && (watched() || performance.now() - last >= 200)) {
           draw(f);
@@ -235,7 +236,8 @@ function makeFramePipe(source, getPreset, watched = () => true) {
     // live. The old loop sees reader !== r and exits; switchScreen stops the old track itself.
     // Wipe the old source right away (one black frame) so a new window that sends nothing
     // can't keep re-broadcasting the previous screen; the stale-banner timer restarts too.
-    setSource(s) { reader = null; srcW = srcH = 0; if (!lost) { clear(); track.requestFrame(); } lastSrc = performance.now(); noticed = false; start(s); },
+    // lastSrc/slated reset: until the new source's first frame, viewers see the waiting slate, not black.
+    setSource(s) { reader = null; srcW = srcH = 0; if (!lost) { clear(); track.requestFrame(); } lastSrc = 0; slated = 0; noticed = false; start(s); },
     get drawn() { return last > 0; }, // the capture delivered at least one frame
     get height() { return c.height; },
     // Manual quality change (a different preset size): the one deliberate size change of a live.
@@ -365,11 +367,14 @@ export class VoiceEngine extends EventTarget {
   // Like Discord: follow the system default device. Plug a headset in mid-call and the mic and
   // output move to it; unplug the chosen one and we fall back to the default.
   #watchDevices() {
-    let t = null;
-    navigator.mediaDevices?.addEventListener('devicechange', () => {
-      clearTimeout(t);
-      t = setTimeout(() => this.#onDevicesChanged().catch(() => {}), 700);
-    });
+    navigator.mediaDevices?.addEventListener('devicechange', () => this.#devicesSoon());
+  }
+
+  // Debounced device re-check. Also run when our mic track ends: Windows can end it before (or
+  // without) a devicechange.
+  #devicesSoon() {
+    clearTimeout(this.devTimer);
+    this.devTimer = setTimeout(() => this.#onDevicesChanged().catch(() => {}), 700);
   }
 
   async #onDevicesChanged() {
@@ -380,7 +385,16 @@ export class VoiceEngine extends EventTarget {
     if (s.outputId && !has('audiooutput', s.outputId)) s.outputId = '';
     this.setOutput(s.outputId);
     // Input (only matters while in a call; the next join picks the right one anyway)
-    if (!this.roomId || !this.mic) return;
+    if (!this.roomId) return;
+    // No mic (joined listen-only) or ours died (USB unplugged, virtual device gone): pick one up as
+    // soon as an input exists, or the user stays unheard until they rejoin.
+    const dead = this.mic && this.mic.rawTrack?.readyState === 'ended';
+    if (!this.mic || dead) {
+      if (!devices.some((d) => d.kind === 'audioinput')) return;
+      await this.setInput(s.inputId && has('audioinput', s.inputId) ? s.inputId : '');
+      if (this.mic) this.#emit('device', { kind: 'mic', label: this.micLabel });
+      return;
+    }
     if (s.inputId && !has('audioinput', s.inputId)) {
       s.inputId = '';
       await this.reloadMic();
@@ -425,7 +439,11 @@ export class VoiceEngine extends EventTarget {
     }
     this.micLabel = raw.getAudioTracks()[0]?.label || '';
     const release = () => raw.getTracks().forEach((t) => t.stop());
-    if (s.noise !== 'ai' && !s.gate) return Object.assign(raw, { release });
+    // The device track behind the chain: its health tells #onDevicesChanged the mic died
+    // (a processed chain's own output track never ends by itself). Our own stop() doesn't fire 'ended'.
+    const rawTrack = raw.getAudioTracks()[0];
+    rawTrack?.addEventListener('ended', () => this.#devicesSoon());
+    if (s.noise !== 'ai' && !s.gate) return Object.assign(raw, { release, rawTrack });
     try {
       const ctx = await this.#procContext();
       const src = ctx.createMediaStreamSource(raw);
@@ -447,6 +465,7 @@ export class VoiceEngine extends EventTarget {
       merge.connect(dest);
       nodes.push(split, merge, dest);
       const out = dest.stream;
+      out.rawTrack = rawTrack;
       out.release = () => {
         release();
         nodes.forEach((n) => { try { n.disconnect(); n.destroy?.(); } catch {} });
@@ -455,7 +474,7 @@ export class VoiceEngine extends EventTarget {
       return out;
     } catch (e) {
       console.warn('noise suppression unavailable', e);
-      if (s.noise !== 'ai') return Object.assign(raw, { release });
+      if (s.noise !== 'ai') return Object.assign(raw, { release, rawTrack });
       // RNNoise didn't load (wasm/worklet): fall back to the browser's own suppression instead of
       // sending the raw mic. Same device that just worked.
       const dev = raw.getAudioTracks()[0]?.getSettings?.().deviceId || s.inputId;
@@ -464,7 +483,9 @@ export class VoiceEngine extends EventTarget {
       let alt;
       try { alt = await navigator.mediaDevices.getUserMedia({ audio: { ...c.audio, noiseSuppression: true } }); }
       catch { alt = await navigator.mediaDevices.getUserMedia(c); }
-      return Object.assign(alt, { release: () => alt.getTracks().forEach((t) => t.stop()) });
+      const altTrack = alt.getAudioTracks()[0];
+      altTrack?.addEventListener('ended', () => this.#devicesSoon());
+      return Object.assign(alt, { release: () => alt.getTracks().forEach((t) => t.stop()), rawTrack: altTrack });
     }
   }
 
@@ -506,7 +527,7 @@ export class VoiceEngine extends EventTarget {
   async #join(roomId) {
     if (this.roomId === roomId) return;
     if (this.roomId) await this.leave();
-    this.callGen++;
+    const gen = ++this.callGen;
     if (this.screen) this.stopScreen(true); // an orphan live must never ride into a new call
     await this.#loadIce();
     try {
@@ -518,6 +539,8 @@ export class VoiceEngine extends EventTarget {
     if (this.mic) this.mic.getAudioTracks().forEach((t) => (t.enabled = this.#micOpen()));
     this.roomId = roomId;
     const res = await new Promise((r) => this.socket.emit('voice:join', { roomId, state: { muted: this.muted || !this.mic, deafened: this.deafened } }, r));
+    // Left/kicked while the ACK was in flight: leave() already cleaned up (and told the server).
+    if (gen !== this.callGen || this.roomId !== roomId) return;
     if (!res?.ok) {
       this.#stopLocal();
       this.roomId = null;
@@ -779,29 +802,60 @@ export class VoiceEngine extends EventTarget {
     }
   }
 
+  // The live ended (voice state says so): drop what an unwatched live left behind. onremovetrack
+  // skips unwatched streams (so "Assistir" can bring them back), so nobody else frees them.
+  // A stream that still has tracks is never touched.
+  forgetStream(streamId) {
+    if (!streamId) return;
+    this.unwatched.delete(streamId);
+    for (const p of this.peers.values()) {
+      const s = p.streams.get(streamId);
+      if (!s || s.getTracks().length || p.meterStream === streamId) continue;
+      const el = p.audioEls.get(streamId);
+      if (el) { this.#level(el, null, 0); el.srcObject = null; p.audioEls.delete(streamId); }
+      p.streams.delete(streamId);
+      p.recvByStream.delete(streamId);
+    }
+    this.#emit('change');
+  }
+
   // Rebuild the mic chain (device or noise settings changed) without leaving the call.
   async reloadMic() { return this.setInput(this.settings.inputId); }
 
   async setInput(deviceId) {
     this.settings.inputId = deviceId;
-    if (!this.roomId || !this.mic) return;
+    if (!this.roomId) return; // no mic yet (joined listen-only) is fine: this picks one up
     const gen = this.callGen, req = ++this.micReq;
-    const fresh = await this.#getMic();
+    let fresh;
+    try { fresh = await this.#getMic(); } catch { return; } // no usable device: stay as we are
     const drop = () => (fresh.release ? fresh.release() : fresh.getTracks().forEach((t) => t.stop()));
     // Left the call, or a newer device pick took over while this one was opening.
-    if (gen !== this.callGen || req !== this.micReq || !this.mic) return drop();
+    if (gen !== this.callGen || req !== this.micReq || !this.roomId) return drop();
     // Swap this.mic first, so leave() and newer requests always see (and release) the latest one.
     const old = this.mic;
     this.mic = fresh;
     this.#meter('me', this.mic);
     const track = fresh.getAudioTracks()[0];
     track.enabled = this.#micOpen();
-    for (const p of this.peers.values()) {
-      if (req !== this.micReq || gen !== this.callGen) break; // a newer request (or leave) took over
-      const sender = p.pc.getSenders().find((s) => s.track?.kind === 'audio' && p.senderStreams.get(s) === 'mic');
-      if (sender) await sender.replaceTrack(track);
+    if (!old) {
+      // First mic of this call: add it to every link (renegotiates, like turning the camera on).
+      // Still muted (joined listen-only), so the user unmutes on purpose.
+      for (const p of this.peers.values()) this.#addStream(p, fresh, 'mic');
+      this.#emit('change');
+      return;
     }
-    old.release ? old.release() : old.getTracks().forEach((t) => t.stop());
+    const senders = [];
+    for (const p of this.peers.values()) {
+      const s = p.pc.getSenders().find((x) => x.track?.kind === 'audio' && p.senderStreams.get(x) === 'mic');
+      if (s) senders.push(s);
+    }
+    // All at once and each failure swallowed: one closing peer must not leave the others on the
+    // old mic, nor skip releasing it. replaceTrack is ordered per pc, so a newer pick still wins.
+    try {
+      if (req === this.micReq && gen === this.callGen) await Promise.all(senders.map((s) => s.replaceTrack(track).catch(() => {})));
+    } finally {
+      old.release ? old.release() : old.getTracks().forEach((t) => t.stop());
+    }
   }
 
   setOutput(deviceId) {
@@ -906,7 +960,17 @@ export class VoiceEngine extends EventTarget {
   // Swap what we're showing (other screen/window) without ending the live: the new capture's
   // track replaces the old one in every sender and inside the same MediaStream, so viewers keep
   // watching (same stream id, no renegotiation).
-  async switchScreen(sourceId, withAudio) {
+  // Fast picks run one at a time and only the newest one runs: an older capture finishing late
+  // must not overwrite the newer source (or stop its tracks). A skipped one resolves undefined.
+  switchScreen(sourceId, withAudio) {
+    const op = (this.switchGen = (this.switchGen || 0) + 1);
+    const run = () => (this.switchGen === op ? this.#doSwitchScreen(sourceId, withAudio, op) : undefined);
+    const p = (this.switchQ || Promise.resolve()).then(run, run);
+    this.switchQ = p.catch(() => {});
+    return p;
+  }
+
+  async #doSwitchScreen(sourceId, withAudio, op) {
     if (!this.screen) return;
     const live = this.screen; // taken before awaiting: the live may end (or be replaced) meanwhile
     const preset = this.screenPreset;
@@ -915,7 +979,7 @@ export class VoiceEngine extends EventTarget {
       video: { width: { ideal: preset.width, max: preset.width }, height: { ideal: preset.height, max: preset.height }, frameRate: { ideal: preset.fps, max: preset.fps } },
       audio: withAudio ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2 } : false,
     });
-    if (this.screen !== live) { fresh.getTracks().forEach((t) => t.stop()); return; }
+    if (this.screen !== live || this.switchGen !== op) { fresh.getTracks().forEach((t) => t.stop()); return; }
     const nv = fresh.getVideoTracks()[0];
     nv.contentHint = preset.content;
     if (this.pipe) {
@@ -1163,6 +1227,9 @@ export class VoiceEngine extends EventTarget {
     // Left (or changed) the call while the camera opened, or a double click already turned it on.
     if (gen !== this.callGen || !this.roomId || this.cam) { cam.getTracks().forEach((t) => t.stop()); return; }
     this.cam = cam;
+    // Unplugged / driver restart / permission revoked: turn the camera off for real instead of
+    // advertising camera-on with a dead black sender. The guard ignores an old camera's late 'ended'.
+    cam.getVideoTracks()[0]?.addEventListener('ended', () => { if (this.cam === cam) this.stopCamera(); });
     for (const p of this.peers.values()) this.#addStream(p, this.cam, 'cam');
     this.#pushState();
     this.#emit('change');
@@ -1215,9 +1282,21 @@ export class VoiceEngine extends EventTarget {
   // Called by the app after the WebSocket reconnects while we're still in a call.
   async resume() {
     if (!this.roomId) return;
+    const gen = this.callGen, room = this.roomId;
     for (const p of this.peers.values()) { clearTimeout(p.orphan); p.orphan = setTimeout(() => this.#dropPeer(p.socketId), 20000); }
-    const res = await new Promise((r) => this.socket.emit('voice:join', { roomId: this.roomId, state: { muted: this.muted || !this.mic, deafened: this.deafened } }, r));
-    if (!res?.ok) { await this.leave(); throw new Error(res?.error || 'Caiu da call'); }
+    const res = await new Promise((r) => this.socket.emit('voice:join', { roomId: room, state: { muted: this.muted || !this.mic, deafened: this.deafened } }, r));
+    if (gen !== this.callGen || this.roomId !== room) return; // left or switched call meanwhile: don't touch the new state
+    if (!res?.ok) {
+      // Transport failure (socket dropped / no answer), not a server rejection: keep the call and the
+      // peers (their 20 s orphan timers stay armed); the next 'connect' runs resume() again.
+      // These strings come from net.js; if they change, this falls back to leaving (safe).
+      if (res?.error === 'sem conexão' || res?.error === 'sem resposta') {
+        // Open socket that never answered: force a reconnect so resume is retried.
+        if (res.error === 'sem resposta' && this.socket.connected) { const ws = this.socket.ws; try { ws.close(); } catch {} }
+        return;
+      }
+      await this.leave(); throw new Error(res?.error || 'Caiu da call');
+    }
     for (const x of res.peers) {
       if (x.userId) this.bindUser(x.socketId, x.userId);
       if (!this.#adopt(x.socketId, x.userId)) this.#peer(x.socketId);
@@ -1541,6 +1620,20 @@ export class VoiceEngine extends EventTarget {
   }
 
   // ---------- live stats (shown on screen-share tiles) ----------
+  // Frames decoded so far for a live watched directly (decode watchdog in app.js). Kept apart from
+  // inboundStats on purpose: that one owns memo.lastIn, and an extra read would skew the readout.
+  // null = nothing to judge yet (no track, or ICE not connected: the ICE watchdog owns that).
+  async p2pDecodeProgress(socketId, streamId) {
+    const p = this.peers.get(socketId);
+    const track = p?.streams.get(streamId)?.getVideoTracks()[0];
+    if (!track || p.pc.connectionState !== 'connected') return null;
+    let frames = 0, bytes = 0;
+    (await p.pc.getStats(track).catch(() => null))?.forEach((s) => {
+      if (s.type === 'inbound-rtp' && s.kind === 'video') { frames = Math.max(frames, s.framesDecoded || 0); bytes = Math.max(bytes, s.bytesReceived || 0); }
+    });
+    return { frames, bytes };
+  }
+
   async inboundStats(socketId, streamId) {
     // Watched directly (the friend's link) or through the SFU (our SFU link): read whichever has it.
     const p = this.peers.get(socketId);

@@ -107,6 +107,7 @@ const S = {
   focusKey: null,
   watching: new Set(), // remote screen stream ids I chose to watch
   watchVia: new Map(), // streamId -> 'p2p' | 'sfu'
+  decodeWatch: new Map(), // streamId -> { frames, since, tries } (direct-watch decode watchdog)
   seenVoiceUsers: new Set(), // roomId+socketId already drawn (so only arrivals animate)
   seenScreens: new Set(),
   screenBy: new Map(), // sharer socketId -> current screen stream id
@@ -629,8 +630,10 @@ net.on('voice:update', ({ roomId, participants: raw }) => {
     // Friend lives: decide once per stream whether we receive it (opt-in unless auto-watch is on).
     for (const p of participants) {
       if (p.socketId === net.id) continue;
-      if (!p.screen) { S.screenBy.delete(p.socketId); continue; }
       const prevId = S.screenBy.get(p.socketId);
+      // A live that ended (or restarted under a new id) while unwatched leaves its stream behind.
+      if (!p.screen) { if (prevId) engine.forgetStream(prevId); S.screenBy.delete(p.socketId); continue; }
+      if (prevId && prevId !== p.screen) engine.forgetStream(prevId);
       S.screenBy.set(p.socketId, p.screen);
       // Same live, new stream id (the sharer's GPU fallback restarts the capture): keep watching
       // it, no 'went live' sound. A manual stop sends screen=null in between, so that stays opt-in.
@@ -645,7 +648,9 @@ net.on('voice:update', ({ roomId, participants: raw }) => {
         if (S.autoWatch) S.watching.add(p.screen);
         if (!S.focusKey || S.focusKey.startsWith('av:')) S.focusKey = 'scr:' + p.socketId;
       }
-      const via = S.watchVia.get(p.screen);
+      // An entry the engine no longer holds is stale (leave() cleared its watch set): treat it as
+      // not watching yet, so a rejoin re-announces the watch to the sharer.
+      const via = engine.watchSet.has(p.screen) ? S.watchVia.get(p.screen) : undefined;
       if (S.watching.has(p.screen) && !via) startWatching({ sid: p.socketId, streamId: p.screen });
       else if (via === 'sfu') { if (p.sfu && !engine.sfuStreams.has(p.screen)) pullSfu(p, p.screen); }
       else engine.setWatching(p.screen, S.watching.has(p.screen));
@@ -728,6 +733,7 @@ net.on('call:ring', ({ roomId, from }) => {
 net.on('voice:kicked', async ({ reason }) => {
   await engine.leave();
   S.screenBy.clear();
+  S.watchVia.clear(); S.decodeWatch.clear(); // engine.leave() dropped the watch set; S.watching stays (rejoin resumes it)
   stopMusic();
   S.serverMuted = false;
   sound.leave();
@@ -1153,6 +1159,7 @@ async function leaveVoice() {
   if (!engine.roomId) return;
   await engine.leave();
   S.screenBy.clear();
+  S.watchVia.clear(); S.decodeWatch.clear(); // engine.leave() dropped the watch set; S.watching stays (rejoin resumes it)
   S.serverMuted = false; // same as voice:kicked: a moderator mute doesn't follow you out of the call
   sound.leave();
   S.focusKey = null;
@@ -2335,8 +2342,36 @@ function stopWatching(streamId) {
   engine.setWatching(streamId, false);
   engine.unwatchSfu(streamId);
   S.watchVia.delete(streamId);
+  S.decodeWatch.delete(streamId);
   engine.setWatchState(streamId, null); // drops only this one; other watched lives stay
 }
+// A live watched directly can sit "connected" with a track that never decodes (or froze): black
+// tile until the user stops and watches again. The sender's pipe always pushes frames (even a
+// slate), so 10 s without a decoded frame is abnormal: do that same stop/watch toggle for them
+// (renegotiation + fresh keyframe, voice untouched), at most twice per live, then say so.
+setInterval(async () => {
+  if (!engine.roomId) { S.decodeWatch.clear(); return; }
+  const room = S.voice[engine.roomId] || [];
+  for (const [id, via] of [...S.watchVia]) {
+    if (via !== 'p2p' || !S.watching.has(id)) continue;
+    const sharer = room.find((p) => p.socketId !== net.id && p.screen === id);
+    if (!sharer) continue;
+    const prog = await engine.p2pDecodeProgress(sharer.socketId, id).catch(() => null);
+    if (!prog || S.watchVia.get(id) !== 'p2p') continue; // no track yet / ICE not up: the ICE watchdog owns that
+    const now = Date.now();
+    let w = S.decodeWatch.get(id);
+    if (!w) { S.decodeWatch.set(id, { frames: prog.frames, since: now, tries: 0 }); continue; }
+    if (prog.frames !== w.frames) { w.frames = prog.frames; w.since = now; continue; } // moved (or counter restarted)
+    if (now - w.since < 10000 || w.tries > 2) continue;
+    w.since = now;
+    if (w.tries++ < 2) {
+      engine.setWatching(id, false);
+      setTimeout(() => { if (S.watching.has(id) && S.watchVia.get(id) === 'p2p') engine.setWatching(id, true); }, 800);
+    } else {
+      toast(`A live de ${user(sharer.userId).name} não está chegando, tenta parar e assistir de novo`, true);
+    }
+  }
+}, 2000);
 function pullSfu(sharer, streamId) {
   engine.watchSfu(streamId, sharer.userId, sharer.sfu).catch((e) => {
     console.warn('sfu pull', e);

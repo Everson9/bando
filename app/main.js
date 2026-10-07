@@ -19,7 +19,8 @@ app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-background-timer-throttling');
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required'); // radio player
-app.commandLine.appendSwitch('force-fieldtrials', 'WebRTC-Video-MinVideoBitrate/Enabled,br:1000kbps/');
+// No global min-bitrate field trial: it held every video encoder above 1 Mbps and blocked congestion
+// recovery on weak uplinks. The live's floor comes from the SDP (x-google-min-bitrate in mungeSdp).
 
 // One window only (unless running a test profile): opening the shortcut again just focuses it,
 // instead of leaving a hidden second instance that blocks the installer.
@@ -33,6 +34,12 @@ let quitting = false;
 const ownAudioExcludable = () => process.platform === 'win32' && +require('os').release().split('.')[2] >= 20348;
 ipcMain.handle('audio:excludable', () => ownAudioExcludable());
 let pendingSource = null; // { id, audio } chosen in our own picker before getDisplayMedia()
+
+// Our own windows (main + overlay) must never be offered for sharing, whatever their title
+// (the unread badge renames the main one to "(N) Bando").
+function ownSourceIds() {
+  return new Set(BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed()).map((w) => { try { return w.getMediaSourceId(); } catch { return null; } }).filter(Boolean));
+}
 
 function createWindow() {
   win = new BrowserWindow({
@@ -83,6 +90,16 @@ function createWindow() {
     if (/^https?:/.test(url)) shell.openExternal(url);
     return { action: 'deny' };
   });
+  // Never navigate the window away from our own page: foreign content would get the preload API.
+  // Compared decoded, so the space in the install path (%20) can't make the two sides differ.
+  const homeUrl = decodeURI(require('url').pathToFileURL(path.join(__dirname, 'renderer', 'index.html')).href).toLowerCase();
+  win.webContents.on('will-navigate', (e, url) => {
+    let same = false;
+    try { same = decodeURI(url.split('#')[0]).toLowerCase() === homeUrl; } catch {}
+    if (same) return; // same document (hash change)
+    e.preventDefault();
+    if (/^https?:/.test(url)) shell.openExternal(url);
+  });
   win.webContents.on('before-input-event', (_, input) => {
     if (input.type === 'keyDown' && input.key === 'F12') win.webContents.toggleDevTools();
     if (input.type === 'keyDown' && (input.control || input.meta) && input.key.toLowerCase() === 'r') win.webContents.reload();
@@ -124,7 +141,7 @@ app.whenReady().then(async () => {
       const sources = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 0, height: 0 } });
       const chosen = sources.find((s) => s.id === sel?.id);
       // The picked window/screen is gone (closed, id changed): never share something else.
-      if (!chosen) { callback({}); return; }
+      if (!chosen || ownSourceIds().has(chosen.id)) { callback({}); return; }
       const wantAudio = sel?.audio && process.platform === 'win32';
       // Windows 11 (build ≥ 20348) can capture the PC sound *without* Bando's own playback, so
       // friends don't hear the call echoed back. Windows 10 falls back to the full mix.
@@ -147,8 +164,9 @@ ipcMain.handle('screen:sources', async () => {
     thumbnailSize: { width: 320, height: 180 },
     fetchWindowIcons: true,
   });
+  const own = ownSourceIds();
   return sources
-    .filter((s) => !/^Bando/.test(s.name))
+    .filter((s) => !own.has(s.id) && !/^(\(\d+\)\s*)?Bando\b/.test(s.name))
     .map((s) => ({
       id: s.id,
       name: s.name,

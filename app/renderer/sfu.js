@@ -19,19 +19,27 @@ export class SfuClient {
   }
 
   async #ensure() {
-    if (this.pc && this.pc.connectionState !== 'closed' && this.pc.connectionState !== 'failed') return;
+    // A pc without a session (the 'new' call failed) is not ready: rebuild both, or SFU never recovers.
+    if (this.pc && this.sessionId && this.pc.connectionState !== 'closed' && this.pc.connectionState !== 'failed') return;
     this.pc?.close();
-    this.pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.cloudflare.com:3478' }], bundlePolicy: 'max-bundle' });
-    this.pc.ontrack = (e) => {
+    this.sessionId = null; // a new pc needs a new Cloudflare session
+    const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.cloudflare.com:3478' }], bundlePolicy: 'max-bundle' });
+    this.pc = pc;
+    pc.ontrack = (e) => {
       const done = this.waiting.get(e.transceiver.mid);
       if (done) { this.waiting.delete(e.transceiver.mid); done(e.track); }
     };
-    this.pc.onconnectionstatechange = () => {
-      if (this.pc?.connectionState === 'failed') this.onClosed?.();
+    pc.onconnectionstatechange = () => {
+      if (this.pc === pc && pc.connectionState === 'failed') this.onClosed?.(); // ignore a replaced pc
     };
-    const r = await this.api('new', null, {});
-    if (!r?.sessionId) throw new Error(r?.errorDescription || r?.error || 'SFU indisponível');
-    this.sessionId = r.sessionId;
+    try {
+      const r = await this.api('new', null, {});
+      if (!r?.sessionId) throw new Error(r?.errorDescription || r?.error || 'SFU indisponível');
+      this.sessionId = r.sessionId;
+    } catch (e) {
+      if (this.pc === pc) { pc.close(); this.pc = null; }
+      throw e;
+    }
   }
 
   // Push local tracks. items: [{ track, name, stream, tune?(sender) }]. Returns { mids }.
