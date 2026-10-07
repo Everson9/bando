@@ -20,7 +20,7 @@ function mk(name, x) {
   const ses = session.fromPartition('e2edm-' + name + Date.now());
   const w = quietShow(new BrowserWindow(quiet({ x, y: 20, width: 1100, height: 760, show: true, backgroundColor: '#0E0F12',
     webPreferences: { session: ses, preload: path.join(__dirname, '..', 'app', 'preload.js'), contextIsolation: true, sandbox: true, backgroundThrottling: false, additionalArguments: ['--versao=' + require('../package.json').version] } })));
-  w.webContents.on('console-message', (_e, level, msg) => { if (level >= 2) console.log(`[${name}]`, msg); });
+  w.webContents.on('console-message', (e) => { const level = { debug: 0, info: 1, warning: 2, error: 3 }[e.level] ?? 0, msg = e.message; if (level >= 2) console.log(`[${name}]`, msg); });
   return w;
 }
 async function boot(w) {

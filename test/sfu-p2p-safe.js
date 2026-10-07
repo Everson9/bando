@@ -67,7 +67,7 @@ function mk(tag, name, x) {
   ses.setPermissionRequestHandler((_, __, cb) => cb(true));
   const w = quietShow(new BrowserWindow(quiet({ x, y: 20, width: 760, height: 560, show: true, backgroundColor: '#0E0F12',
     webPreferences: { session: ses, preload: path.join(__dirname, '..', 'app', 'preload.js'), contextIsolation: true, sandbox: true, backgroundThrottling: false, additionalArguments: ['--versao=' + require('../package.json').version] } })));
-  w.webContents.on('console-message', (_e, level, msg) => { if (level >= 2 && /sfu|SFU|rebuild|signal/.test(msg)) console.log(`  [${tag}:${name}]`, msg.slice(0, 300)); });
+  w.webContents.on('console-message', (e) => { const level = { debug: 0, info: 1, warning: 2, error: 3 }[e.level] ?? 0, msg = e.message; if (level >= 2 && /sfu|SFU|rebuild|signal/.test(msg)) console.log(`  [${tag}:${name}]`, msg.slice(0, 300)); });
   ALL.push(w);
   return w;
 }

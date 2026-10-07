@@ -64,7 +64,7 @@ function mk(name, x) {
   const ses = session.fromPartition('simimg-' + name + Date.now());
   const w = quietShow(new BrowserWindow(quiet({ x, y: 20, width: 1000, height: 700, show: true, backgroundColor: '#0E0F12',
     webPreferences: { session: ses, preload: path.join(__dirname, '..', 'app', 'preload.js'), contextIsolation: true, sandbox: true, backgroundThrottling: false, additionalArguments: ['--versao=' + require('../package.json').version] } })));
-  w.webContents.on('console-message', (_e, level, msg) => {
+  w.webContents.on('console-message', (e) => { const level = { debug: 0, info: 1, warning: 2, error: 3 }[e.level] ?? 0, msg = e.message;
     if (level >= 3) { pageErrors.push(`[${name}] ${msg}`); console.log(`[${name}]`, String(msg).slice(0, 200)); }
   });
   return w;

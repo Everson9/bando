@@ -1,12 +1,21 @@
 // Chromium command-line switches of the app, in one place so the tests that measure media behaviour
 // (test/sim-live-rede.js) run with exactly the product's flags. Must be applied before app ready.
+//
+// Feature names checked against Electron 44.7.0 / Chromium 152 (strings in electron.exe + Chromium
+// source). Unknown names are silently ignored by Chromium, so a rename makes a flag a no-op:
+// - MediaFoundationH264CbpEncoding was renamed PlatformH264CbpEncoding (blink webrtc_util.cc), still
+//   DISABLED by default on Windows: without it the hardware H.264 encoder can't take WebRTC's
+//   constrained-baseline profile and the GPU live path is lost.
+// - AllowWgcScreenCapturer / AllowWgcWindowCapturer: removed. Chromium now decides itself (WGC for
+//   screens from Windows 11 24H2, desktop_capture_device.cc), no switch left.
+// - MediaFoundationH264Encoding, UseMediaFoundationVideoEncodeAcceleratorForH264,
+//   RtcHardwareVideoEncoding, PlatformH264Encoder: did not exist even in Electron 33 (dropped).
+// - MediaFoundationVideoEncodeAccelerator: still there and enabled by default; kept, harmless.
 function apply(app) {
   // Performance: GPU video encode (Media Foundation) for camera/screen, no media-key/session services,
   // and let screen share try the hardware encoder instead of Chromium's forced software path.
   app.commandLine.appendSwitch('enable-features', [
-    'WebRtcHideLocalIpsWithMdns', 'AllowWgcScreenCapturer', 'AllowWgcWindowCapturer',
-    'MediaFoundationH264Encoding', 'MediaFoundationH264CbpEncoding', 'UseMediaFoundationVideoEncodeAcceleratorForH264',
-    'RtcHardwareVideoEncoding', 'MediaFoundationVideoEncodeAccelerator', 'PlatformH264Encoder',
+    'WebRtcHideLocalIpsWithMdns', 'PlatformH264CbpEncoding', 'MediaFoundationVideoEncodeAccelerator',
   ].join(','));
   app.commandLine.appendSwitch('disable-features', 'HardwareMediaKeyHandling,MediaSessionService,SpareRendererForSitePerProcess,WebRtcScreenshareSwEncoding,CalculateNativeWinOcclusion');
   // A game covering the window must not throttle capture/encode of the live.

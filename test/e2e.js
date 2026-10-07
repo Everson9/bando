@@ -66,7 +66,7 @@ function mk(name, x) {
     webPreferences: { session: ses, preload: path.join(__dirname, '..', 'app', 'preload.js'), contextIsolation: true, sandbox: true, backgroundThrottling: false, additionalArguments: ['--versao=' + require('../package.json').version] },
   })));
   w.loadFile(path.join(__dirname, '..', 'app', 'renderer', 'index.html'));
-  w.webContents.on('console-message', (_e, level, msg) => { if (level >= 2) console.log(`[${name}]`, msg); });
+  w.webContents.on('console-message', (e) => { const level = { debug: 0, info: 1, warning: 2, error: 3 }[e.level] ?? 0, msg = e.message; if (level >= 2) console.log(`[${name}]`, msg); });
   return w;
 }
 const js = (w, code) => w.webContents.executeJavaScript(`(async () => { ${code} })()`).catch((e) => { console.log('JS FAIL on', w === global.__A ? 'A' : 'B', ':', code.slice(0, 120).replace(/\s+/g, ' ')); throw e; });
