@@ -45,6 +45,15 @@ function stopServer() {
   for (const p of serverPids()) try { if (WIN) execSync(`taskkill /PID ${p} /T /F`, { stdio: 'ignore' }); else process.kill(+p, 'SIGKILL'); } catch {}
   // macOS: the wrangler parent restarts its runtime if only that dies; take both down.
   if (!WIN) for (const pat of ['wrangler.*dev --port 8799', 'workerd']) try { execSync("pkill -9 -f '" + pat + "'", { stdio: 'ignore' }); } catch {}
+  // Windows: killing the listener leaves the npx/wrangler parents behind (one set per restart).
+  if (WIN) {
+    try {
+      const ps = "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'wrangler.*dev --port 8799' } | ForEach-Object { $_.ProcessId }";
+      for (const p of execSync(`powershell -NoProfile -Command "${ps}"`).toString().split(/\s+/).filter(Boolean)) {
+        try { execSync(`taskkill /PID ${p} /T /F`, { stdio: 'ignore' }); } catch {}
+      }
+    } catch {}
+  }
 }
 
 function mk(name, x) {
