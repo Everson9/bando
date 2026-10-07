@@ -5,7 +5,7 @@
 
 import { RnnoiseWorkletNode, NoiseGateWorkletNode } from './vendor/noise/index.js';
 import { SfuClient } from './sfu.js';
-import { captureScreen } from './live-audio.js';
+import { captureScreen, preloadNativeOpener } from './live-audio.js';
 
 const DEFAULT_ICE = [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }];
 
@@ -1309,10 +1309,14 @@ export class VoiceEngine extends EventTarget {
     const live = this.screen; // taken before awaiting: the live may end (or be replaced) meanwhile
     const preset = this.screenPreset;
     // The PC-sound mode the live already has (or the best one when sound is added now): a fallback
-    // isn't retried on every switch.
+    // isn't retried on every switch. The native capture (whole PC minus Bando, not tied to the
+    // source) keeps running across the switch: the new capture is video only and keepA below
+    // keeps the live's audio track.
+    const hasA = !!withAudio && live.getAudioTracks().length > 0;
+    const keepNative = hasA && this.screenAudioMode === 'native';
     const { stream: fresh } = await captureScreen({
-      sourceId, audio: !!withAudio, excludable: await this.#audioExcludable(),
-      forceMode: withAudio && live.getAudioTracks().length && this.screenAudioMode !== 'none' ? this.screenAudioMode : undefined,
+      sourceId, audio: !!withAudio && !keepNative, excludable: await this.#audioExcludable(), native: await this.#nativeAudio(),
+      forceMode: hasA && !keepNative && this.screenAudioMode !== 'none' ? this.screenAudioMode : undefined,
       select: (sel) => window.bando.selectScreen(sel),
       video: { width: { ideal: preset.width, max: preset.width }, height: { ideal: preset.height, max: preset.height }, frameRate: { ideal: preset.fps, max: preset.fps } },
     });
@@ -1367,10 +1371,12 @@ export class VoiceEngine extends EventTarget {
     const preset = VoiceEngine.makePreset(auto ? LIVE_LADDER[0] : presetKey, auto ? 0 : mbps, auto ? undefined : priority);
     this.screenSourceId = sourceId;
     this.screenPreset = preset;
-    // PC sound without Bando's own playback first, then the full mix, then no sound
-    // (app/renderer/live-audio.js). Only a real fallback warns about the echo.
+    // PC sound without Bando's own playback first (Chromium's on Windows 11, our native capture on
+    // Windows 10 2004+), then the full mix, then no sound (app/renderer/live-audio.js). Only a real
+    // fallback warns about the echo.
     const cap = await captureScreen({
-      sourceId, audio: !!withAudio, excludable: await this.#audioExcludable(), select: (sel) => window.bando.selectScreen(sel),
+      sourceId, audio: !!withAudio, excludable: await this.#audioExcludable(), native: await this.#nativeAudio(),
+      select: (sel) => window.bando.selectScreen(sel),
       video: {
         width: { ideal: preset.width, max: preset.width },
         height: { ideal: preset.height, max: preset.height },
@@ -1384,7 +1390,7 @@ export class VoiceEngine extends EventTarget {
     // PC-audio capture failed on this machine: live without it rather than not at all.
     if (withAudio && cap.audioMode === 'none') this.#emit('error', 'Som do PC não funcionou neste computador: live sem o som do PC.');
     else if (cap.fellBack) this.#emit('liveaudioecho');
-    else if (cap.audioMode === 'exclude') this.#emit('liveaudiook');
+    else if (cap.audioMode === 'exclude' || cap.audioMode === 'native') this.#emit('liveaudiook');
     const vt = stream.getVideoTracks()[0];
     vt.contentHint = preset.content;
     try { await vt.applyConstraints({ frameRate: { ideal: preset.fps, max: preset.fps }, width: { max: preset.width }, height: { max: preset.height } }); } catch {}
@@ -1435,6 +1441,13 @@ export class VoiceEngine extends EventTarget {
   #audioExcludable() {
     this.excludableP ||= Promise.resolve(window.bando.audioExcludable?.()).then((v) => !!v, () => false);
     return this.excludableP;
+  }
+
+  // The native no-echo capture (main process, app/native-audio.js) when this PC has it: the opener
+  // for captureScreen, or null (asked once).
+  #nativeAudio() {
+    this.nativeP ||= Promise.resolve(window.bando.nativeAudio?.supported?.()).then((v) => (v ? preloadNativeOpener() : null), () => null);
+    return this.nativeP;
   }
 
   stopScreen(silent) {

@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SERVER = process.env.SERVER || 'http://localhost:8799';
-const PORT = 9333 + Math.floor(Math.random() * 500);
+const PORT = +process.env.SMOKE_PORT || 9333 + Math.floor(Math.random() * 500); // SMOKE_PORT: fixed debug port
 const bin = process.argv[2];
 const args = ['--perfil=smoke' + Date.now().toString(36), `--remote-debugging-port=${PORT}`];
 const env = { ...process.env, BANDO_QUIET: '1' }; // 2nd monitor, no focus (app/main.js)
@@ -74,15 +74,17 @@ try {
   if (process.platform === 'win32') {
     const cap = await run(`const srcs = (await window.bando.screenSources()).filter((s) => s.kind === 'screen');
       if (!srcs.length) return { error: 'no screen' };
-      const { captureScreen } = await import('./live-audio.js');
+      const { captureScreen, preloadNativeOpener } = await import('./live-audio.js');
       const excludable = await window.bando.audioExcludable();
-      const r = await captureScreen({ sourceId: srcs[srcs.length - 1].id, audio: true, excludable, select: (sel) => window.bando.selectScreen(sel),
+      const native = (await window.bando.nativeAudio?.supported?.()) ? preloadNativeOpener() : null;
+      const r = await captureScreen({ sourceId: srcs[srcs.length - 1].id, audio: true, excludable, native, select: (sel) => window.bando.selectScreen(sel),
         video: { width: { max: 640 }, height: { max: 360 }, frameRate: { max: 5 } } });
       const a = r.stream.getAudioTracks()[0], v = r.stream.getVideoTracks()[0];
-      const out = { excludable, mode: r.audioMode, fellBack: r.fellBack, video: v?.readyState, audio: a?.readyState, device: a?.getSettings().deviceId, tried: r.tried };
+      const chunks = a?.nativeStats ? (await new Promise((res) => setTimeout(res, 1500)), (await a.nativeStats())?.chunks) : null;
+      const out = { excludable, native: !!native, chunks, mode: r.audioMode, fellBack: r.fellBack, video: v?.readyState, audio: a?.readyState, device: a?.getSettings().deviceId, tried: r.tried };
       r.stream.getTracks().forEach((t) => t.stop());
       return out;`);
-    ok(cap?.video === 'live' && cap?.audio === 'live' && cap?.mode === (cap?.excludable ? 'exclude' : 'loopback') && !cap?.fellBack,
+    ok(cap?.video === 'live' && cap?.audio === 'live' && cap?.mode === (cap?.excludable ? 'exclude' : cap?.native ? 'native' : 'loopback') && !cap?.fellBack,
       'live com som do PC pelo main real', JSON.stringify(cap).slice(0, 300));
   }
   // SHOTS=<dir>: screenshot every settings tab, closed and with "Opções avançadas" open (no keys).

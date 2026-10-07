@@ -8,6 +8,7 @@ const path = require('path');
 app.commandLine.appendSwitch('mute-audio');
 for (const ch of ['update:state', 'update:check']) ipcMain.handle(ch, () => ({ status: 'manual' }));
 ipcMain.handle('audio:excludable', () => false);
+ipcMain.handle('audio:native:supported', () => false); // simulated capture: no real PC-sound capture
 ipcMain.handle('asset:read', async () => new ArrayBuffer(0));
 for (const ch of ['app:badge', 'perf:boost', 'app:attention']) ipcMain.on(ch, () => {});
 

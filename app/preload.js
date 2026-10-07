@@ -1,5 +1,17 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
+// Live PC sound without Bando's own playback through the main process capture (app/native-audio.js).
+// A MessagePort can't cross the context bridge: it reaches the page through window.postMessage
+// (Electron's documented way), tagged with the request id; app/renderer/live-audio.js waits for it.
+let nativeSeq = 0;
+ipcRenderer.on('audio:native:port', (e, r) => {
+  window.postMessage({ bandoNativeAudio: { id: r?.id, ok: !!r?.ok, error: r?.error || null } }, '*', r?.ok ? e.ports : []);
+});
+function requestNativeAudio() {
+  const id = `na-${Date.now()}-${++nativeSeq}`;
+  ipcRenderer.send('audio:native:start', id);
+  return id;
+}
 contextBridge.exposeInMainWorld('bando', {
   profile: (process.argv.find((a) => a.startsWith('--perfil=')) || '').split('=')[1] || '',
   screenSources: () => ipcRenderer.invoke('screen:sources'),
@@ -19,6 +31,10 @@ contextBridge.exposeInMainWorld('bando', {
     on: (fn) => ipcRenderer.on('hotkey', (_, ev) => fn(ev)),
   },
   audioExcludable: () => ipcRenderer.invoke('audio:excludable'),
+  nativeAudio: {
+    supported: () => ipcRenderer.invoke('audio:native:supported'),
+    request: requestNativeAudio,
+  },
   ytPlaylist: (listId) => ipcRenderer.invoke('yt:playlist', listId),
   update: {
     state: () => ipcRenderer.invoke('update:state'),
