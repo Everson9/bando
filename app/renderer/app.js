@@ -122,9 +122,10 @@ engine.sfuApi = async (op, sessionId, body) => (await fetch(S.server + '/api/sfu
   body: JSON.stringify({ op, sessionId, body }),
 })).json();
 // How many friends watch a live directly (P2P) before new viewers go through the SFU.
-// Only the first viewer watches directly; from the 2nd on, the SFU: each direct viewer is one more
-// encode on the sharer's PC and one more full upload, which is what sank the live to ~10 fps.
-const P2P_VIEWERS = LS.get('p2pViewers', 1);
+// Everyone watches directly. 2026-10-06: viewers through the SFU got 0 frames (packets arrive,
+// nothing decodes — see test/sfu-live.js), so it stays off until fixed. To keep the sharer light
+// with many viewers, the live's bitrate/fps per viewer drop as the audience grows (rtc.js #liveLoad).
+const P2P_VIEWERS = LS.get('p2pViewers', 99);
 engine.muted = LS.get('muted', false);
 engine.deafened = LS.get('deafened', false);
 const saveVoiceSettings = () => LS.set('voice', engine.settings);
@@ -3338,7 +3339,7 @@ function tabPerf(body) {
 window.__bando = { engine, S, get music() { return music; } };
 window.__bandoNet = net;
 window.__bandoUpload = uploadFile; // tests
-Object.assign(window, { __bandoOpenDM: openDM, __bandoAddFiles: addFiles, __bandoE2E: e2e }); // tests
+Object.assign(window, { __bandoOpenDM: openDM, __bandoAddFiles: addFiles, __bandoE2E: e2e, __bandoGo: go, __bandoJoinVoice: joinVoice }); // tests
 document.body.classList.add('os-' + window.bando.platform);
 if (window.bando.platform === 'darwin') {
   for (const el of document.querySelectorAll('[title*="Ctrl+"]')) el.title = el.title.replace(/Ctrl\+/g, '⌘');

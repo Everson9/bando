@@ -500,8 +500,21 @@ export class VoiceEngine extends EventTarget {
   // 60 (the capture keeps being read so it doesn't stall). Drop to 0 is delayed 1 s.
   setScreenAudience(n) {
     clearTimeout(this.audienceTimer);
-    if (n > 0) this.screenAudience = n;
-    else this.audienceTimer = setTimeout(() => { this.screenAudience = 0; }, 1000);
+    if (n > 0) this.#setAudience(n);
+    else this.audienceTimer = setTimeout(() => this.#setAudience(0), 1000);
+  }
+  #setAudience(n) {
+    const before = this.#liveLoad(this.screenAudience || 0);
+    this.screenAudience = n;
+    // Every direct viewer is one more encode + full upload: lighter per viewer as the audience grows.
+    if (this.screen && before !== this.#liveLoad(n)) for (const p of this.peers.values()) this.#tune(p);
+  }
+  #liveLoad(n) { return n >= 4 ? 2 : n >= 3 ? 1 : 0; }
+  #loadedPreset() {
+    const pr = this.screenPreset, load = this.#liveLoad(this.screenAudience || 0);
+    if (load === 2) return { ...pr, bitrate: Math.min(pr.bitrate, 2_200_000), fps: Math.min(pr.fps, 30) };
+    if (load === 1) return { ...pr, bitrate: Math.min(pr.bitrate, 3_000_000) };
+    return pr;
   }
 
   // Sharer: publish our live once to the SFU (asked by a viewer through rtc:signal).
@@ -515,7 +528,10 @@ export class VoiceEngine extends EventTarget {
       const id = stream.id.replace(/[^\w]/g, '').slice(0, 40);
       const items = [{ track: v, name: `scr-${id}-v`, stream, prepare: (tr) => this.#preferLive(tr), tune: (s) => tuneScreenSender(s, this.screenPreset) }];
       if (a) items.push({ track: a, name: `scr-${id}-a`, stream, tune: (s) => tuneAudioSender(s, 160_000) });
-      const r = await this.#getSfu().push(items, (sdp) => mungeSdp(sdp, () => true, this.screenPreset));
+      // No SDP munging here: extra fmtp params (x-google-*) made Cloudflare fail to match the codec,
+      // so it forwarded packets with our payload type and viewers got 0 frames (black/frozen live).
+      // Bitrate is capped by tuneScreenSender (setParameters) instead.
+      const r = await this.#getSfu().push(items);
       if (this.screen !== stream) return this.sfu.close(r.mids); // stopped meanwhile
       this.sfuScreen = { session: r.sessionId, video: items[0].name, audio: a ? items[1].name : null, mids: r.mids };
       this.#pushState();
@@ -1056,7 +1072,7 @@ export class VoiceEngine extends EventTarget {
         if (!params.encodings?.length) continue;
         const enc = params.encodings[0];
         if (kind === 'screen' && sender.track.kind === 'video') {
-          applyScreenParams(params, this.screenPreset);
+          applyScreenParams(params, this.#loadedPreset());
         } else if (kind === 'cam') {
           // The camera goes out once per friend (mesh): lighter as the call grows, so it doesn't
           // eat the upload and the encoder the live and the voice need.
