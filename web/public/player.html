@@ -11,6 +11,10 @@
     // Hosted YouTube player for the Bando app (the app runs from file://, which the YouTube embed
     // rejects). The app drives it with postMessage: {cmd:'load', id, start, playing}, {cmd:'pause'},
     // {cmd:'play', at}, {cmd:'seek', at}, {cmd:'volume', v}. It reports {ev:'ready'|'ended'|'error'|'time'}.
+    // "Assistir junto" (0.2.35) also uses {cmd:'golive'} (jump to a live's edge) and gets
+    // {ev:'meta', duration, live} once a video is playing and {ev:'state', state} on every state change
+    // (YouTube's codes: -1 unstarted, 0 ended, 1 playing, 2 paused, 3 buffering, 5 cued). The Rádio
+    // ignores the new events.
     let player = null, ready = false, pending = null;
     const say = (msg) => parent.postMessage({ bandoPlayer: true, ...msg }, '*');
     const tag = document.createElement('script');
@@ -22,12 +26,21 @@
         playerVars: { autoplay: 1, controls: 0, disablekb: 1, modestbranding: 1, rel: 0, playsinline: 1 },
         events: {
           onReady: () => { ready = true; say({ ev: 'ready' }); if (pending) run(pending); pending = null; },
-          onStateChange: (e) => { if (e.data === YT.PlayerState.ENDED) say({ ev: 'ended', id: current }); },
+          onStateChange: (e) => {
+            if (e.data === YT.PlayerState.ENDED) say({ ev: 'ended', id: current });
+            say({ ev: 'state', id: current, state: e.data });
+            if (e.data === YT.PlayerState.PLAYING && current && metaSent !== current) {
+              metaSent = current;
+              const vd = player.getVideoData ? player.getVideoData() : {};
+              const d = player.getDuration() || 0;
+              say({ ev: 'meta', id: current, duration: d, live: !!vd.isLive || d === 0 });
+            }
+          },
           onError: (e) => say({ ev: 'error', id: current, code: e.data }),
         },
       });
     };
-    let current = null;
+    let current = null, metaSent = null;
     function run(m) {
       if (!ready) { pending = m; return; }
       if (m.cmd === 'load') {
@@ -39,6 +52,7 @@
       else if (m.cmd === 'seek') player.seekTo(m.at, true);
       else if (m.cmd === 'volume') player.setVolume(Math.round(m.v));
       else if (m.cmd === 'stop') { current = null; player.stopVideo(); }
+      else if (m.cmd === 'golive') { player.seekTo(player.getDuration() || 0, true); player.playVideo(); }
     }
     window.addEventListener('message', (e) => { if (e.data && e.data.bando) run(e.data); });
     setInterval(() => { if (ready && current) say({ ev: 'time', id: current, t: player.getCurrentTime() || 0, d: player.getDuration() || 0 }); }, 1000);

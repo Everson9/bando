@@ -92,7 +92,15 @@ const P = {
   check: '<path d="M20 6 9 17l-5-5"/>',
   grid: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
 };
+P.tv = '<rect x="2" y="4" width="20" height="14" rx="2"/><path d="m10 8.5 4.5 2.5-4.5 2.5z"/><path d="M8 21h8"/>';
 const icon = (n) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${P[n]}</svg>`;
+// Where a song/video came from (owner, 08/10): the platform's own colours, only as an indicator.
+const BRAND = {
+  yt: '<rect x="1" y="5" width="22" height="14" rx="4" fill="#FF0000"/><path d="m10 9 5 3-5 3z" fill="#fff"/>',
+  spotify: '<circle cx="12" cy="12" r="11" fill="#1DB954"/><path d="M6.5 9.5c3.8-1.2 7.7-.9 11 .9M7.3 12.6c3.1-.9 6.2-.6 8.9.8M8 15.5c2.5-.6 4.8-.4 6.8.6" fill="none" stroke="#000" stroke-width="1.6" stroke-linecap="round"/>',
+};
+const brand = (src, title) => `<svg class="brand" viewBox="0 0 24 24" role="img" aria-label="${title}"><title>${title}</title>${BRAND[src === 'spotify' ? 'spotify' : 'yt']}</svg>`;
+const srcIcon = (item) => (item?.src === 'spotify' ? brand('spotify', 'Do Spotify (toca pelo YouTube)') : brand('yt', 'Do YouTube'));
 
 // ---------- state ----------
 const S = {
@@ -519,7 +527,7 @@ function applyBootstrap(res) {
   $('#app').hidden = false;
   S.booted = true;
   mark('rail', 'sidebar', 'voicepanel', 'user', 'main', 'members');
-  if (engine.roomId) engine.resume().then((ok) => { if (ok === false) return; loadMusic(engine.roomId); mark('main', 'sidebar', 'voicepanel', 'stage'); }).catch((e) => toast(e.message, true));
+  if (engine.roomId) engine.resume().then((ok) => { if (ok === false) return; loadMusic(engine.roomId); loadWatch(engine.roomId); mark('main', 'sidebar', 'voicepanel', 'stage'); }).catch((e) => toast(e.message, true));
 }
 
 // ---------- server events ----------
@@ -1244,6 +1252,7 @@ function toggleDeafen() {
   LS.set('muted', engine.muted); LS.set('deafened', engine.deafened);
   engine.deafened ? sound.deafen() : sound.undeafen();
   musicVolume();
+  watchVolume();
   mark('user', 'voicepanel', 'stage');
 }
 
@@ -1265,6 +1274,7 @@ async function joinVoice(roomId, { quiet } = {}) {
     if (engine.roomId !== roomId) return false; // left or kicked while the join reply was on its way
     if (!quiet) sound.join();
     loadMusic(roomId);
+    loadWatch(roomId);
     S.focusKey = null;
     return true;
   } catch (e) {
@@ -1302,6 +1312,7 @@ async function leaveVoice() {
   sound.leave();
   S.focusKey = null;
   stopMusic();
+  resetWatch();
   mark('main', 'sidebar', 'voicepanel', 'rail', 'user');
 }
 function cameraError(e) {
@@ -2641,6 +2652,10 @@ function stageTiles() {
   const list = [...(S.voice[roomId] || [])];
   if (!list.some((p) => p.socketId === net.id)) list.unshift({ socketId: net.id, userId: S.me.id, muted: engine.muted, deafened: engine.deafened, video: engine.cam?.id, screen: engine.screen?.id });
   const tiles = [];
+  // "Assistir junto": one collective tile (no participant) first in the grid; "Sair do vídeo" leaves a
+  // small card to come back.
+  const wcur = watch.state?.current;
+  if (wcur) tiles.push(watch.leftKey === wcur.key ? { key: 'watch-off', kind: 'watch-off' } : { key: 'watch', kind: 'watch' });
   for (const p of list) {
     const isMe = p.socketId === net.id;
     const u = isMe ? S.me : user(p.userId);
@@ -2660,6 +2675,7 @@ function stageTiles() {
 }
 
 function tileAction(act, t, e) {
+  if (act.startsWith('w') && act !== 'watch') return watchAction(act, e);
   if (act === 'fs') return (tileEls.get(t.key)?.querySelector('video') || tileEls.get(t.key))?.requestFullscreen?.();
   if (act === 'watch' || act === 'unwatch') {
     const on = act === 'watch';
@@ -2784,6 +2800,8 @@ async function sendCallReport(trigger, info = {}) {
     const data = await engine.callReport();
     data.ver = window.bando.version;
     data.os = window.bando.platform;
+    // "Assistir junto": sync health only (no title, no link).
+    if (watch.stats.iframes) data.watch = { ...watch.stats, on: !!watch.state?.current, left: !!watch.leftKey, live: !!watch.state?.current?.live };
     const why = {};
     for (const [k, v] of Object.entries(info || {})) if (['uid', 'via', 'state', 'reason', 'rebuild'].includes(k) && v != null) why[k] = typeof v === 'string' ? v.slice(0, 60) : v;
     data.why = why;
@@ -2934,14 +2952,14 @@ function renderStage() {
         S.focusKey = S.focusKey === cur.key ? null : cur.key;
         renderStage();
       };
-      el.oncontextmenu = (e) => { e.preventDefault(); memberMenu(el._tile.u.id, e.clientX, e.clientY); };
+      el.oncontextmenu = (e) => { e.preventDefault(); if (el._tile.u) memberMenu(el._tile.u.id, e.clientX, e.clientY); else if (el._tile.kind === 'watch') watchQueueMenu(e.clientX, e.clientY); };
       tileEls.set(t.key, el);
     }
     el._tile = t;
     const acts = [];
     if (!t.isMe && t.kind === 'screen') acts.push(['svol', 'volume', 'Volume da live'], ['unwatch', 'eyeOff', 'Parar de assistir']);
     if (!t.isMe && (t.kind === 'avatar' || t.kind === 'cam')) acts.push(['uvol', 'volume', `Volume de ${t.u.name}`]);
-    if (t.kind === 'screen' || t.kind === 'cam') acts.push(['fs', 'max', 'Tela cheia']);
+    if (t.kind === 'screen' || t.kind === 'cam' || t.kind === 'watch') acts.push(['fs', 'max', 'Tela cheia']);
     const actsHTML = acts.map(([a, i, title]) => `<button data-act="${a}" title="${esc(title)}">${icon(i)}</button>`).join('');
     const actsBox = $('.tile-actions', el);
     if (actsBox.dataset.sig !== actsHTML) { actsBox.innerHTML = actsHTML; actsBox.dataset.sig = actsHTML; }
@@ -2949,6 +2967,10 @@ function renderStage() {
     el.dataset.sid = t.kind === 'avatar' || t.kind === 'cam' ? (t.isMe ? 'me' : t.sid) : '';
     const body = $('.tile-body', el);
     body.style.cssText = 'width:100%;height:100%;display:grid;place-items:center';
+    if (t.kind === 'watch' || t.kind === 'watch-off') {
+      renderWatchTile(el, body, t);
+      return;
+    }
     if (t.kind === 'avatar') {
       if (body.dataset.kind !== 'avatar' || body.dataset.u !== t.u.id + (t.u.avatar || '') + t.u.color) {
         body.innerHTML = avatar(t.u, { sid: t.isMe ? 'me' : t.sid });
@@ -3007,9 +3029,10 @@ function renderStage() {
     <button class="ctl ${engine.cam ? 'on' : ''}" data-a="cam" title="Câmera">${icon(engine.cam ? 'video' : 'videoOff')}</button>
     <button class="ctl ${engine.screen ? 'live' : ''}" data-a="screen" title="${engine.screen ? 'Sua transmissão (trocar tela, qualidade, parar)' : 'Transmitir tela'}">${icon('screen')}</button>
     <button class="ctl ${S.musicOpen ? 'on' : ''} ${music.state?.current ? 'playing' : ''}" data-a="music" title="Rádio do bando">${icon('music')}</button>
+    <button class="ctl ${watch.state?.current ? 'playing' : ''}" data-a="watch" title="Assistir junto (vídeo do YouTube)">${icon('tv')}</button>
     ${guildOfChannel(engine.roomId) ? `<button class="ctl" data-a="board" title="Sons do bando">${icon('board')}</button>` : ''}
     <button class="ctl leave" data-a="leave" title="Sair da call">${icon('hang')}</button>`;
-  const acts = { mute: toggleMute, deaf: toggleDeafen, cam: toggleCamera, screen: toggleScreen, leave: leaveVoice, music: () => { S.musicOpen = !S.musicOpen; renderStage(); }, board: () => openSoundboard($('[data-a="board"]')) };
+  const acts = { mute: toggleMute, deaf: toggleDeafen, cam: toggleCamera, screen: toggleScreen, leave: leaveVoice, music: () => { S.musicOpen = !S.musicOpen; renderStage(); }, board: () => openSoundboard($('[data-a="board"]')), watch: openWatchAdd };
   $$('[data-a]', ctl).forEach((b) => (b.onclick = acts[b.dataset.a]));
   renderMusicPanel(stage);
   layoutStage();
@@ -3143,6 +3166,176 @@ function openRadio() {
   S.musicOpen = true;
   const r = roomLabel(engine.roomId);
   if (S.view.c !== r.c) go(r.g, r.c); else renderStage();
+}
+
+// ---------- Assistir junto (plan .specs/planos/youtube-junto.md) ----------
+// A YouTube video everyone in the room watches in sync: each PC plays the official embed (our hosted
+// player.html) against the server clock, as the Rádio does. The tile is collective (no participant).
+// Control (pause, ±10 s, skip): who put it on, a moderator, or anyone once that person left the room.
+const watch = { roomId: null, state: null, offset: 0, frame: null, ready: false, loadedKey: null, leftKey: null, sentPaused: null, t: 0, d: 0, yt: -1, lastT: -1, stuckSince: 0, syncing: false, metaKey: null, stats: { corrections: 0, buffering: 0, errors: 0, iframes: 0 } };
+const watchPost = (cmd) => watch.frame?.contentWindow?.postMessage({ bando: true, ...cmd }, '*');
+const watchPos = (c) => Math.max(0, ((c.pausedAt != null ? c.pausedAt : Date.now() + watch.offset - c.startedAt)) / 1000);
+const watchVolume = () => watchPost({ cmd: 'volume', v: engine.deafened ? 0 : LS.get('watchVolume', 80) });
+function canControlWatch(c) {
+  if (!c) return false;
+  if (c.byUserId === S.me.id) return true;
+  const g = guildOfChannel(engine.roomId);
+  if (g && rank(g, S.me.id) >= 1) return true;
+  return !(S.voice[engine.roomId] || []).some((p) => p.userId === c.byUserId);
+}
+async function loadWatch(roomId) {
+  watch.roomId = roomId;
+  const r = await net.request('watch:get', { roomId }).catch(() => null);
+  if (!r?.ok || engine.roomId !== roomId) return;
+  watch.offset = r.now - Date.now();
+  watch.state = r.state;
+  if (r.state.current) S.focusKey = 'watch'; // joined a room with a video on: it takes the stage
+  mark('stage');
+}
+function resetWatch() {
+  watch.state = null; watch.roomId = null; watch.leftKey = null; watch.loadedKey = null; watch.frame = null; watch.ready = false; watch.sentPaused = null;
+}
+net.on('watch:update', ({ roomId, state, now }) => {
+  if (roomId !== engine.roomId) return;
+  watch.offset = now - Date.now();
+  const before = watch.state?.current?.key;
+  watch.state = state;
+  if (watch.leftKey && watch.leftKey !== state.current?.key) watch.leftKey = null; // a new video: everyone sees it
+  // A new video takes the stage (big tile); clicking it un-features it, as with a live.
+  if (state.current && state.current.key !== before) { toast(`${state.current.by} pôs um vídeo: ${state.current.title}`); if (watch.leftKey !== state.current.key) S.focusKey = 'watch'; }
+  syncWatch();
+  mark('stage');
+});
+// Drives the player to the shared state. Called on every update and when the player gets ready.
+function syncWatch() {
+  const c = watch.state?.current;
+  if (!watch.frame || !watch.ready) return;
+  if (!c) { watchPost({ cmd: 'stop' }); watch.loadedKey = null; return; }
+  const paused = c.pausedAt != null;
+  if (watch.loadedKey !== c.key) {
+    watch.loadedKey = c.key; watch.sentPaused = paused; watch.metaKey = null;
+    watchPost(c.live ? { cmd: 'load', id: c.id, playing: !paused } : { cmd: 'load', id: c.id, start: watchPos(c), playing: !paused });
+    return;
+  }
+  if (paused && watch.sentPaused !== true) { watchPost({ cmd: 'pause' }); watch.sentPaused = true; }
+  else if (!paused) {
+    if (c.live) { if (watch.sentPaused !== false) watchPost({ cmd: 'golive' }); }
+    else watchPost({ cmd: 'play', at: watchPos(c) });
+    watch.sentPaused = false;
+  }
+}
+window.addEventListener('message', (e) => {
+  const m = e.data;
+  if (!m?.bandoPlayer || !watch.frame || e.source !== watch.frame.contentWindow) return;
+  const c = watch.state?.current;
+  if (m.ev === 'ready') { watch.ready = true; watchVolume(); watch.loadedKey = null; syncWatch(); }
+  if (m.ev === 'state') { watch.yt = m.state; if (m.state === 3) watch.stats.buffering++; }
+  if (m.ev === 'meta' && c && m.id === c.id && watch.metaKey !== c.key) {
+    watch.metaKey = c.key;
+    if (c.duration == null) net.emit('watch:meta', { roomId: engine.roomId, key: c.key, duration: m.duration, live: m.live });
+  }
+  if (m.ev === 'time' && c && m.id === c.id) {
+    watch.t = m.t; watch.d = m.d;
+    // Time not moving while "playing" (an ad, or buffering): no correction, show "sincronizando".
+    const now = Date.now();
+    if (m.t === watch.lastT && watch.yt === 1) { if (!watch.stuckSince) watch.stuckSince = now; } else watch.stuckSince = 0;
+    watch.lastT = m.t;
+    const syncing = watch.yt === 3 || (watch.stuckSince && now - watch.stuckSince > 1500);
+    if (syncing !== watch.syncing) { watch.syncing = syncing; mark('stage'); }
+    if (!syncing && !c.live && c.pausedAt == null && watch.yt === 1 && Math.abs(m.t - watchPos(c)) > 2) {
+      watchPost({ cmd: 'seek', at: watchPos(c) }); watch.stats.corrections++;
+    }
+    updateWatchTime();
+  }
+  if ((m.ev === 'ended' || m.ev === 'error') && c && m.id === c.id) {
+    if (m.ev === 'error') { watch.stats.errors++; toast(`"${c.title}" não toca fora do YouTube`, true); }
+    net.emit('watch:ended', { roomId: engine.roomId, key: c.key });
+  }
+});
+const fmtDur = (s) => { s = Math.max(0, Math.floor(s)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = String(s % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`; };
+function updateWatchTime() {
+  const el = $('[data-wtime]'), c = watch.state?.current;
+  if (!el || !c) return;
+  el.textContent = c.live ? 'AO VIVO' : `${fmtDur(watchPos(c))}${c.duration ? ' / ' + fmtDur(c.duration) : ''}`;
+}
+setInterval(updateWatchTime, 1000);
+function renderWatchTile(el, body, t) {
+  const c = watch.state?.current;
+  el.className = `tile watch-tile-wrap ${el.classList.contains('enter') ? 'enter' : ''}`;
+  el.dataset.sid = '';
+  $('.tag', el).hidden = true;
+  if (!c) return;
+  if (t.kind === 'watch-off') {
+    if (body.dataset.kind !== 'watch-off' || body.dataset.key !== c.key) {
+      body.innerHTML = `<div class="watch-card">${brand('yt', 'YouTube')}<b>Vídeo rolando: ${esc(c.title)}</b><button class="btn primary" data-act="wjoin">${icon('tv')}Voltar pro vídeo</button></div>`;
+      body.dataset.kind = 'watch-off'; body.dataset.key = c.key;
+      watch.frame = null; watch.ready = false; watch.loadedKey = null;
+    }
+    return;
+  }
+  if (body.dataset.kind !== 'watch') {
+    body.innerHTML = `<div class="watch-box"><iframe class="watch-frame" allow="autoplay; encrypted-media; fullscreen" title="Assistir junto"></iframe><div class="watch-sync" hidden>sincronizando…</div><div class="watch-bar"></div></div>`;
+    body.dataset.kind = 'watch';
+    const f = $('iframe', body);
+    f.src = S.server + '/player.html';
+    watch.frame = f; watch.ready = false; watch.loadedKey = null; watch.stats.iframes++;
+  }
+  $('.watch-sync', body).hidden = !watch.syncing;
+  const can = canControlWatch(c), paused = c.pausedAt != null, q = watch.state.queue || [];
+  const bar = `${brand('yt', 'YouTube')}<b class="watch-title" title="${esc(c.title)}">${esc(c.title)}</b><small class="muted">por ${esc(c.by)}</small><span class="watch-time" data-wtime></span>
+    ${can ? `<button data-act="${paused ? 'wplay' : 'wpause'}" title="${paused ? 'Tocar' : 'Pausar'}">${icon(paused ? 'play' : 'pause')}</button>
+    ${c.live ? '' : `<button data-act="wback" title="Voltar 10 s">−10</button><button data-act="wfwd" title="Avançar 10 s">+10</button>`}
+    <button data-act="wskip" title="${q.length ? 'Próximo vídeo' : 'Encerrar o vídeo'}">${icon('skip')}</button>` : ''}
+    ${q.length ? `<button data-act="wqueue" title="Fila">+${q.length}</button>` : ''}
+    <button data-act="wvol" title="Volume do vídeo">${icon('volume')}</button>
+    <button data-act="wleave" title="Sair do vídeo (só pra você)">${icon('eyeOff')}</button>`;
+  const barEl = $('.watch-bar', body);
+  if (barEl.dataset.sig !== bar) { barEl.innerHTML = bar; barEl.dataset.sig = bar; }
+  updateWatchTime();
+}
+function watchAction(act, e) {
+  const c = watch.state?.current, roomId = engine.roomId;
+  const req = (ev, extra) => net.request(ev, { roomId, ...extra }).then((r) => { if (!r?.ok) toast(r?.error === 'evento desconhecido' ? 'O servidor ainda não tem essa função' : r?.error || 'Não deu', true); });
+  if (act === 'wjoin') { watch.leftKey = null; return renderStage(); }
+  if (!c) return;
+  if (act === 'wleave') { watch.leftKey = c.key; watch.frame = null; watch.ready = false; return renderStage(); }
+  if (act === 'wpause') return req('watch:pause', { on: true });
+  if (act === 'wplay') return req('watch:pause', { on: false });
+  if (act === 'wback') return req('watch:seek', { at: watchPos(c) - 10 });
+  if (act === 'wfwd') return req('watch:seek', { at: watchPos(c) + 10 });
+  if (act === 'wskip') return req('watch:skip');
+  if (act === 'wqueue') return watchQueueMenu(e.clientX - 160, e.clientY - 20);
+  if (act === 'wvol') return menu(e.clientX - 120, e.clientY - 70, [{ label: 'Volume do vídeo (só pra você)', value: LS.get('watchVolume', 80), max: 100, range: (v) => { LS.set('watchVolume', v); watchVolume(); } }]);
+}
+function watchQueueMenu(x, y) {
+  const q = watch.state?.queue || [];
+  if (!q.length) return;
+  menu(x, y, q.map((it, i) => ({ label: `${i + 1}. ${it.title}${canControlWatch(it) ? ' — tirar' : ''}`, icon: 'tv', run: canControlWatch(it) ? () => net.request('watch:remove', { roomId: engine.roomId, key: it.key }).then((r) => { if (!r?.ok) toast(r?.error || 'Não deu', true); }) : () => {} })));
+}
+function openWatchAdd() {
+  if (!engine.roomId) return toast('Entre numa call pra assistir junto');
+  const busy = !!watch.state?.current;
+  const m = modal(`
+    <form>
+      <div class="modal-head"><h2>${brand('yt', 'YouTube')} Assistir junto</h2><p>Cola um link do YouTube (vídeo, Shorts ou live). Todo mundo da call assiste junto, sincronizado.${busy ? ' Já tem vídeo rolando: esse entra na fila.' : ''}</p></div>
+      <div class="modal-body">
+        <label class="field"><span>Link do YouTube</span><input name="url" placeholder="https://youtu.be/…" required></label>
+        <p class="form-error"></p>
+      </div>
+      <div class="modal-foot"><button type="button" class="btn ghost" data-x>Cancelar</button><button class="btn primary">${busy ? 'Pôr na fila' : 'Assistir'}</button></div>
+    </form>`);
+  const input = $('[name=url]', m.el);
+  setTimeout(() => input.focus(), 40);
+  $('[data-x]', m.el).onclick = () => m.close();
+  $('form', m.el).onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = $('.btn.primary', m.el); btn.disabled = true;
+    const r = await net.request('watch:add', { roomId: engine.roomId, url: input.value });
+    btn.disabled = false;
+    if (!r?.ok) return ($('.form-error', m.el).textContent = r?.error === 'evento desconhecido' ? 'O servidor ainda não tem essa função' : r?.error || 'Não deu');
+    m.close();
+    if (r.queued) toast(`Na fila (${r.queued}): ${r.title}`);
+  };
 }
 
 // ---------- Rádio do bando ----------
@@ -3280,7 +3473,7 @@ function renderMusicPanel(stage) {
     ${cur ? `
       <div class="music-now ${music.shownNow !== cur.key ? 'fresh' : ''}">
         ${musicThumb(cur, 'mqdefault')}
-        <div><b>${esc(cur.title)}</b><small>${esc(cur.author || '')}${cur.author ? ' · ' : ''}pedido por ${esc(cur.by)}</small></div>
+        <div><b>${esc(cur.title)}</b><small>${srcIcon(cur)}${esc(cur.author || '')}${cur.author ? ' · ' : ''}pedido por ${esc(cur.by)}</small></div>
       </div>
       <div class="music-bar"><i></i></div>
       <div class="row between"><small class="muted" data-time></small>
@@ -3298,7 +3491,7 @@ function renderMusicPanel(stage) {
       <div class="music-q ${music.seen.has(q.key) ? '' : 'fresh'}">
         <span class="music-n">${i + 1}</span>
         ${musicThumb(q, 'default')}
-        <div class="music-q-txt"><b title="${esc(q.title)}">${esc(q.title)}</b><small>${esc(q.by)}</small></div>
+        <div class="music-q-txt"><b title="${esc(q.title)}">${esc(q.title)}</b><small>${srcIcon(q)}${esc(q.by)}</small></div>
         <div class="music-q-acts">
           <button class="icon-btn" data-mjump="${esc(q.key)}" title="Tocar agora">${icon('play')}</button>
           <button class="icon-btn" data-mup="${esc(q.key)}" title="Subir" ${i === 0 ? 'disabled' : ''}>${icon('up')}</button>
@@ -4296,7 +4489,7 @@ function tabPerf(body) {
   return () => { clearInterval(t); t = null; det.removeEventListener('toggle', run); };
 }
 
-window.__bando = { engine, S, get music() { return music; }, get sealedObs() { return sealedObs; } };
+window.__bando = { engine, S, get music() { return music; }, get watch() { return watch; }, get sealedObs() { return sealedObs; } };
 window.__bandoNet = net;
 window.__bandoUpload = uploadFile; // tests
 window.__bandoMediaForm = openMediaForm; // tests: the emote/sticker/sound form with a given File
