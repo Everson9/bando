@@ -1,5 +1,17 @@
 # STATE
 
+## 0.2.32 PUBLISHED (Win + Mac, 2026-10-08 ~14h52, 2 online notified)
+- **Blank icon after updating to 0.2.31 (my fault):**
+  - the old uninstaller (0.2.30) refreshed the icons with Bando.exe moved away;
+  - 0.2.31's installer had no refresh left, so the blank stayed.
+- **Fix:** `patch-nsis.js` v2. On update, the installer sends SHCNE_UPDATEITEM for the exe and the shortcuts (desktop, Start menu, taskbar pin); the uninstaller doesn't refresh.
+- **On the owner's PC:** UPDATEITEM and `ie4uinit -ClearIconCache` were NOT enough. It only came back after an Explorer restart (owner authorized).
+  - The friends who went to 0.2.31 have a blank icon: restart the PC or Explorer.
+  - 0.2.31's uninstaller no longer refreshes on update, so it shouldn't happen again.
+- **Overlay:** re-applies skipTaskbar every 30 s (an Explorer restart showed it as a second Bando on the taskbar).
+- **0.2.31 → 0.2.32 is the first update with the new card** (wscript, corner, not TopMost) and no flash. Confirm with the owner: no console, card in the corner, desktop doesn't flash, icon doesn't go blank.
+- **Tag v0.2.32:** a command the owner rejected left the version commit + local tag behind; the tag was moved to b1aab5a before the push.
+
 ## 0.2.31 PUBLISHED (Win + Mac, 2026-10-08 ~14h06, 2 online notified)
 - 0.2.29 and 0.2.30 were built and never published; 0.2.31 carries everything.
 - **Mic (follow-up to 0.2.28):**
