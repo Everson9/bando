@@ -310,8 +310,12 @@ ipcMain.handle('update:check', async () => {
   try { await updater.checkForUpdates(); } catch (e) { sendUpdate({ status: 'error', error: String(e?.message || e).slice(0, 160) }); }
   return updateState;
 });
+// Once: a second click used to reset electron-updater's own "already called" flag, and on quit its
+// install-on-quit started a second installer without --force-run (the app didn't reopen).
+let installing = false;
 ipcMain.handle('update:install', () => {
-  if (updateState.status !== 'ready') return;
+  if (installing || updateState.status !== 'ready') return;
+  installing = true;
   updateBridge.start();
   updater.quitAndInstall(true, true);
 });
