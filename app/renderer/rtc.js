@@ -7,6 +7,14 @@ import { RnnoiseWorkletNode, NoiseGateWorkletNode } from './vendor/noise/index.j
 import { SfuClient } from './sfu.js';
 import { captureScreen, preloadNativeOpener } from './live-audio.js';
 
+// The 'ai' denoiser is DeepFilterNet3 (vendor/noise/deepFilterWorklet.js), RNNoise its fallback.
+// Measured in Electron on the real chain, 60 s (test/dfn3-measure.js): ~1 ms per 10 ms frame, p99
+// block < 2 ms, worst block 3 ms, 0 underruns; renderer CPU 11% of one core vs 7% with RNNoise.
+// noise 'rnnoise' (not in the UI) forces the old denoiser, for tests and comparisons.
+const DFN_ATTEN_DB = 24;
+const DFN_READY_MS = 2000; // node created -> 'ready' (model parse); slower = RNNoise
+const DFN_LOAD_MS = 8000; // first use only: read + compile the 16 MB wasm
+
 const DEFAULT_ICE = [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }];
 
 // bitrate = ceiling, floor = what congestion control may never go below while live.
@@ -577,8 +585,8 @@ export class VoiceEngine extends EventTarget {
 
   get localKey() { return 'me'; }
 
-  // Mic chain: browser echo cancel (+ its high-pass) -> RNNoise (AI denoise, same family as Discord's
-  // Krisp) -> gentle compressor (our own level control) -> noise gate (only transmit while talking).
+  // Mic chain: browser echo cancel (+ its high-pass) -> DeepFilterNet3 (AI denoise, same family as
+  // Discord's Krisp; RNNoise if it can't run, see #denoiser) -> gentle compressor (our own level control) -> noise gate (only transmit while talking).
   // Returns the processed stream; .release() frees it.
   // With the AI denoiser the browser's AGC is OFF: it pumps the gain up between words, so a fan got
   // ~11 dB louder in the pauses (tools/voice-bench, run 37694639134). The compressor after the
@@ -587,12 +595,13 @@ export class VoiceEngine extends EventTarget {
     const s = this.settings;
     if (s.noise === true) s.noise = 'ai';
     if (s.noise === false) s.noise = 'off';
+    const ai = s.noise === 'ai' || s.noise === 'rnnoise';
     const constraints = (deviceId) => ({
       audio: {
         deviceId: deviceId ? { exact: deviceId } : undefined,
         echoCancellation: true,
         noiseSuppression: s.noise === 'browser',
-        autoGainControl: s.noise !== 'ai',
+        autoGainControl: !ai,
         channelCount: 1,
         sampleRate: 48000,
       },
@@ -612,13 +621,27 @@ export class VoiceEngine extends EventTarget {
     // (a processed chain's own output track never ends by itself). Our own stop() doesn't fire 'ended'.
     const rawTrack = raw.getAudioTracks()[0];
     rawTrack?.addEventListener('ended', () => this.#devicesSoon());
-    if (s.noise !== 'ai' && !s.gate) return Object.assign(raw, { release, rawTrack });
+    if (!ai && !s.gate) return Object.assign(raw, { release, rawTrack });
     try {
       const ctx = await this.#procContext();
       const src = ctx.createMediaStreamSource(raw);
       const nodes = [src];
-      if (s.noise === 'ai') {
-        nodes.push(new RnnoiseWorkletNode(ctx, { maxChannels: 1, wasmBinary: this.rnnoiseWasm }));
+      if (ai) {
+        // Too slow on this PC ('slow' from the worklet): RNNoise takes its place in the running chain
+        // and stays for the rest of the app run.
+        const swap = () => {
+          const old = nodes[1];
+          if (old?.dfn !== true || !nodes.includes(old)) return;
+          let rn;
+          try { rn = new RnnoiseWorkletNode(ctx, { maxChannels: 1, wasmBinary: this.rnnoiseWasm }); } catch { return; }
+          try { src.disconnect(); old.disconnect(); } catch {}
+          src.connect(rn); rn.connect(nodes[2]);
+          nodes[1] = rn;
+          try { old.destroy(); } catch {}
+          this.denoiserKind = 'rnnoise';
+          this.#emit('denoiser', { kind: 'rnnoise', why: 'slow' });
+        };
+        nodes.push(await this.#denoiser(ctx, s.noise === 'rnnoise' || this.dfnSlow ? 'rnnoise' : 'dfn', swap));
         // Level control after the denoiser (replaces the browser AGC turned off above): lifts quiet
         // speech by up to ~8 dB and evens out loud bursts; silence stays silence.
         const comp = ctx.createDynamicsCompressor();
@@ -648,12 +671,13 @@ export class VoiceEngine extends EventTarget {
       out.release = () => {
         release();
         nodes.forEach((n) => { try { n.disconnect(); n.destroy?.(); } catch {} });
+        nodes.length = 0; // a late denoiser swap sees the chain is gone
         out.getTracks().forEach((t) => t.stop());
       };
       return out;
     } catch (e) {
       console.warn('noise suppression unavailable', e);
-      if (s.noise !== 'ai') return Object.assign(raw, { release, rawTrack });
+      if (!ai) return Object.assign(raw, { release, rawTrack });
       // RNNoise didn't load (wasm/worklet): fall back to the browser's own suppression instead of
       // sending the raw mic. Same device that just worked.
       const dev = raw.getAudioTracks()[0]?.getSettings?.().deviceId || s.inputId;
@@ -682,6 +706,68 @@ export class VoiceEngine extends EventTarget {
     await this.procReady;
     if (this.procCtx.state === 'suspended') await this.procCtx.resume();
     return this.procCtx;
+  }
+
+  // DeepFilterNet3 assets, only when that denoiser is used: the 16 MB wasm is compiled ONCE per app
+  // run (a WebAssembly.Module is context-free), the worklet module is added once per AudioContext.
+  #dfnAssets(ctx) {
+    this.dfnShared ||= (async () => {
+      const [wasm, model] = await Promise.all([window.bando.readAsset('df_bg.wasm'), window.bando.readAsset('DeepFilterNet3_onnx.tar.gz')]);
+      return { module: await WebAssembly.compile(wasm), model };
+    })();
+    this.dfnShared.catch(() => { this.dfnShared = null; }); // a failed read may succeed next call
+    if (this.dfnCtx !== ctx) {
+      this.dfnCtx = ctx;
+      this.dfnModule = ctx.audioWorklet.addModule(new URL('./vendor/noise/deepFilterWorklet.js', import.meta.url));
+      this.dfnModule.catch(() => { this.dfnCtx = null; });
+    }
+    return Promise.all([this.dfnShared, this.dfnModule]).then(([a]) => a);
+  }
+
+  // The 'ai' denoiser node. DeepFilterNet3 (attenuation capped at 24 dB: the fan goes down a lot,
+  // the voice keeps its body); if it fails to load, says 'error', or isn't ready in DFN_READY_MS,
+  // RNNoise instead. If RNNoise throws too, #getMic falls back to the browser's NS. onSlow: the
+  // worklet found this PC too slow for it (see the worklet), the caller swaps RNNoise in.
+  // The model is parsed in the processor's constructor, ON the audio thread (~1 s here): other
+  // chains of procCtx (a mic test during a call) pause for that long. Accepted: it only happens
+  // when the chain is built (join, device or setting change).
+  // Tests: engine.dfnStats (per-block timing events 'dfn-stats'), engine.dfnFault 'error'|'hang'|'slow'.
+  async #denoiser(ctx, kind, onSlow) {
+    if (kind === 'dfn') {
+      let node = null;
+      this.dfnError = null;
+      try {
+        const { module, model } = await Promise.race([this.#dfnAssets(ctx), new Promise((_, no) => setTimeout(() => no(new Error('assets timeout')), DFN_LOAD_MS))]);
+        node = new AudioWorkletNode(ctx, 'bando-deepfilter', {
+          numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1],
+          processorOptions: { wasmModule: module, modelBytes: model.slice(0), attenLimit: DFN_ATTEN_DB, stats: !!this.dfnStats, fault: this.dfnFault || null },
+        });
+        node.dfn = true;
+        const n = node;
+        const t0 = performance.now();
+        await new Promise((ok, no) => {
+          const timer = setTimeout(() => no(new Error('not ready in ' + DFN_READY_MS + ' ms')), DFN_READY_MS);
+          n.port.onmessage = (e) => {
+            const m = e.data || {};
+            if (m.type === 'ready') { clearTimeout(timer); ok(); }
+            else if (m.type === 'error') { clearTimeout(timer); no(new Error(m.message)); }
+            else if (m.type === 'stats') this.#emit('dfn-stats', m);
+            else if (m.type === 'slow') { console.warn('DeepFilterNet3 too slow on this PC, RNNoise from now on', m); this.dfnSlow = true; onSlow?.(); }
+          };
+          n.onprocessorerror = () => { clearTimeout(timer); no(new Error('processor error')); };
+        });
+        this.dfnInitMs = performance.now() - t0;
+        node.destroy = () => n.port.postMessage('destroy');
+        this.denoiserKind = 'dfn';
+        return node;
+      } catch (e) {
+        console.warn('DeepFilterNet3 unavailable, using RNNoise', e);
+        if (node) { try { node.port.postMessage('destroy'); node.disconnect(); } catch {} }
+        this.dfnError = String(e?.message || e);
+      }
+    }
+    this.denoiserKind = 'rnnoise';
+    return new RnnoiseWorkletNode(ctx, { maxChannels: 1, wasmBinary: this.rnnoiseWasm });
   }
 
   // Exposed for the settings mic test, so it hears exactly what friends hear.
