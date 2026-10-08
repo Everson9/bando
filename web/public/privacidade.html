@@ -60,7 +60,8 @@
     <h2>2. O que guardamos</h2>
     <ul>
       <li><b>Conta:</b> usuário, nome de exibição, cor, foto, status, se você escolheu ficar invisível, data de criação e quando você aceitou esta política. A senha só como resultado embaralhado (PBKDF2 com sal único).</li>
-      <li><b>O que você manda:</b> mensagens, reações, anexos, emotes, figurinhas e sons que você sobe nos bandos.</li>
+      <li><b>O que você manda:</b> mensagens, reações, anexos (até 15 MB cada), emotes, figurinhas e sons que você sobe nos bandos.</li>
+      <li><b>Imagens e sons vão menores:</b> antes de sair do seu PC, as imagens são convertidas pra WebP e diminuídas pro tamanho em que aparecem (anexo até 1920 px, foto de perfil e ícone do bando 256 px, emote 128 px, figurinha 320 px). GIFs e imagens animadas vão do jeito que estão. Os sons do soundboard são cortados em no máximo 10 segundos (você escolhe o trecho) e recomprimidos. Só a versão convertida sobe, o arquivo original fica no seu PC. Nas conversas privadas isso acontece antes de embaralhar.</li>
       <li><b>Participação:</b> bandos em que você está, seu papel neles, conversas privadas abertas.</li>
       <li><b>Login:</b> um código de sessão por PC, que vence depois de 60 dias sem usar.</li>
       <li><b>Uso técnico:</b> versão do app e, enquanto você está conectado, seu endereço IP (pra limitar criação de contas em massa). O IP não fica salvo depois que você desconecta.</li>

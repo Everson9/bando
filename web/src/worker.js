@@ -11,7 +11,14 @@ const MEDIA_LIMITS = { sound: 60, emote: 120, sticker: 80 };
 // Bump when a release changes how two clients talk to each other: older apps get a blocking
 // "update to keep using" screen. Clients report their version on login.
 const MIN_APP_VERSION = '0.2.3';
-const MAX_UPLOAD = 25 * 1024 * 1024;
+const MAX_UPLOAD = 15 * 1024 * 1024;
+const UPLOAD_TOO_BIG = `Arquivo passa de ${MAX_UPLOAD / 1048576} MB`;
+// Soundboard: the app cuts every sound to 10 s of 64 kbps Opus (~80 KB). The declared duration and
+// the stored size are both checked, so an old app or a hand-made request can't add a long one.
+const SOUND_MAX_SECONDS = 10.5;
+const SOUND_MAX_BYTES = 200 * 1024;
+// Hourly cron: at most this many orphan files deleted per run.
+const ORPHAN_SWEEP_MAX = 200;
 const DAILY_UPLOAD = 500 * 1024 * 1024;
 const PAGE = 60;
 // A login is valid while used: 60 days without opening the app and it has to sign in again.
@@ -359,19 +366,7 @@ export class Hub extends DurableObject {
     // The same link can live in several places (two messages, a sticker, an icon): a file goes only
     // when nothing references it any more. Callers remove their own reference first. One pass over
     // the messages for the whole batch; a false match only keeps a file, never loses one.
-    const used = new Set();
-    if (mine.length) {
-      const want = new Map(mine.map((k) => ['/f/' + k.slice(2), k]));
-      const mark = (u) => { if (want.has(u)) used.add(want.get(u)); };
-      // Only the structured file fields count: a link typed as text must not keep a deleted file public.
-      for (const row of this.sql.exec("SELECT data FROM messages WHERE data LIKE '%/f/%'")) {
-        let m; try { m = JSON.parse(row.data); } catch { continue; }
-        for (const a of m.attachments || []) mark(a?.url);
-        mark(m.sticker?.url);
-      }
-      for (const g of Object.values(this.guilds)) { mark(g.icon); for (const x of Object.values(g.media || {}).flat()) mark(x.url); }
-      for (const u of Object.values(this.users)) if (!this.deleting?.has(u.id)) mark(u.avatar);
-    }
+    const used = this.referencedKeys(mine);
     const live = mine.filter((k) => !used.has(k));
     for (let i = 0; i < live.length; i += 1000) {
       const chunk = live.slice(i, i + 1000);
@@ -379,6 +374,46 @@ export class Hub extends DurableObject {
     }
     for (const k of failed) this.sql.exec('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', 'orphan:' + k, JSON.stringify({ owner: ownerId, ts: Date.now() }));
     if (failed.length) console.error('dropFiles: R2 failures', failed);
+  }
+  // Which of these R2 keys ("u/<id>.<ext>") something still points at: a message's attachments or
+  // sticker, a bando's icon or media, an account's avatar. Only the structured file fields count: a
+  // link typed as text must not keep a deleted file public. One pass over the messages for the
+  // whole batch; a false match only keeps a file, never loses one.
+  referencedKeys(keys) {
+    const used = new Set();
+    if (!keys.length) return used;
+    const want = new Map(keys.map((k) => ['/f/' + k.slice(2), k]));
+    const mark = (u) => { if (want.has(u)) used.add(want.get(u)); };
+    for (const row of this.sql.exec("SELECT data FROM messages WHERE data LIKE '%/f/%'")) {
+      let m; try { m = JSON.parse(row.data); } catch { continue; }
+      for (const a of m.attachments || []) mark(a?.url);
+      mark(m.sticker?.url);
+    }
+    for (const g of Object.values(this.guilds)) { mark(g.icon); for (const x of Object.values(g.media || {}).flat()) mark(x.url); }
+    for (const u of Object.values(this.users)) if (!this.deleting?.has(u.id)) mark(u.avatar);
+    return used;
+  }
+  // Files dropFiles couldn't delete (R2 errors), written down as "orphan:<key>". The owner is
+  // re-checked (a key whose head failed back then was never verified, and someone else's file must
+  // never go) and so are the references: a file something points at again stays and leaves the
+  // list. At most `max` deletions per call (the hourly cron passes ORPHAN_SWEEP_MAX).
+  async sweepOrphans(max = Infinity) {
+    let removed = 0, kept = 0, left = 0, pending = 0;
+    const rows = [...this.sql.exec("SELECT k, v FROM kv WHERE k LIKE 'orphan:%' ORDER BY k")];
+    const batch = rows.slice(0, Number.isFinite(max) ? Math.max(0, max) : rows.length);
+    pending = rows.length - batch.length;
+    const used = this.referencedKeys(batch.map((r) => r.k.slice(7)));
+    for (const row of batch) {
+      const key = row.k.slice(7);
+      let owner = null; try { owner = JSON.parse(row.v).owner; } catch {}
+      if (used.has(key)) { this.sql.exec('DELETE FROM kv WHERE k = ?', row.k); kept++; continue; }
+      try {
+        const h = await this.env.FILES.head(key);
+        if (h && owner && h.customMetadata?.owner === owner) { await this.env.FILES.delete(key); removed++; } else kept++;
+        this.sql.exec('DELETE FROM kv WHERE k = ?', row.k);
+      } catch { left++; }
+    }
+    return { removed, kept, left, pending };
   }
   // Files of a batch of messages, each checked against its own author.
   async dropMessageFiles(messages) {
@@ -561,6 +596,10 @@ export class Hub extends DurableObject {
     // panel; then the Cloudflare reading when there is a token (falls through to usage:refresh).
     if (d.op === 'cron') {
       this.purgeReports(true);
+      try {
+        const sw = await this.sweepOrphans(ORPHAN_SWEEP_MAX);
+        if (sw.removed || sw.kept || sw.left || sw.pending) console.log('cron orphans', JSON.stringify(sw));
+      } catch (e) { console.error('cron orphans failed', String(e?.message || e)); }
       if (!this.env.CF_API_TOKEN || !this.env.CF_ACCOUNT_ID) return json({ ok: true, usage: null, brake: this.brakeCheck(true) });
       d.op = 'usage:refresh';
     }
@@ -627,21 +666,16 @@ export class Hub extends DurableObject {
       }
       return json({ ok: true, deleted: done });
     }
-    // Files dropFiles couldn't delete (R2 errors). The owner is re-checked: a key whose head
-    // failed back then was never verified, and someone else's file must never go.
+    // Files dropFiles couldn't delete (R2 errors): see sweepOrphans. `max` caps the deletions.
     if (d.op === 'orphans') {
-      let removed = 0, left = 0;
-      for (const row of [...this.sql.exec("SELECT k, v FROM kv WHERE k LIKE 'orphan:%'")]) {
-        const key = row.k.slice(7);
-        const { owner } = JSON.parse(row.v);
-        try {
-          const h = await this.env.FILES.head(key);
-          if (h && h.customMetadata?.owner === owner) await this.env.FILES.delete(key);
-          this.sql.exec('DELETE FROM kv WHERE k = ?', row.k);
-          removed++;
-        } catch { left++; }
-      }
-      return json({ ok: true, removed, left });
+      const max = Number.isFinite(+d.max) && +d.max > 0 ? Math.min(10000, +d.max) : Infinity;
+      return json({ ok: true, ...(await this.sweepOrphans(max)) });
+    }
+    // Test hook: writes orphan entries ("orphan:<key>") as dropFiles does when R2 fails.
+    if (d.op === 'orphans:mark' && this.env.TEST_HOOKS) {
+      const items = (Array.isArray(d.items) ? d.items : []).slice(0, 1000);
+      for (const it of items) if (typeof it?.key === 'string' && /^u\/[\w.\-]+$/.test(it.key)) this.sql.exec('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', 'orphan:' + it.key, JSON.stringify({ owner: String(it.owner || ''), ts: Date.now() }));
+      return json({ ok: true, n: [...this.sql.exec("SELECT COUNT(*) AS n FROM kv WHERE k LIKE 'orphan:%'")][0]?.n || 0 });
     }
     return json({ ok: false, error: 'op' }, 400);
   }
@@ -1017,7 +1051,7 @@ export class Hub extends DurableObject {
     const size = +req.headers.get('content-length') || 0;
     // No length = unknown size: refuse instead of buffering an unbounded body in the hub's memory.
     if (!size) return json({ ok: false, error: 'Envio sem tamanho' }, 411);
-    if (size > MAX_UPLOAD) return json({ ok: false, error: 'Arquivo passa de 25 MB' }, 413);
+    if (size > MAX_UPLOAD) return json({ ok: false, error: UPLOAD_TOO_BIG }, 413);
     // Daily budget per account, so one person (or a leaked token) can't fill the file storage.
     const day = Math.floor(Date.now() / 86400000);
     const qk = 'quota:' + user.id;
@@ -1044,7 +1078,7 @@ export class Hub extends DurableObject {
     let body;
     try {
       body = await req.arrayBuffer();
-      if (body.byteLength > MAX_UPLOAD || body.byteLength > size) { addQuota(-size); return json({ ok: false, error: 'Arquivo passa de 25 MB' }, 413); }
+      if (body.byteLength > MAX_UPLOAD || body.byteLength > size) { addQuota(-size); return json({ ok: false, error: UPLOAD_TOO_BIG }, 413); }
       if (gone()) return json({ ok: false, error: 'login' }, 401);
       await this.env.FILES.put('u/' + key, body, { customMetadata: { owner: user.id, name } });
     } catch (e) {
@@ -1743,7 +1777,7 @@ export class Hub extends DurableObject {
       }),
 
       // ----- bando media: sounds (soundboard), emotes (:name: in text), stickers -----
-      'media:add': H(function ({ me, d }) {
+      'media:add': H(async function ({ me, d }) {
         const g = this.guilds[d.guildId];
         const kind = ['sound', 'emote', 'sticker'].includes(d.kind) ? d.kind : null;
         if (!g?.members.includes(me.id) || !kind) return { ok: false, error: 'Sem acesso' };
@@ -1751,11 +1785,21 @@ export class Hub extends DurableObject {
         let name = String(d.name || '').trim().slice(0, 32);
         if (kind === 'emote') name = name.toLowerCase().replace(/[^a-z0-9_]/g, '');
         if (name.length < 2) return { ok: false, error: kind === 'emote' ? 'Nome: 2+ letras, números ou _' : 'Dá um nome' };
+        if (kind === 'sound') {
+          const dur = +d.dur;
+          if (!Number.isFinite(dur) || dur <= 0) return { ok: false, error: 'Som sem duração. Atualiza o app.' };
+          if (dur > SOUND_MAX_SECONDS) return { ok: false, error: 'Som passa de 10 s. Corta um trecho de até 10 s.' };
+          const head = await this.env.FILES.head('u/' + d.url.slice(3)).catch(() => null);
+          if (!head) return { ok: false, error: 'Arquivo inválido' };
+          if (head.size > SOUND_MAX_BYTES) return { ok: false, error: `Som pesado demais (máx. ${SOUND_MAX_BYTES / 1024} KB). Atualiza o app, ele comprime sozinho.` };
+          // The bando may be gone or the person out of it after the await.
+          if (this.guilds[d.guildId] !== g || !g.members.includes(me.id)) return { ok: false, error: 'Sem acesso' };
+        }
         const list = ((g.media ||= {})[kind] ||= []);
         if (list.length >= MEDIA_LIMITS[kind]) return { ok: false, error: `Limite de ${MEDIA_LIMITS[kind]} atingido` };
         if (kind === 'emote' && list.some((x) => x.name === name)) return { ok: false, error: `Já existe :${name}:` };
         const item = { id: newId(), name, url: d.url, by: me.id, at: Date.now() };
-        if (kind === 'sound') { item.emoji = String(d.emoji || '🔊').slice(0, 8); item.dur = Math.min(30, Math.max(0, +d.dur || 0)); }
+        if (kind === 'sound') { item.emoji = String(d.emoji || '🔊').slice(0, 8); item.dur = Math.min(SOUND_MAX_SECONDS, Math.max(0, +d.dur || 0)); }
         list.push(item);
         this.store('guild', g);
         this.toUsers(g.members, 'guild:update', g);

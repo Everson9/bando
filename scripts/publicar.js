@@ -1,8 +1,15 @@
 // Upload the installers in dist/ + release/latest.json to R2, so /download serves the new version
 // and installed apps show "Versão X disponível". Run after building (npm run instalador, or the
 // Mac build from GitHub Actions dropped into dist/).
-//   node scripts/publicar.js            -> publishes whatever exists in dist/
+//   node scripts/publicar.js            -> publishes whatever exists in dist/, then deletes old
+//                                          installers from the bucket (scripts/limpar-instaladores.js)
+//   node scripts/publicar.js --dry      -> publishes nothing, only lists which installers would go
 const { execFileSync } = require('child_process');
+const limpeza = require('./limpar-instaladores');
+if (process.argv.includes('--dry')) {
+  Promise.resolve().then(() => limpeza.cleanup(limpeza.realBucket(), { dry: true })).catch((e) => { console.error('limpeza falhou:', e.message); process.exitCode = 1; });
+  return;
+}
 const fs = require('fs');
 const path = require('path');
 
@@ -53,6 +60,9 @@ const metaFile = path.join(root, 'dist', 'latest.json');
 fs.writeFileSync(metaFile, JSON.stringify(meta));
 put('release/latest.json', metaFile, 'application/json');
 console.log('Publicado:', JSON.stringify(meta));
+// Installers the new latest*.yml no longer points at leave the bucket. A failure here never undoes
+// the publish: it only says so (run node scripts/limpar-instaladores.js later).
+Promise.resolve().then(() => limpeza.cleanup(limpeza.realBucket())).catch((e) => console.log('limpeza de instaladores velhos falhou (publicação ok):', e.message));
 // Tell every open app right now (popup "atualização pronta"), instead of waiting for their timer.
 const keyFile = path.join(root, 'scripts', '.release-key');
 if (fs.existsSync(keyFile)) {
