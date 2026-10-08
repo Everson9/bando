@@ -1,5 +1,9 @@
 # STATE
 
+## 0.2.34 PUBLISHED — Windows (2026-10-08 ~18:03, 5 online notified)
+- "Gravar e ouvir (5 s)" in Settings › Voz: the mic through the real chain + a local WebRTC loop (call Opus munge, 64 kbps), recorded and played back. "Testar" only draws the level bar.
+- Built locally (Actions without minutes; the tag's CI fails without a runner). Mac stays on 0.2.32.
+
 ## 0.2.33 PUBLISHED — Windows only (2026-10-08 ~17:52, 4 online notified) + server 5ac81016
 - **Owner authorized everything** (closed his Bando by PID, tests, deploy, publish) and asked for Codex before going up.
 - **Server 5ac81016:**
