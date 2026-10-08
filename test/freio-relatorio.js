@@ -134,27 +134,34 @@ const until = async (fn, ms = 8000, step = 100) => { const t0 = Date.now(); whil
   ok(await until(() => e.mode === 'sfu', 8000), '3 pessoas capazes: a call foi pro servidor de voz (sfu)', e.mode);
 
   // ---------- SFU access: only people in the same call pull each other's tracks ----------
-  // D is in the guild (gets everyone's session ids in voice:update) but not in the call.
-  const D = await account('dani');
-  await D.net.request('guild:join', { code: g.invite });
-  for (const [id, u] of [['sessB', B.me.id], ['sessC', C.me.id], ['sessD', D.me.id]]) await admin('sfu:own', { id, user: u });
+  // Dani has her own bando and voice room, where she advertises her SFU session; Eva joins her there.
+  // Caio (in the other call, same server) holds Dani's session id but is not in her room.
+  const D = await account('dani'), E = await account('eva');
+  for (const [id, u] of [['sessB', B.me.id], ['sessC', C.me.id], ['sessD', D.me.id], ['sessE', E.me.id]]) await admin('sfu:own', { id, user: u });
   const pull = (X, own, from) => post('/api/sfu', { 'x-token': X.token }, { op: 'tracks', sessionId: own, body: { tracks: [{ location: 'remote', sessionId: from, trackName: 'mic' }] } });
-  let px = await pull(D, 'sessD', 'sessB');
-  ok(px.status === 403 && px.error === 'not in this call', 'SFU: quem está no bando mas fora da call não puxa o mic de quem está nela', `${px.status} ${px.error}`);
-  px = await pull(C, 'sessC', 'sessB');
-  ok(px.error !== 'not in this call' && px.error !== 'not your session', 'SFU: quem está na mesma call passa da checagem', `${px.status} ${px.error}`);
-  px = await pull(C, 'sessC', 'sessQueNaoExiste');
-  ok(px.status === 403, 'SFU: sessão desconhecida não é puxada', `${px.status} ${px.error}`);
-  // voice:state only relays a session the sender created (D in a room of its own guild).
   const g2 = (await D.net.request('guild:create', { name: 'outro' })).guild;
+  await E.net.request('guild:join', { code: g2.invite });
   const room2 = g2.channels.find((c) => c.type === 'voice').id;
   let seen = null;
   D.net.on('voice:update', ({ roomId: rid, participants }) => { if (rid === room2) seen = participants.find((p) => p.userId === D.me.id)?.sfu; });
   await D.net.request('voice:join', { roomId: room2, state: { muted: true } });
+  // voice:state only relays a session the sender created.
   D.net.emit('voice:state', { sfu: { session: 'sessB', video: 'v1;c;;', audio: '' } });
   ok(await until(() => seen && seen.session === ''), 'SFU: anunciar a sessão de outra pessoa é repassado como vazio', JSON.stringify(seen));
   D.net.emit('voice:state', { sfu: { session: 'sessD', video: 'v1;c;;', audio: '' } });
   ok(await until(() => seen && seen.session === 'sessD'), 'SFU: a própria sessão é repassada', JSON.stringify(seen));
+  let px = await pull(E, 'sessE', 'sessD');
+  ok(px.status === 403 && px.error === 'not in this call', 'SFU: quem está no bando mas fora da call não puxa o mic de quem está nela', `${px.status} ${px.error}`);
+  await E.net.request('voice:join', { roomId: room2, state: { muted: true } });
+  px = await pull(E, 'sessE', 'sessD');
+  ok(px.error !== 'not in this call' && px.error !== 'not your session', 'SFU: quem está na mesma call passa da checagem', `${px.status} ${px.error}`);
+  px = await pull(C, 'sessC', 'sessD');
+  ok(px.status === 403 && px.error === 'not in this call', 'SFU: quem está em OUTRA call não puxa, mesmo sabendo o id da sessão', `${px.status} ${px.error}`);
+  px = await pull(C, 'sessC', 'sessB');
+  ok(px.status === 403, 'SFU: sessão que ninguém anuncia na sala (só registrada) não é puxada', `${px.status} ${px.error}`);
+  px = await pull(E, 'sessE', 'sessQueNaoExiste');
+  ok(px.status === 403, 'SFU: sessão desconhecida não é puxada', `${px.status} ${px.error}`);
+  await E.net.request('voice:leave', {});
   await D.net.request('voice:leave', {});
 
   // A fake live on A's SFU leg (auto quality, CPU encoder): its sender records what it is tuned to.

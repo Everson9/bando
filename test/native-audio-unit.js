@@ -222,7 +222,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await sleep(400);
   // caps[1] never sent a chunk: its stop waits for READY_MS (a stop while 'Starting' would leak it).
   check(caps.length === 3 && caps[1].stopped === 0, 'main: a restart asked during one runs once after it (not dropped, not doubled)');
-  await sleep(1200);
+  await sleep(4800);
   check(caps[1].stopped === 1, 'main: a capture that never sent a chunk is stopped only after READY_MS (no stop while Starting)');
   check(port1.sent.filter((m) => m && m.restarted).length === 2, 'main: { restarted } sent after each restart');
   const before = port1.sent.length;
@@ -245,7 +245,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   h.stop();
   await sleep(350);
   check(na.activeNativeAudio() === 0 && port1.closed, 'stop: port closed, none active right away');
-  await sleep(1300);
+  await sleep(4900);
   check(caps[caps.length - 1].stopped === 1, 'stop: capture halted once it is past Starting (READY_MS for a silent one)');
   pm.emit('resume');
   await sleep(450);

@@ -1068,11 +1068,13 @@ export class Hub extends DurableObject {
     if (op === 'tracks') {
       const remote = (Array.isArray(body?.tracks) ? body.tracks : []).filter((t) => t?.location === 'remote');
       if (remote.length) {
-        const rooms = (uid) => new Set(this.sockets().filter((s) => s.att.userId === uid && s.att.voice?.roomId).map((s) => s.att.voice.roomId));
-        const mine = rooms(user.id);
+        // The session itself must be advertised (voice state 'sfu.session') by a socket sitting in a
+        // room I'm in: the same account on two PCs in two calls doesn't open one call to the other.
+        const mine = new Set(this.sockets().filter((s) => s.att.userId === user.id && s.att.voice?.roomId).map((s) => s.att.voice.roomId));
+        const live = this.sockets().filter((s) => s.att.voice?.sfu?.session && mine.has(s.att.voice.roomId));
         for (const t of remote) {
-          const owner = typeof t.sessionId === 'string' ? this.sfuOwner(t.sessionId) : null;
-          if (!owner || ![...rooms(owner)].some((r) => mine.has(r))) return json({ ok: false, error: 'not in this call' }, 403);
+          const ok = typeof t.sessionId === 'string' && this.sfuOwner(t.sessionId) && live.some((s) => s.att.voice.sfu.session === t.sessionId);
+          if (!ok) return json({ ok: false, error: 'not in this call' }, 403);
         }
       }
     }

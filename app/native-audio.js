@@ -62,7 +62,9 @@ function startNativeAudio({ pid = process.pid, owner = null, lib = load() } = {}
   // checking), so that capture runs until Bando quits with nothing able to stop it. Each capture is
   // stopped only once it proved it runs (first chunk) or after READY_MS (a silent PC sends no chunks;
   // after sleep/wake the start step can take well over the old fixed 300 ms).
-  const READY_MS = 1500;
+  // 5 s, not the 1.5 s first tried: after sleep/wake the start step was seen to take longer (Codex r8),
+  // and a stop inside it can't be undone. A live that just ended keeps a silent capture at most 5 s.
+  const READY_MS = 5000;
   const settleOf = (c) => (!c || c.ready ? 0 : Math.max(0, c.at + READY_MS - Date.now()));
   // Restarts only space themselves out (300 ms after the last start): the old capture's stop waits on
   // its own readiness in halt().
