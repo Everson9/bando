@@ -136,12 +136,12 @@
       <p class="sub" id="usageSub">Quanto da conta já foi usado. Os números diários zeram às 21h (meia-noite UTC); os mensais, no dia 1.</p>
       <div class="grid" id="meters"></div>
       <details id="howto" hidden>
-        <summary>Atualizar sozinho de hora em hora (2 minutos, uma vez)</summary>
+        <summary>Atualizar sozinho a cada 10 minutos (2 minutos, uma vez)</summary>
         <ol>
           <li>Abra <b>dash.cloudflare.com → My Profile → API Tokens → Create Token → Create Custom Token</b>.</li>
           <li>Nome: <code>painel bando</code>. Permissão: <b>Account · Account Analytics · Read</b>. Conta: a sua. Criar e copiar o token.</li>
           <li>Na pasta <code>web</code> do projeto: <code>npx wrangler secret put CF_API_TOKEN</code> (cola o token) e <code>npx wrangler secret put CF_ACCOUNT_ID</code> (cola o número da conta que o painel mostra embaixo).</li>
-          <li>Pronto: o servidor lê sozinho a cada hora. Até lá, quem atualiza é <code>node scripts/painel.js</code> no seu PC.</li>
+          <li>Pronto: o servidor lê sozinho a cada 10 minutos. Até lá, quem atualiza é <code>node scripts/painel.js</code> no seu PC.</li>
         </ol>
       </details>
 
@@ -216,7 +216,10 @@
         : ['ok', 'Tudo dentro do plano grátis. Nada vai ser cobrado no ritmo de agora.'];
       $('banner').innerHTML = `<div class="banner ${msg[0]}">${ICON[msg[0] === 'ok' ? 'good' : msg[0] === 'warn' ? 'warning' : 'critical']}<div>${msg[1]}</div></div>`;
       const age = u ? Math.round((Date.now() - new Date(u.at).getTime()) / 60000) : null;
-      $('usageSub').textContent = `Quanto da conta já foi usado${u ? ` · leitura de ${age < 1 ? 'agora' : 'há ' + age + ' min'} (${u.from === 'servidor' ? 'automática' : 'do seu PC'})` : ''}. Os diários zeram às 21h (meia-noite UTC); os mensais, no dia 1.`;
+      const next = d.autoUsage ? 10 - (new Date().getMinutes() % 10) : null;
+      $('usageSub').textContent = `Quanto da conta já foi usado${u ? ` · leitura de ${age < 1 ? 'agora' : 'há ' + age + ' min'} (${u.from === 'servidor' ? 'automática' : 'do seu PC'})` : ''}${next ? ` · próxima em ~${next} min` : ''}. A Cloudflare demora uns minutos pra contar o tráfego. Os diários zeram às 21h (meia-noite UTC); os mensais, no dia 1.`;
+      // Opened with an old reading: ask the server for a fresh one once (it allows one a minute).
+      if (d.autoUsage && u && age >= 10 && !autoAsked) { autoAsked = true; setTimeout(() => load(true), 0); }
       $('howto').hidden = d.autoUsage;
       const det = u?.detail || {};
       $('rt').innerHTML = u ? `<tr><td>TURN (calls que não conectam direto)</td><td>${fmt(det.turnGB, 2)} GB</td></tr><tr><td>Servidor de live (SFU)</td><td>${fmt(det.sfuGB, 2)} GB</td></tr><tr><td>Erros do servidor hoje</td><td>${fmt(det.workerErrors)}</td></tr>` : '<tr><td class="muted">sem leitura</td><td></td></tr>';
@@ -329,6 +332,7 @@
       $('tiles').innerHTML = T.map(([v, l]) => `<div class="tile"><b>${typeof v === 'number' ? fmt(v) : v}</b><span>${l}</span></div>`).join('');
     }
 
+    let autoAsked = false;
     async function load(refreshUsage) {
       $('refresh').disabled = true;
       try {

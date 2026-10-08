@@ -611,6 +611,11 @@ export class Hub extends DurableObject {
     }
     if (d.op === 'usage:refresh') {
       if (!this.env.CF_API_TOKEN || !this.env.CF_ACCOUNT_ID) return json({ ok: false, error: 'sem token' });
+      // At most one Cloudflare read a minute (the panel asks on open; the cron every 10 min).
+      try {
+        const last = JSON.parse([...this.sql.exec("SELECT v FROM kv WHERE k = 'usage:last'")][0]?.v || 'null');
+        if (last?.from === 'servidor' && Date.now() - Date.parse(last.at) < 60_000) return json({ ok: true, usage: last, cached: true });
+      } catch {}
       try {
         const u = await cloudUsage(this.env.CF_API_TOKEN, this.env.CF_ACCOUNT_ID);
         this.sql.exec('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', 'usage:last', JSON.stringify({ ...u, from: 'servidor', ...this.estSnap() }));

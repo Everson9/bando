@@ -14,5 +14,5 @@
   "r2_buckets": [{ "binding": "FILES", "bucket_name": "bando-files" }],
   "observability": { "enabled": true },
   // Hourly: reads Cloudflare usage for the owner panel (/painel) once CF_API_TOKEN + CF_ACCOUNT_ID are set.
-  "triggers": { "crons": ["0 * * * *"] }
+  "triggers": { "crons": ["*/10 * * * *"] }
 }
