@@ -1,6 +1,6 @@
 # STATE
 
-## 0.2.28 PUBLISHED on Windows (2026-10-08 ~13h04, 2 people online notified)
+## 0.2.28 PUBLISHED (Win + Mac) (2026-10-08 ~13h04, 2 people online notified)
 - **0.2.27 was too quiet:** with the browser AGC off, the compressor only gave ~+8.6 dB. Friends had to shout to be heard and to light the speaking ring.
 - **Fix (9190a8b):** `app/renderer/agcWorklet.js` replaces the compressor. It's a speech-keyed AGC:
   - learns only from blocks 10 dB over the tracked noise floor and aims at ~-20 dBFS RMS;
@@ -10,7 +10,7 @@
 - **Speaking ring** now lights from RMS 0.025 (~-32 dBFS), down from 0.035.
 - **Measured offline:** input -45..-12 dBFS → speech -27..-20 dBFS, peaks ≤ -10.5, pauses not lifted. In Electron's Chromium, a -45 dBFS tone → -23 dB.
 - **Not run:** the call battery (owner in a call and gaming). The next real call is the test.
-- **Mac:** the CI mac job failed on GitHub runner capacity; rerun requested (run 37803088345). When it finishes: download `-n mac` into dist/ and run `node scripts/publicar.js --only=mac --version=0.2.28`.
+- **Mac published too (~13h16):** the CI mac job had failed on GitHub runner capacity; the rerun passed.
 - No server change in this version.
 
 ## 0.2.27 PUBLISHED (2026-10-08 ~00h09, 3 people online notified)
