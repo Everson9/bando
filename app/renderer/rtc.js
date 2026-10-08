@@ -589,10 +589,10 @@ export class VoiceEngine extends EventTarget {
   get localKey() { return 'me'; }
 
   // Mic chain: browser echo cancel (+ its high-pass) -> DeepFilterNet3 (AI denoise, same family as
-  // Discord's Krisp; RNNoise if it can't run, see #denoiser) -> gentle compressor (our own level control) -> noise gate (only transmit while talking).
+  // Discord's Krisp; RNNoise if it can't run, see #denoiser) -> speech-keyed AGC (our own level control, agcWorklet.js) -> noise gate (only transmit while talking).
   // Returns the processed stream; .release() frees it.
   // With the AI denoiser the browser's AGC is OFF: it pumps the gain up between words, so a fan got
-  // ~11 dB louder in the pauses (tools/voice-bench, run 37694639134). The compressor after the
+  // ~11 dB louder in the pauses (tools/voice-bench, run 37694639134). The AGC after the
   // denoiser keeps quiet mics audible without raising the (already removed) fan.
   async #getMic() {
     const s = this.settings;
@@ -653,20 +653,18 @@ export class VoiceEngine extends EventTarget {
       };
       if (!ai) gate();
       if (ai) {
-        // Level control (replaces the browser AGC turned off above). No extra gain node: Chromium's
-        // compressor already applies its own makeup gain (~0.6 x the full-scale reduction, here
-        // ~+8.6 dB). 0.2.26 stacked +6.8 dB on top of that (~+16 dB total): peaks clipped and the
-        // denoiser's leftover hiss came up — the "robotic" voice of the first SFU call.
-        const comp = ctx.createDynamicsCompressor();
-        comp.threshold.value = -24; comp.knee.value = 10; comp.ratio.value = 2.5;
-        comp.attack.value = 0.005; comp.release.value = 0.25;
+        // Level control (replaces the browser AGC turned off above): our own speech-keyed AGC
+        // (agcWorklet.js) brings speech to ~-20 dBFS RMS with up to +24 dB and holds its gain in the
+        // pauses. 0.2.26 stacked fixed gain on Chromium's compressor makeup (peaks clipped, robotic);
+        // 0.2.27's compressor alone gave ~+8.6 dB and quiet mics had to shout.
+        const agc = new AudioWorkletNode(ctx, 'bando-agc', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1], channelCount: 1, channelCountMode: 'explicit' });
         // Brick-wall limiter so nothing ever reaches 0 dBFS.
         const lim = ctx.createDynamicsCompressor();
         lim.threshold.value = -3; lim.knee.value = 0; lim.ratio.value = 20;
         lim.attack.value = 0.001; lim.release.value = 0.05;
-        // Order: denoiser -> compressor -> gate -> limiter. The gate sees the levelled signal, so a
-        // quiet mic the compressor lifts still opens it (a gate before the lift would cut it off).
-        nodes.push(comp);
+        // Order: denoiser -> AGC -> gate -> limiter. The gate sees the levelled signal, so a
+        // quiet mic the AGC lifts still opens it (a gate before the lift would cut it off).
+        nodes.push(agc);
         gate();
         nodes.push(lim);
       }
@@ -716,6 +714,7 @@ export class VoiceEngine extends EventTarget {
         this.rnnoiseWasm = await window.bando.readAsset(simd ? 'rnnoise_simd.wasm' : 'rnnoise.wasm');
         await this.procCtx.audioWorklet.addModule(new URL('./vendor/noise/rnnoiseWorklet.js', import.meta.url));
         await this.procCtx.audioWorklet.addModule(new URL('./vendor/noise/noiseGateWorklet.js', import.meta.url));
+        await this.procCtx.audioWorklet.addModule(new URL('./agcWorklet.js', import.meta.url));
       })();
     }
     await this.procReady;
@@ -2755,7 +2754,8 @@ export class VoiceEngine extends EventTarget {
         for (let i = 0; i < m.buf.length; i++) { const v = (m.buf[i] - 128) / 128; sum += v * v; }
         const rms = Math.sqrt(sum / m.buf.length);
         const silenced = key === 'me' ? !this.#micOpen() : false;
-        if (rms > 0.035 && !silenced) m.hold = 4; else if (m.hold > 0) m.hold--;
+        // ~-32 dBFS: lights on normal speech, not just shouting.
+        if (rms > 0.025 && !silenced) m.hold = 4; else if (m.hold > 0) m.hold--;
         const now = m.hold > 0;
         if (now !== this.speaking.has(key)) { now ? this.speaking.add(key) : this.speaking.delete(key); changed = true; }
       }
