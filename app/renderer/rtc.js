@@ -1129,12 +1129,19 @@ export class VoiceEngine extends EventTarget {
     const old = this.sfuStreams.get(streamId);
     // A leftover copy from the sharer's previous SFU session (republished meanwhile) is dead: pull again.
     if (old && old.session && info?.session && old.session !== info.session) this.unwatchSfu(streamId);
-    else if (old) return;
+    // A pull still in flight: wait for ITS outcome. Returning at once let the app retire the direct
+    // copy before the SFU copy had a frame (live black after a quick SFU -> P2P -> SFU).
+    else if (old) return old.promise;
     const entry = { pending: true, userId, mids: [], session: info?.session };
     this.sfuStreams.set(streamId, entry);
+    entry.promise = this.#pullSfuLive(streamId, entry, info);
+    return entry.promise;
+  }
+
+  async #pullSfuLive(streamId, entry, info) {
     try {
       const got = await this.#getSfu().pull(info.session, [info.video, info.audio].filter(Boolean));
-      if (this.sfuStreams.get(streamId) !== entry) return this.sfu.close(got.map((g) => g.mid));
+      if (this.sfuStreams.get(streamId) !== entry) return this.sfu?.close(got.map((g) => g.mid));
       entry.mids = got.map((g) => g.mid);
       entry.stream = new MediaStream(got.map((g) => g.track));
       // A track arriving is not proof of video: SFU viewers once got packets and 0 decoded frames
@@ -1168,7 +1175,7 @@ export class VoiceEngine extends EventTarget {
       if (this.mode === 'sfu' && this.sfuAvailable) this.#pushState();
       this.#emit('change');
     } catch (e) {
-      this.sfuStreams.delete(streamId);
+      if (this.sfuStreams.get(streamId) === entry) this.sfuStreams.delete(streamId); // never a newer pull's entry
       throw e;
     }
   }
