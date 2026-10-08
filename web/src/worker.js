@@ -899,6 +899,15 @@ export class Hub extends DurableObject {
   voiceList(roomId) {
     return this.sockets().filter((s) => s.att.voice?.roomId === roomId).map((s) => ({ socketId: s.att.sid, userId: s.att.userId, ...s.att.voice }));
   }
+  // What viewerId may see of a voice room's list. Invisible people are only seen by whoever is in the
+  // same room (they must know who is talking) and by themselves; the rest of the bando sees the room
+  // without them (before, every guild member saw an invisible friend sitting in a room, and every mute
+  // or camera change re-told it). DM calls stay whole: the callee's ring depends on that list.
+  voiceFor(viewerId, roomId, list = this.voiceList(roomId)) {
+    if (this.dms[roomId] || !list.some((p) => this.users[p.userId]?.invisible)) return list;
+    if (list.some((p) => p.userId === viewerId)) return list;
+    return list.filter((p) => !this.users[p.userId]?.invisible);
+  }
   // Only rooms userId can see: who is in which call is nobody else's business.
   voiceSnapshot(userId) {
     const out = {};
@@ -906,9 +915,13 @@ export class Hub extends DurableObject {
       const v = s.att.voice;
       if (v && (out[v.roomId] || this.access(userId, v.roomId))) (out[v.roomId] ||= []).push({ socketId: s.att.sid, userId: s.att.userId, ...v });
     }
+    for (const id of Object.keys(out)) { out[id] = this.voiceFor(userId, id, out[id]); if (!out[id].length) delete out[id]; }
     return out;
   }
-  broadcastVoice(roomId) { this.toUsers(this.audience(roomId), 'voice:update', { roomId, participants: this.voiceList(roomId) }); }
+  broadcastVoice(roomId) {
+    const list = this.voiceList(roomId);
+    for (const uid of this.audience(roomId)) this.toUsers([uid], 'voice:update', { roomId, participants: this.voiceFor(uid, roomId, list) });
+  }
 
   // ---------- HTTP entry ----------
   async fetch(req) {
@@ -1402,6 +1415,8 @@ export class Hub extends DurableObject {
         if (this.isOnline(me.id)) this.toUsers([...this.relatedIds(me.id)].filter((i) => i !== me.id), 'presence', { userId: me.id, online: !inv });
         // The account's other PCs update their own menu and avatar.
         this.toUsers([me.id], 'me:invisible', { invisible: inv }, ws);
+        // In a call right now: the rest of the bando sees the room with/without me from here on.
+        for (const r of new Set(this.sockets().filter((s) => s.att.userId === me.id && s.att.voice?.roomId).map((s) => s.att.voice.roomId))) this.broadcastVoice(r);
         return { ok: true, invisible: inv };
       }),
 
@@ -1441,7 +1456,7 @@ export class Hub extends DurableObject {
           // Presence and calls are only shared inside bandos: catch both sides up now.
           this.presenceTo(g.members, me.id, true);
           for (const m of g.members) if (m !== me.id && this.seenOnline(m, me.id)) this.toUsers([me.id], 'presence', { userId: m, online: true });
-          for (const ch of g.channels) if (ch.type === 'voice') { const p = this.voiceList(ch.id); if (p.length) this.toUsers([me.id], 'voice:update', { roomId: ch.id, participants: p }); }
+          for (const ch of g.channels) if (ch.type === 'voice') { const p = this.voiceFor(me.id, ch.id); if (p.length) this.toUsers([me.id], 'voice:update', { roomId: ch.id, participants: p }); }
         }
         return { ok: true, guild: g, users: g.members.map((m) => this.publicUser(this.users[m])) };
       }),

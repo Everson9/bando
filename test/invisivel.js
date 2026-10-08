@@ -118,8 +118,19 @@ const until = async (fn, ms = 8000, step = 100) => { const t0 = Date.now(); whil
   ok(r.ok, 'Beto invisível entra na call');
   ok(await until(() => got(A.net, 'voice:update', (d) => d.roomId === voice && d.participants.some((p) => p.userId === B.me.id)).length > 0), 'Ana vê o Beto na lista da call');
   ok(got(A.net, 'presence', (d) => d.userId === B.me.id).length === 0, 'entrar na call não manda "online" do Beto');
-  await B.net.request('voice:leave', {});
+  // Outside the room the rest of the bando doesn't see him in it (0.2.33).
+  A.net.events.length = 0;
   await A.net.request('voice:leave', {});
+  const lastFor = (n) => got(n, 'voice:update', (d) => d.roomId === voice).pop()?.d;
+  await until(() => lastFor(A.net));
+  ok(lastFor(A.net) && !lastFor(A.net).participants.some((p) => p.userId === B.me.id), 'Ana fora da call: a sala aparece sem o Beto invisível', JSON.stringify(lastFor(A.net)?.participants?.map((p) => p.userId === B.me.id ? 'beto' : 'outro')));
+  A.net.events.length = 0;
+  r = await B.net.request('presence:set', { invisible: false });
+  ok(r.ok && await until(() => lastFor(A.net)?.participants?.some((p) => p.userId === B.me.id)), 'Beto fica visível na call: a Ana passa a ver ele na sala');
+  A.net.events.length = 0;
+  r = await B.net.request('presence:set', { invisible: true });
+  ok(r.ok && await until(() => lastFor(A.net) && !lastFor(A.net).participants?.some((p) => p.userId === B.me.id)), 'Beto volta a invisível: some da sala pra Ana');
+  await B.net.request('voice:leave', {});
 
   // All of Beto's PCs drop: Ana gets nothing. He comes back: still invisible, Ana still gets nothing.
   A.net.events.length = 0;
