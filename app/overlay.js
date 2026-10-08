@@ -34,7 +34,10 @@ function createOverlay({ BrowserWindow, screen, ipcMain, getMain, onPos }) {
     if (process.platform === 'darwin') ov.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
     ov.loadFile(path.join(__dirname, 'renderer', 'overlay.html'));
     ov.webContents.once('did-finish-load', () => { ready = true; apply(); });
-    ov.on('closed', () => { ov = null; ready = false; arranging = false; });
+    // Windows forgets skipTaskbar when Explorer restarts (TaskbarCreated): the overlay then showed up
+    // as a second "Bando" on the taskbar. Re-applying it every 30 s is a cheap, idempotent call.
+    const keepOffTaskbar = process.platform === 'win32' ? setInterval(() => { if (ov && !ov.isDestroyed()) ov.setSkipTaskbar(true); }, 30_000) : null;
+    ov.on('closed', () => { clearInterval(keepOffTaskbar); ov = null; ready = false; arranging = false; });
     // The page has no preload: "Pronto" signals through the document title.
     ov.webContents.on('page-title-updated', (e, title) => { if (title === 'bando:done') { e.preventDefault(); finishArrange(); } });
     return ov;
