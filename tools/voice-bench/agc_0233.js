@@ -1,3 +1,5 @@
+// The AGC AudioWorklet of the 0.2.33 work (background cut, gain up to +36 dB). Never shipped: on 08/10
+// the app went back to the browser AGC + RNNoise (better voice in real calls). Kept for voice-bench only.
 // Mic level control that replaces the browser AGC on the AI-denoiser path.
 // The browser AGC raises gain in the pauses (a fan got ~11 dB louder, tools/voice-bench run 37694639134).
 // This one only learns from blocks that look like speech (well above the tracked noise floor), holds

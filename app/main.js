@@ -184,7 +184,7 @@ app.whenReady().then(() => { overlay = require('./overlay').createOverlay({ Brow
 ipcMain.handle('clip:write', async (_, text) => { await clipboard.writeText(String(text).slice(0, 10000)); return true; });
 
 // WASM (+ the DeepFilterNet3 model) for the noise suppressors (fetch() can't read file:// URLs in the renderer).
-const ASSETS = new Set(['rnnoise.wasm', 'rnnoise_simd.wasm', 'df_bg.wasm', 'DeepFilterNet3_onnx.tar.gz']);
+const ASSETS = new Set(['rnnoise.wasm', 'rnnoise_simd.wasm']);
 ipcMain.handle('asset:read', async (_, name) => {
   if (!ASSETS.has(name)) throw new Error('asset not allowed');
   const buf = await require('fs').promises.readFile(path.join(__dirname, 'renderer', 'vendor', 'noise', name));

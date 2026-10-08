@@ -2783,21 +2783,6 @@ engine.addEventListener('micdead', (e) => {
   };
   attempt(4);
 });
-// Mic very low in Windows: since the browser AGC is off (AI noise path), nothing raises the Windows
-// input volume any more, and real mics came in at -48..-60 dBFS of raw speech (08/10 reports). The AGC
-// lifts up to +36 dB, but a louder source is cleaner. Two readings in a row with speech under -50 dBFS:
-// one tip per app run, saying where to raise it.
-let lowMicSaid = false, lowMicSeen = 0;
-setInterval(async () => {
-  if (lowMicSaid || !engine.roomId || window.bando.platform !== 'win32') return;
-  const a = await engine.micStats().catch(() => null);
-  if (!a || typeof a.speechDb !== 'number' || a.speechPct < 3) return;
-  lowMicSeen = a.speechDb < -50 ? lowMicSeen + 1 : 0;
-  if (lowMicSeen < 2) return;
-  lowMicSaid = true;
-  toast('Teu microfone está bem baixo no Windows. Pra tua voz sair mais limpa, aumenta o volume de entrada em Configurações › Sistema › Som › Entrada.', true);
-}, 20_000);
-
 // "Voice bad": a friend's voice arrives but the decoder had to invent more than 8% of it over the
 // last ~20 s (lost/late packets: the robotic sound). Once per friend per 5 min.
 const VOICE_BAD = { windowMs: 20000, pct: 8, gapMs: 300000 };
