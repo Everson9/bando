@@ -19,8 +19,13 @@ const NOISE_CEIL_DB = -62;
 const CHUNK_BLOCKS = 37; // ~100 ms of 128-sample blocks at 48 kHz
 
 class AgcProcessor extends AudioWorkletProcessor {
-  constructor() {
+  constructor(options) {
     super();
+    // The pause hiss must also stay under a gate set more sensitive than the default (slider down to
+    // -70): 6 dB under its close level, never above NOISE_CEIL_DB.
+    const gateDb = options?.processorOptions?.gateDb;
+    this.ceilDb = typeof gateDb === 'number' ? Math.min(NOISE_CEIL_DB, gateDb - 12) : NOISE_CEIL_DB;
+    this.dead = false;
     this.gainDb = 6;       // modest start; settles within a couple of seconds of speech
     this.levelDb = null;   // smoothed speech level (input side)
     this.floorDb = -70;    // tracked noise floor (until the first chunks are in)
@@ -29,19 +34,23 @@ class AgcProcessor extends AudioWorkletProcessor {
     this.g = 10 ** (this.gainDb / 20);
     this.blocks = 0; this.speechBlocks = 0;
     // The call report asks for the numbers (rtc.js micStats): what a "your voice is low" complaint needs.
-    this.port.onmessage = (e) => this.port.postMessage({
+    // 'destroy' (rtc.js release): stop returning true so the processor can be collected; a chain
+    // rebuilt by every gate/device/test change otherwise left one running per rebuild.
+    this.port.onmessage = (e) => (e.data === 'destroy' ? (this.dead = true) : this.port.postMessage({
       id: e.data,
       gainDb: Math.round(this.gainDb * 10) / 10,
       speechDb: this.levelDb === null ? null : Math.round(this.levelDb * 10) / 10,
       floorDb: Math.round(this.floorDb * 10) / 10,
       speechPct: this.blocks ? Math.round((this.speechBlocks * 1000) / this.blocks) / 10 : 0,
-    });
+    }));
   }
 
   process(inputs, outputs) {
     const inp = inputs[0]?.[0];
     const out = outputs[0]?.[0];
+    if (this.dead) return false;
     if (!out) return true;
+    // No input for a quantum is normal (the DFN -> RNNoise swap reconnects in two steps): keep running.
     if (!inp) { out.fill(0); return true; }
     let e = 0;
     for (let i = 0; i < inp.length; i++) e += inp[i] * inp[i];
@@ -61,7 +70,7 @@ class AgcProcessor extends AudioWorkletProcessor {
     this.blocks++; if (speech) this.speechBlocks++;
     // Ceiling from the noise floor (digital silence counts as -100): applies in pauses too, so a
     // rising floor pulls the gain down.
-    const cap = Math.min(MAX_GAIN_DB, NOISE_CEIL_DB - Math.max(floor, -100));
+    const cap = Math.min(MAX_GAIN_DB, this.ceilDb - Math.max(floor, -100));
     let want = null;
     if (speech) {
       // ~0.4 s smoothing of the speech level, in dB.

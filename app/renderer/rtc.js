@@ -665,7 +665,8 @@ export class VoiceEngine extends EventTarget {
         // (agcWorklet.js) brings speech to ~-20 dBFS RMS with up to +24 dB and holds its gain in the
         // pauses. 0.2.26 stacked fixed gain on Chromium's compressor makeup (peaks clipped, robotic);
         // 0.2.27's compressor alone gave ~+8.6 dB and quiet mics had to shout.
-        const agc = new AudioWorkletNode(ctx, 'bando-agc', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1], channelCount: 1, channelCountMode: 'explicit' });
+        const agc = new AudioWorkletNode(ctx, 'bando-agc', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1], channelCount: 1, channelCountMode: 'explicit', processorOptions: { gateDb: s.gate ? s.gateDb : null } });
+        agc.destroy = () => agc.port.postMessage('destroy'); // release() calls it: the processor stops
         // Brick-wall limiter so nothing ever reaches 0 dBFS.
         const lim = ctx.createDynamicsCompressor();
         lim.threshold.value = -3; lim.knee.value = 0; lim.ratio.value = 20;
