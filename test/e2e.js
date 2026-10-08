@@ -368,8 +368,8 @@ app.whenReady().then(async () => {
   await js(B, `document.querySelector('.picker [data-st]').click()`);
   await wait(1000);
   await shot(B, '05h-chat-media.png');
-  const chatMedia = await js(A, `const box = document.querySelector('#messages'); return box ? { emotes: box.querySelectorAll('img.emote').length, jumbo: box.querySelectorAll('.body.jumbo').length, stickers: box.querySelectorAll('img.sticker').length } : 'A not in chat'`);
-  check('chat: emote, jumbo emote and sticker render on A', chatMedia.emotes >= 1 && chatMedia.jumbo >= 1 && chatMedia.stickers >= 1, chatMedia);
+  const chatMedia = await js(B, `const box = document.querySelector('#messages'); return box ? { emotes: box.querySelectorAll('img.emote').length, jumbo: box.querySelectorAll('.body.jumbo').length, stickers: box.querySelectorAll('img.sticker').length } : 'B not in chat'`);
+  check('chat: emote, jumbo emote and sticker render (B, in #geral; A is on the call stage)', chatMedia.emotes >= 1 && chatMedia.jumbo >= 1 && chatMedia.stickers >= 1, chatMedia);
   await wait(800);
   await js(B, `[...document.querySelectorAll('[data-v]')][0].click()`);
   await wait(1500);
@@ -442,11 +442,12 @@ app.whenReady().then(async () => {
   const encA = await js(A, `let n=0; for (const p of window.__bando.engine.peers.values()) { const st = await p.pc.getStats(); st.forEach(s => { if (s.type==='outbound-rtp' && s.kind==='video' && s.frameWidth >= 1280) n += s.framesEncoded || 0; }); } return n;`);
   await wait(3000);
   const encB = await js(A, `let n=0; for (const p of window.__bando.engine.peers.values()) { const st = await p.pc.getStats(); st.forEach(s => { if (s.type==='outbound-rtp' && s.kind==='video' && s.frameWidth >= 1280) n += s.framesEncoded || 0; }); } return n;`);
-  check('after unwatch the sharer stops encoding for B', encB - encA === 0, encB - encA);
+  check('after unwatch the sharer stops encoding for B', encB - encA <= 0, encB - encA); // negative: the 1280-wide outbound report went away (nothing sent)
   await shot(B, '08b-unwatched.png');
   await js(A, `document.querySelector('[data-settings]').click()`);
   await wait(400);
   await js(A, `document.querySelector('[data-tab=desempenho]').click()`);
+  await js(A, `const d = document.querySelector('details[data-adv="perf"]'); if (d && !d.open) d.open = true; return 1`); // metrics only poll with "Opções avançadas" open
   await wait(2500);
   await shot(A, '10-perf.png');
   const ram = await js(A, `return document.querySelector('[data-ram]').textContent`);
