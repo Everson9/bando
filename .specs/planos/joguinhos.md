@@ -11,8 +11,10 @@ Cada bando tem um ranking de vitórias por jogo, que o servidor conta sem dar pr
   `watch:<roomId>`: só quem está na sala recebe, sala vazia apaga). Eventos `game:get`, `game:open`
   (jogo + opções), `game:sit`, `game:stand`, `game:start`, `game:move`, `game:resign`,
   `game:draw` (propor/aceitar empate), `game:close`, broadcast `game:update`. Um jogo por sala.
-  - **Fila serial por sala `withGame(roomId)`** (molde do `withMusic`): todo `game:*` que lê e
-    grava o estado passa por ela, sem dois lances sobrescrevendo um ao outro.
+  - **Fila serial por sala `withGame(roomId)`** (molde do `withMusic`): **toda** mutação da mesa
+    passa por ela, não só os `game:*`: alarme, `leftVoice`, `closeVoiceRoom` e a volta do
+    `GolfSim`. A mesa tem um número de revisão, e quem grava confere `matchId` + revisão; se
+    mudou no caminho, descarta. Partida encerrada nunca ressuscita.
   - **Freio**: todos os `game:*` de escrita entram no `WRITE_COST`. Payload limitado (lance de
     xadrez/damas <= 16 chars, tacada = dois números com faixa). Só quem está na vez pode mandar
     `game:move`, uma vez por vez.
@@ -26,9 +28,13 @@ Cada bando tem um ranking de vitórias por jogo, que o servidor conta sem dar pr
     partida (mate, tempo, W.O., desistência, alarme) e somar no `rank:` acontece num único
     `transactionSync` que só roda se `settled` ainda for falso. Assim nada conta duas vezes, e
     resultado nunca fica gravado sem ranking.
-  - **Cadeira presa ao socket**: o lugar guarda `userId` + `socketId` controlador. Só esse socket
-    joga. Um segundo PC da mesma conta entra como "assistindo". Na reconexão (socket antigo caiu)
-    a cadeira passa pro socket novo da mesma pessoa.
+  - **Cadeira presa ao socket**: o lugar guarda `userId` + `socketId` controlador, e só esse
+    socket joga. O `voice:join` já expulsa outro socket da mesma conta, então segundo PC jogando
+    junto não existe: o PC novo que entra na call herda a cadeira e o antigo sai (como a voz já
+    faz hoje). Na reconexão, a cadeira passa pro socket novo da mesma pessoa.
+  - **Saída voluntária ≠ queda**: hoje o `voice:join` noutra sala chama `leftVoice` sem motivo,
+    que cai no padrão `drop`. Passa a chamar com motivo `switch` (e `voice:leave` com `leave`), e
+    só `drop` abre a janela de reconexão. Troca ou saída de propósito = desistência na hora.
   - **Limpeza**: `closeVoiceRoom` apaga `game:`. Sala esvaziada só apaga a mesa **depois que as
     reservas de reconexão (60 s) vencerem**: se todo mundo cair junto, a mesa espera. Apagar bando apaga
     `rank:<guildId>`. Apagar conta tira a pessoa de lugar/fila/assistindo e do ranking.
@@ -132,6 +138,9 @@ Cada bando tem um ranking de vitórias por jogo, que o servidor conta sem dar pr
 - Damas brasileiras vs. internacionais/americanas: assumido regra brasileira. Confirmar com a turma.
 - Pistas 3D desenhadas por código: a qualidade visual depende de iteração com print. Precisa de
   rodadas de "tá feio" do dono.
+- Codex r3 (3 achados, última rodada) incorporada: tudo que mexe na mesa entra na fila com
+  revisão, sem segundo PC espectador (a voz já é um socket por conta), troca de sala com motivo
+  `switch`.
 - Codex r2 (5 achados) incorporada: sala vazia espera a reconexão, cadeira presa ao socket,
   `matchId`/`settled` com transação única, `GolfSim` sem estado validando `matchId`/`shotSeq`,
   tabuleiro dentro do tile 16:9.
@@ -161,7 +170,8 @@ Cada bando tem um ranking de vitórias por jogo, que o servidor conta sem dar pr
   - lances simultâneos passam pela fila serial;
   - o alarme fecha a partida por tempo com todo mundo parado;
   - queda de 30 s volta e segue; queda de 70 s perde; todo mundo cai junto e a mesa espera;
-  - segundo PC da mesma conta não joga; resultado nunca conta duas vezes (alarme + lance final
+  - PC novo da mesma conta herda a cadeira; trocar de sala = desistência na hora (não abre
+    reconexão); alarme e lance no mesmo instante não ressuscitam a partida; resultado nunca conta duas vezes (alarme + lance final
     juntos); tacada atrasada de partida fechada é ignorada;
   - cliente velho é recusado e mesa presa é fechada;
   - apagar bando/conta limpa o ranking.
