@@ -5,9 +5,10 @@
 // A fixed compressor (0.2.27) gave only ~+8.6 dB: normal speech on a quiet mic stayed around -35 dBFS,
 // friends had to shout to be heard and to light the speaking ring.
 const TARGET_DB = -23;  // block-level speech we aim for (~-20 dBFS RMS out, peaks keep headroom under the -3 dB limiter)
-// 24 wasn't enough: a real mic measured at -50..-55 dBFS of raw speech (call reports, 08/10) still came
+// 24 wasn't enough: real mics measured at -48..-60 dBFS of raw speech (call reports, 08/10: Chromium's AGC
+// used to raise the Windows mic volume itself; with it off, mics stay as low as Windows has them) still came
 // out quiet. The noise ceiling below keeps a high gain from lifting the hiss.
-const MAX_GAIN_DB = 32;
+const MAX_GAIN_DB = 36;
 const MIN_GAIN_DB = -6;
 const UP_DB_S = 6;      // slow up: no pumping on a single loud word
 const DOWN_DB_S = 30;   // fast down: a shout gets tamed quickly (the limiter catches the first peaks)

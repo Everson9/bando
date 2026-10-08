@@ -325,7 +325,7 @@
       const a = d.micAgc && typeof d.micAgc === 'object' ? d.micAgc : null;
       if (a) {
         const f = [];
-        if (a.gainDb >= 31) f.push(flag('mic baixo: ganho no máximo'));
+        if (a.gainDb >= 35) f.push(flag('mic baixo: ganho no máximo'));
         if (typeof a.floorDb === 'number' && a.floorDb > -60) f.push(flag('ruído alto'));
         if (typeof a.speechDb === 'number' && a.speechDb < -48) f.push(flag('mic muito baixo no Windows'));
         rows.push(`<div class="ra"><span class="label">Mic de ${esc(r.user.name || '?')}</span><span class="ra-val">ganho <b>${dB(a.gainDb)}</b> · fala crua <b>${dB(a.speechDb)}</b> · ruído <b>${dB(a.floorDb)}</b> · falando <b>${fmt(a.speechPct)}%</b> do tempo${typeof heard.me === 'number' ? ` · sai <b>${dB(heard.me)}</b>` : ''} ${f.join('')}</span></div>`);
