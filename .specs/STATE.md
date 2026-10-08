@@ -1,5 +1,16 @@
 # STATE
 
+## 08/10 night: voice engine back to 0.2.25 (owner's call) + GitHub Actions minutes probably out
+- **Engine (c843abe):**
+  - browser AGC + RNNoise + gate again;
+  - DeepFilterNet3 and our own AGC REMOVED (app -23 MB). The 16:44 reports showed every mic at -48..-60 dBFS raw (without the browser AGC, Windows doesn't raise the mic), cut words, and choppiness on gaming PCs.
+  - The AGC with background cut lives on in tools/voice-bench/agc_0233.js (bench only).
+- **Kept in the batch:** adaptive jitter buffer per friend (Wi-Fi), voice at 64 kbps, "leaking mic" ring (--leak), mic-dead/voice-bad reports, SFU security, invisible, native audio, voice delay in the panel.
+- **Background leak:** next step = alternatives ON TOP of the old engine (soft gate, voice-relative cut without AGC), only with a bench number.
+- **GitHub Actions:** jobs since 19:50 fail in 2 s without a runner (minutes probably out: 8 releases today, Mac counts 10x, 2 voice-benches). The owner needs to check github.com/settings/billing. Without minutes no installer comes out of CI. Options: pay the overage / make the repo public (nothing secret tracked) / build Windows locally.
+- **Voice-bench runs 37831626656 and 37833923868:** shards OK, the report didn't come out (no runner). Shards ~30 MB downloadable; `python tools/voice-bench/metrics.py report <dir>` builds the summary locally (soundfile installed).
+- **Other session:** scripts/admin.js `calls` + panel tiles uncommitted (not mine, left as is).
+
 ## BATCH READY, NOT PUBLISHED (2026-10-08 afternoon): server deploy + 0.2.33
 **Before publishing:** test/sfu-3mais.js (real SFU) + test/e2e.js with the owner's Bando closed. Everything after 03d5c1b is in .specs/planos/loop-revisao-0810.md (SFU security, invisible, AGC background cut/gain 32, DFN, native audio, brake, panel, voice delay).
 **Order:** (1) `wrangler deploy` WITH `--var "SFU_TESTERS:zzsfu_*" --var "SFU_ENABLED:1"`, with nobody in a call; (2) bump 0.2.33 + tag + CI + publicar.js.
