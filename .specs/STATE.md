@@ -1,5 +1,33 @@
 # STATE
 
+## 0.2.33 PUBLISHED — Windows only (2026-10-08 ~17:52, 4 online notified) + server 5ac81016
+- **Owner authorized everything** (closed his Bando by PID, tests, deploy, publish) and asked for Codex before going up.
+- **Server 5ac81016:**
+  - SFU vars kept;
+  - SFU: only a session advertised in a room the caller is in can be pulled (Codex r8);
+  - invisible hidden from outsiders;
+  - reports hardened;
+  - brake logging.
+- **0.2.33 app:**
+  - 0.2.25 voice engine (browser AGC + RNNoise + gate; DFN removed, installer 101.9 MB);
+  - adaptive jitter buffer, voice 64 kbps;
+  - leaking-mic ring;
+  - mic-dead/voice-bad reports;
+  - quiet update (wscript card in the corner, targeted icon refresh, no taskkill /T);
+  - native audio stop after 5 s;
+  - voice delay in the panel.
+- **Tests:**
+  - sfu-3mais 32/32 (x2, on the new server);
+  - e2e 34/0, call-restart 12/12, sim-mic 21/21, sim-mod-mute 20/20;
+  - smoke-app 9/9, e2e-dm 15/15;
+  - freio-relatorio 72/72, invisivel 30/30;
+  - native-audio-unit 47/47.
+- **Mac NOT built:** GitHub Actions without minutes (tag v0.2.33 run 37842285321 failed without a runner). latest.json: win 0.2.33, mac 0.2.32. Windows built locally (`npx electron-builder --win nsis --publish never`, postinstall patch present).
+- **Next:**
+  - owner decides on Actions (pay / public / wait for the 1st);
+  - background leak ON TOP of the old engine, measured on the voice-bench (soft gate, voice-relative cut);
+  - watch the reports (mic-dead, voice-bad, leak, voiceBuf) in the panel.
+
 ## 08/10 night: voice engine back to 0.2.25 (owner's call) + GitHub Actions minutes probably out
 - **Engine (c843abe):**
   - browser AGC + RNNoise + gate again;
