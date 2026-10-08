@@ -4,9 +4,14 @@
 // a time, and a finished match is settled (result + ranking) exactly once.
 import { Chess } from '../../app/renderer/vendor/chess.js';
 import * as Damas from '../../app/renderer/games/damas.js';
+import { DurableObject } from 'cloudflare:workers';
+import { COURSE, MAX_STROKES } from '../../app/renderer/games/golf-course.js';
+import { simulate } from './golf-sim.js';
 
 export const GAMES_MIN_VER = '0.2.37';
-const GAMES = { chess: { seats: 2, name: 'Xadrez' }, damas: { seats: 2, name: 'Damas' } };
+const GAMES = { chess: { seats: 2, min: 2, name: 'Xadrez' }, damas: { seats: 2, min: 2, name: 'Damas' }, golf: { seats: 4, min: 1, name: 'Minigolfe' } };
+const HOLES = [3, 6, 9];
+const SHOT_MS = 45_000; // golf: a turn with no stroke for this long costs a stroke and passes
 const CLOCKS = [0, 180, 300, 600]; // seconds per player; 0 = no clock
 const RECONNECT_MS = 60_000; // a dropped player keeps the seat this long
 const WO_MS = 180_000; // no clock: the other side may claim the win after this long
@@ -55,6 +60,50 @@ const RULES = {
   },
 };
 
+// ----- Minigolf (turn = userId, not a colour) -----
+// The DO that runs the physics: stateless, one per room, so a stroke never blocks the main hub.
+export class GolfSim extends DurableObject {
+  async fetch(req) {
+    const d = await req.json();
+    const hole = COURSE.holes[d.hole];
+    if (!hole) return Response.json({ error: 'hole' }, { status: 400 });
+    const t0 = performance.now();
+    const r = simulate(hole, d.from, d.angle, d.power, d.startMs);
+    return Response.json({ ...r, matchId: d.matchId, shotSeq: d.shotSeq, ms: performance.now() - t0 });
+  }
+}
+function golfInit(t) {
+  const order = t.seats.map((s) => s.userId), hole = COURSE.holes[0];
+  const balls = {};
+  for (const u of order) balls[u] = { pos: [...hole.tee], strokes: [], done: false, gone: false };
+  return { holes: t.holes || 9, hole: 0, order, balls, shot: null, shotSeq: 0 };
+}
+const golfActive = (st) => st.order.filter((u) => !st.balls[u].gone);
+// Next to play on this hole: round robin after `after`, skipping who holed out or left. null = hole over.
+function golfNextPlayer(st, after) {
+  const act = golfActive(st).filter((u) => !st.balls[u].done);
+  if (!act.length) return null;
+  const i = st.order.indexOf(after);
+  for (let k = 1; k <= st.order.length; k++) { const u = st.order[(i + k + st.order.length) % st.order.length]; if (act.includes(u)) return u; }
+  return act[0];
+}
+// After a stroke (or a skipped turn): next player, next hole, or the end with the winners.
+function golfAdvance(st, after) {
+  const nxt = golfNextPlayer(st, after);
+  if (nxt) return { turn: nxt };
+  if (st.hole + 1 < st.holes) {
+    st.hole++;
+    const tee = COURSE.holes[st.hole].tee;
+    for (const u of st.order) Object.assign(st.balls[u], { pos: [...tee], done: false });
+    return { turn: golfActive(st)[0] || null };
+  }
+  const act = golfActive(st);
+  const total = (u) => st.balls[u].strokes.reduce((a, b) => a + (b || 0), 0);
+  const best = Math.min(...act.map(total));
+  return { end: { winners: act.filter((u) => total(u) === best), how: 'fim do percurso' } };
+}
+const golfStroke = (st, u, n = 1) => { const b = st.balls[u]; b.strokes[st.hole] = (b.strokes[st.hole] || 0) + n; if (b.strokes[st.hole] >= MAX_STROKES) b.done = true; };
+
 export const gameMethods = {
   // Every game time goes through here: a test server (var GAME_FAST) runs them 20x faster.
   gameT(ms) { return this.env?.GAME_FAST ? Math.round(ms / 20) : ms; },
@@ -89,7 +138,8 @@ export const gameMethods = {
   gameDeadline(t) {
     const d = [];
     if (t.phase === 'playing') {
-      if (t.clock) d.push(t.turnAt + t.clocks[COLORS.indexOf(t.turn)]);
+      if (t.game === 'golf') d.push(t.turnAt + this.gameT(SHOT_MS));
+      else if (t.clock) d.push(t.turnAt + t.clocks[COLORS.indexOf(t.turn)]);
       d.push(t.moveAt + this.gameT(STUCK_MS));
     } else d.push((t.moveAt || t.created) + this.gameT(STUCK_MS));
     for (const at of Object.values(t.away || {})) d.push(at);
@@ -114,7 +164,7 @@ export const gameMethods = {
     if (t.settled || t.phase !== 'playing') return;
     const players = t.seats.map((s) => s.userId);
     const g = this.access(players[0], roomId)?.guild || null;
-    const counts = draw || winners.length;
+    const counts = (draw || winners.length) && players.length >= 2;
     this.ctx.storage.transactionSync(() => {
       t.settled = true;
       if (g && counts) {
@@ -134,8 +184,16 @@ export const gameMethods = {
       this.gameStat('ended');
       // Rei da mesa: the winner stays, the loser goes to the end of the queue and the first in the
       // queue sits. A draw sends both out when two are waiting. No queue: a rematch with the same two.
-      const seats = t.seats.map((s) => ({ ...s }));
-      const out = draw ? (t.queue.length >= 2 ? [0, 1] : []) : seats.map((s, i) => (winners.includes(s.userId) ? -1 : i)).filter((i) => i >= 0 && t.queue.length);
+      let seats = t.seats.map((s) => ({ ...s }));
+      if (t.game === 'golf') {
+        const here = new Set(this.voiceList(roomId).map((p) => p.userId));
+        seats = seats.filter((s) => here.has(s.userId));
+        while (seats.length < GAMES.golf.seats && t.queue.length) {
+          const nxt = t.queue.shift(), sock = this.voiceList(roomId).find((p) => p.userId === nxt);
+          if (sock) seats.push({ userId: nxt, sid: sock.socketId });
+        }
+      }
+      const out = t.game === 'golf' ? [] : draw ? (t.queue.length >= 2 ? [0, 1] : []) : seats.map((s, i) => (winners.includes(s.userId) ? -1 : i)).filter((i) => i >= 0 && t.queue.length);
       for (const i of out) {
         const nxt = t.queue.shift();
         const sock = this.voiceList(roomId).find((p) => p.userId === nxt);
@@ -162,10 +220,16 @@ export const gameMethods = {
     const now = Date.now();
     const inRoom = this.voiceList(roomId).length > 0;
     if (t.phase === 'playing') {
+      if (t.game === 'golf' && now >= t.turnAt + this.gameT(SHOT_MS)) {
+        // Took too long: one stroke of penalty, the next one plays.
+        golfStroke(t.state, t.turn);
+        return this.golfAfter(roomId, t, t.turn);
+      }
       const cur = COLORS.indexOf(t.turn);
-      if (t.clock && now >= t.turnAt + t.clocks[cur]) return this.gameFinish(roomId, t, { winners: [t.seats[1 - cur].userId], how: 'tempo' });
+      if (t.game !== 'golf' && t.clock && now >= t.turnAt + t.clocks[cur]) return this.gameFinish(roomId, t, { winners: [t.seats[1 - cur].userId], how: 'tempo' });
       for (const [uid, at] of Object.entries(t.away || {})) {
         if (now < at) continue;
+        if (t.game === 'golf') { delete t.away[uid]; return this.gameOut(roomId, t, uid, 'caiu'); }
         const others = t.seats.filter((s) => s.userId !== uid);
         // Everyone dropped together: nobody wins on a network blip.
         if (others.every((s) => t.away[s.userId])) { this.gameFinish(roomId, t, { how: 'todos caíram' }); if (!inRoom) this.gameSet(roomId, null); return; }
@@ -185,7 +249,7 @@ export const gameMethods = {
       const empty = !this.voiceList(roomId).length;
       if (t.phase === 'playing' && seat) {
         if (why === 'drop') { (t.away ||= {})[seat.userId] = Date.now() + this.gameT(RECONNECT_MS); return this.gameSet(roomId, t); }
-        return this.gameFinish(roomId, t, { winners: t.seats.filter((s) => s !== seat).map((s) => s.userId), how: 'saiu' });
+        return this.gameOut(roomId, t, seat.userId, 'saiu');
       }
       if (t.phase === 'open') {
         if (seat && why !== 'drop') t.seats = t.seats.filter((s) => s !== seat);
@@ -196,6 +260,50 @@ export const gameMethods = {
       if (t.phase === 'open' && !t.seats.length) return this.gameSet(roomId, null);
       this.gameSet(roomId, t);
     });
+  },
+  // A player gives the match up (left, fell for good, resigned). Board games: the other side wins.
+  // Golf: the ball leaves the course and the rest keep playing; one left of 2+ wins, none: no result.
+  gameOut(roomId, t, uid, how) {
+    if (t.game !== 'golf') return this.gameFinish(roomId, t, { winners: t.seats.filter((s) => s.userId !== uid).map((s) => s.userId), how });
+    const st = t.state, b = st.balls[uid];
+    if (!b || b.gone) return;
+    b.gone = true;
+    const act = golfActive(st);
+    if (!act.length) return this.gameFinish(roomId, t, { how });
+    if (act.length === 1 && st.order.length >= 2) return this.gameFinish(roomId, t, { winners: act, how });
+    if (t.turn === uid) return this.golfAfter(roomId, t, uid);
+    this.gameSet(roomId, t);
+  },
+  golfAfter(roomId, t, after, delayMs = 0) {
+    const r = golfAdvance(t.state, after);
+    if (r.end) return this.gameFinish(roomId, t, r.end);
+    Object.assign(t, { turn: r.turn, turnAt: Date.now() + delayMs, moveAt: Date.now() });
+    this.gameSet(roomId, t);
+  },
+  // One stroke: the GolfSim DO simulates it; the answer only counts if the table is still on that
+  // match and that stroke (a late answer for a closed match is dropped).
+  async golfShot(roomId, t, me, d) {
+    const angle = +d.move?.angle, power = +d.move?.power;
+    if (!Number.isFinite(angle) || !Number.isFinite(power) || power < 0 || power > 1 || Math.abs(angle) > 100) return { ok: false, error: 'Tacada inválida' };
+    const st = t.state, ball = st.balls[me.id];
+    const seq = st.shotSeq + 1, startMs = Date.now() + 300;
+    const req = { hole: st.hole, from: ball.pos, angle, power, startMs, matchId: t.matchId, shotSeq: seq };
+    let r;
+    if (this.env?.GOLF) {
+      const stub = this.env.GOLF.get(this.env.GOLF.idFromName(roomId));
+      r = await (await stub.fetch('https://golf/sim', { method: 'POST', body: JSON.stringify(req) })).json();
+    } else r = simulate(COURSE.holes[st.hole], ball.pos, angle, power, startMs);
+    const now = this.gameGet(roomId);
+    if (!now || now.matchId !== req.matchId || now.state?.shotSeq !== st.shotSeq || (r.matchId && r.shotSeq !== seq)) return { ok: false, error: 'Partida já acabou' };
+    if (r.ms != null) { this.golfMs = Math.max(this.golfMs || 0, r.ms); }
+    golfStroke(st, me.id, r.result === 'out' ? 2 : 1); // out of bounds: the stroke + one of penalty, ball back
+    if (r.result === 'cup') ball.done = true;
+    if (r.result === 'stop') ball.pos = r.end;
+    st.shotSeq = seq;
+    st.shot = { uid: me.id, hole: st.hole, traj: r.traj, startMs, result: r.result, seq };
+    const playMs = (r.traj.length / 30) * 1000 + 700;
+    this.golfAfter(roomId, t, me.id, playMs + 300);
+    return { ok: true, result: r.result };
   },
   // Back in the room (or the same account on a new PC): the seat follows the new socket.
   gameJoined(roomId, userId, sid) {
@@ -235,10 +343,11 @@ export function gameHandlers(H) {
       return locked(this, att, d, (t) => {
         if (t) return { ok: false, error: 'Já tem uma mesa nesta sala' };
         if (!GAMES[d.game]) return { ok: false, error: 'Jogo desconhecido' };
-        const clock = CLOCKS.includes(+d.clock) ? +d.clock : 0;
+        const clock = d.game === 'golf' ? 0 : CLOCKS.includes(+d.clock) ? +d.clock : 0;
+        const holes = d.game === 'golf' ? (HOLES.includes(+d.holes) ? +d.holes : 9) : null;
         const now = Date.now();
         this.gameStat('opened');
-        this.gameSet(d.roomId, { matchId: newId(), game: d.game, clock, by: me.id, phase: 'open', seats: [{ userId: me.id, sid: att.sid }], queue: [], created: now, moveAt: now, away: {}, result: null });
+        this.gameSet(d.roomId, { matchId: newId(), game: d.game, clock, holes, by: me.id, phase: 'open', seats: [{ userId: me.id, sid: att.sid }], queue: [], created: now, moveAt: now, away: {}, result: null });
         return { ok: true };
       });
     }),
@@ -273,9 +382,10 @@ export function gameHandlers(H) {
       return locked(this, att, d, (t) => {
         if (!t || t.phase !== 'open') return { ok: false, error: 'Não tem mesa esperando' };
         if (t.by !== me.id && !isMod(this, me, d.roomId)) return { ok: false, error: 'Só quem abriu a mesa começa' };
-        if (t.seats.length !== GAMES[t.game].seats) return { ok: false, error: 'Falta gente na mesa' };
+        if (t.seats.length < GAMES[t.game].min) return { ok: false, error: 'Falta gente na mesa' };
         const now = Date.now();
-        Object.assign(t, { matchId: newId(), phase: 'playing', state: RULES[t.game].init(), turn: 'w', clocks: t.clock ? [this.gameT(t.clock * 1000), this.gameT(t.clock * 1000)] : null, turnAt: now, moveAt: now, startedAt: now, drawOffer: null, away: {}, result: null, settled: false });
+        const golf = t.game === 'golf';
+        Object.assign(t, { matchId: newId(), phase: 'playing', state: golf ? golfInit(t) : RULES[t.game].init(), turn: golf ? t.seats[0].userId : 'w', clocks: t.clock ? [this.gameT(t.clock * 1000), this.gameT(t.clock * 1000)] : null, turnAt: now, moveAt: now, startedAt: now, drawOffer: null, away: {}, result: null, settled: false });
         this.gameSet(d.roomId, t);
         return { ok: true };
       });
@@ -284,6 +394,12 @@ export function gameHandlers(H) {
       return locked(this, att, d, (t) => {
         if (!t || t.phase !== 'playing') return { ok: false, error: 'Nenhuma partida rolando' };
         if (d.matchId !== t.matchId) return { ok: false, error: 'Partida já acabou' };
+        if (t.game === 'golf') {
+          const seat = t.seats.find((s) => s.userId === me.id);
+          if (t.turn !== me.id || seat?.sid !== att.sid) return { ok: false, error: 'Não é a sua vez' };
+          if (Date.now() < t.turnAt - 50) return { ok: false, error: 'Espera a bola parar' };
+          return this.golfShot(d.roomId, t, me, d);
+        }
         const cur = COLORS.indexOf(t.turn), seat = t.seats[cur];
         if (seat.userId !== me.id || seat.sid !== att.sid) return { ok: false, error: 'Não é a sua vez' };
         const now = Date.now();
@@ -302,7 +418,7 @@ export function gameHandlers(H) {
     'game:resign': H(function ({ att, me, d }) {
       return locked(this, att, d, (t) => {
         if (!t || t.phase !== 'playing' || !t.seats.some((s) => s.userId === me.id)) return { ok: false, error: 'Você não está jogando' };
-        this.gameFinish(d.roomId, t, { winners: t.seats.filter((s) => s.userId !== me.id).map((s) => s.userId), how: 'desistência' });
+        this.gameOut(d.roomId, t, me.id, 'desistência');
         return { ok: true };
       });
     }),
@@ -310,6 +426,7 @@ export function gameHandlers(H) {
     'game:draw': H(function ({ att, me, d }) {
       return locked(this, att, d, (t) => {
         if (!t || t.phase !== 'playing' || !t.seats.some((s) => s.userId === me.id)) return { ok: false, error: 'Você não está jogando' };
+        if (t.game === 'golf') return { ok: false, error: 'Golfe não tem empate combinado' };
         if (t.drawOffer && t.drawOffer !== me.id) { this.gameFinish(d.roomId, t, { draw: true, how: 'acordo' }); return { ok: true, draw: true }; }
         t.drawOffer = me.id;
         this.gameSet(d.roomId, t);
@@ -319,7 +436,7 @@ export function gameHandlers(H) {
     // No clock and the other side hasn't moved in WO_MS: the waiting player takes the win.
     'game:wo': H(function ({ att, me, d }) {
       return locked(this, att, d, (t) => {
-        if (!t || t.phase !== 'playing' || t.clock) return { ok: false, error: 'Não dá' };
+        if (!t || t.phase !== 'playing' || t.clock || t.game === 'golf') return { ok: false, error: 'Não dá' };
         const cur = COLORS.indexOf(t.turn);
         if (t.seats[1 - cur]?.userId !== me.id) return { ok: false, error: 'Só quem está esperando a vez' };
         if (Date.now() - t.turnAt < this.gameT(WO_MS)) return { ok: false, error: 'Ainda não deu 3 minutos' };

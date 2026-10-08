@@ -5,6 +5,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { cloudUsage, LIMITS, BRAKE, brakeOf, monthOf, estAdd } from './usage.js';
 import { stripIps, shownOnline, onlineFor, presenceTargets, typingShown } from './privacy.js';
 import { gameMethods, gameHandlers } from './games.js';
+export { GolfSim } from './games.js';
 
 // Reactions: any single emoji (≤ 16 chars, must contain a pictographic char) or a custom emote "e:<id>".
 const isReaction = (r) => typeof r === 'string' && ((r.length <= 16 && /\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(r)) || /^e:[0-9a-f]{16}$/.test(r));

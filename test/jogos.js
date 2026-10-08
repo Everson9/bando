@@ -218,6 +218,52 @@ const until = async (fn, ms = 8000, step = 100) => { const t0 = Date.now(); whil
   rk = await rank('damas');
   ok(!Object.keys(rk).length, 'mesa fechada no meio: ninguém pontua');
 
+  // ---- minigolfe: 3 jogadores, um de cada vez, física no GolfSim ----
+  await G(B, 'game:open', { game: 'golf', holes: 3 });
+  for (const X of [A, C]) await G(X, 'game:sit');
+  await until(() => T(A)?.seats?.length === 3);
+  await G(B, 'game:start');
+  await until(() => T(A)?.phase === 'playing');
+  m = T(A).matchId;
+  ok(T(A).state.holes === 3 && T(A).turn === B.me.id && T(A).state.order.length === 3, 'golfe: 3 buracos, Beto (quem abriu) começa');
+  r = await G(A, 'game:move', { matchId: m, move: { angle: 0, power: 0.5 } });
+  ok(!r.ok && /vez/.test(r.error), 'golfe: fora da vez, recusado', r.error);
+  r = await G(B, 'game:move', { matchId: m, move: { angle: 0, power: 7 } });
+  ok(!r.ok && /inválida/.test(r.error), 'golfe: força fora da faixa, recusada', r.error);
+  r = await G(B, 'game:move', { matchId: m, move: { angle: 0, power: 0.4 } });
+  await until(() => T(A)?.state?.shot?.uid === B.me.id);
+  let shot = T(A).state.shot;
+  ok(r.ok && shot.traj.length > 5 && shot.traj.every((p) => p.length === 3), 'golfe: a tacada volta com a trajetória do servidor', `${shot.traj.length} pontos, ${shot.result}`);
+  ok(T(A).state.balls[B.me.id].strokes[0] === 1 && T(A).turn === A.me.id, 'golfe: conta 1 tacada e a vez passa pra Ana');
+  r = await G(A, 'game:move', { matchId: m, move: { angle: 0, power: 0.4 } });
+  ok(!r.ok && /parar/.test(r.error), 'golfe: tacar antes da bola do outro parar, recusado', r.error);
+  // Ana fica parada: 45 s = 2,25 s no servidor de teste (+ a animação): perde a vez com 1 tacada de multa.
+  const passed = await until(() => T(A)?.turn === C.me.id, 15000, 200);
+  ok(passed && T(A).state.balls[A.me.id].strokes[0] === 1, 'golfe: Ana parada perdeu a vez, com 1 tacada de multa', JSON.stringify(T(A)?.state?.balls?.[A.me.id]));
+  await C.net.request('voice:leave', {});
+  await until(() => T(A)?.state?.balls?.[C.me.id]?.gone, 3000);
+  ok(T(A).state.balls[C.me.id].gone && T(A).phase === 'playing', 'golfe: Caio saiu da sala, a bola dele sai e a partida segue');
+  await C.net.request('voice:join', { roomId: r1, state: { muted: true } });
+  await until(() => T(A)?.turn === B.me.id, 8000);
+  await G(B, 'game:resign');
+  await until(() => T(A)?.result?.matchId === m);
+  ok(T(A).result.winners.join() === A.me.id && T(A).result.ranked, 'golfe: sobrou só a Ana, ela vence e conta no ranking', JSON.stringify(T(A).result));
+  rk = await rank('golf');
+  ok(rk[A.me.id]?.w === 1 && rk[C.me.id]?.p === 1 && rk[B.me.id]?.p === 1, 'golfe: ranking soma os três (quem saiu conta partida)', JSON.stringify(rk));
+  ok(T(A).seats.length === 3, 'golfe: depois da partida todo mundo que está na sala continua sentado', String(T(A).seats.length));
+  // Sozinho: treino, não conta.
+  await G(B, 'game:close');
+  await until(() => !T(A));
+  await G(D, 'game:open', { game: 'golf', holes: 3 });
+  await G(D, 'game:start');
+  await until(() => T(A)?.phase === 'playing');
+  m = T(A).matchId;
+  await G(D, 'game:resign');
+  await until(() => T(A)?.result?.matchId === m);
+  ok(!T(A).result.ranked, 'golfe sozinho: treino, não conta no ranking');
+  await G(D, 'game:close');
+  await until(() => !T(A));
+
   // ---- call privada: joga, não conta ----
   const dm = (await A.net.request('dm:open', { userId: C.me.id })).dm;
   for (const X of [A, C]) await X.net.request('voice:join', { roomId: dm.id, state: { muted: true } });
