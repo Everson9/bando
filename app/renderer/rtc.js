@@ -465,6 +465,8 @@ export function targetMode(room) {
   if (room.some((p) => !p.rtc)) return { mode: 'p2p', why: 'norc' };
   return { mode: 'sfu', why: 'ok' };
 }
+// Opus fmtp for the mic pushed to the SFU (merged into Cloudflare's answer, see #doEnsureMine).
+export const SFU_MIC_OPUS = { maxaveragebitrate: 64000, useinbandfec: 1, usedtx: 0 };
 // Timers (ms). Starting values, tune from test/sfu-3mais.js logs. Tests may override engine.sfuCfg.
 export const SFU_CFG = {
   toSfu: 1500, toP2p: 10000, norc: 3000, deadline: 12000, silence: 6000, offerWait: 3000,
@@ -2276,7 +2278,10 @@ export class VoiceEngine extends EventTarget {
     const m = (this.sfuMine ||= {});
     const items = [];
     const mt = this.mic?.getAudioTracks()[0];
-    if (mt && !m.mic) items.push({ key: 'mic', track: mt, name: 'mic', stream: this.mic, tune: (s) => tuneAudioSender(s, 96_000, true) });
+    // Mic Opus at 64 kbps with in-band FEC: Cloudflare's answer says nothing about bitrate, so Chromium
+    // sent 32 kbps mono, and one link carries the voice to everyone. Only this m-section is touched
+    // (sfu.js mungeOpusFmtp); the live's PC sound keeps its own bitrate (tuneAudioSender, 'scr-*-a').
+    if (mt && !m.mic) items.push({ key: 'mic', track: mt, name: 'mic', stream: this.mic, opus: SFU_MIC_OPUS, tune: (s) => tuneAudioSender(s, SFU_MIC_OPUS.maxaveragebitrate, true) });
     const cam = this.cam, ct = cam?.getVideoTracks()[0];
     // Camera: VP8 (Chromium's default first codec; no preference set, see publishScreenToSfu).
     // Hardware H.264 decodes 0 frames through Cloudflare (step 1).

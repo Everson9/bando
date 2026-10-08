@@ -62,6 +62,22 @@ const ok = (c, label, extra = '') => { console.log((c ? 'PASS ' : 'FAIL ') + lab
   ok(!hearsUid(parseRtc({ session: 'S', video: 'v1;c;;', audio: 'abcdefgh,ab' }), 'ab00000000000000'), 'id cortado no formato curto não casa com ninguém');
   ok(hearTok('x') === hearTok('x') && hearTok('x').length === 5, 'hearTok estável, 5 chars');
 
+  // Mic Opus on the SFU: only the mic's m-section of Cloudflare's answer changes, existing params stay.
+  const { mungeOpusFmtp } = await import(pathToFileURL(path.join(__dirname, '..', 'app', 'renderer', 'sfu.js')).href);
+  const { SFU_MIC_OPUS } = await import(pathToFileURL(path.join(__dirname, '..', 'app', 'renderer', 'rtc.js')).href);
+  const ans = ['v=0', 'o=- 1 2 IN IP4 127.0.0.1', 's=-', 'a=group:BUNDLE 0 1 2',
+    'm=audio 9 UDP/TLS/RTP/SAVPF 111', 'a=mid:0', 'a=recvonly', 'a=rtpmap:111 opus/48000/2', 'a=fmtp:111 minptime=10;useinbandfec=1',
+    'm=video 9 UDP/TLS/RTP/SAVPF 96', 'a=mid:1', 'a=rtpmap:96 VP8/90000',
+    'm=audio 9 UDP/TLS/RTP/SAVPF 111', 'a=mid:2', 'a=rtpmap:111 opus/48000/2', 'a=fmtp:111 minptime=10;useinbandfec=1;maxaveragebitrate=128000;stereo=1', ''].join('\r\n');
+  const mm = mungeOpusFmtp(ans, '0', SFU_MIC_OPUS);
+  const fm = (sdp, mid) => sdp.split('\r\nm=').find((s) => s.includes('a=mid:' + mid + '\r\n'))?.split('\r\n').find((l) => l.startsWith('a=fmtp:111 '));
+  ok(fm(mm, '0') === 'a=fmtp:111 minptime=10;useinbandfec=1;maxaveragebitrate=64000;usedtx=0', 'opus do mic: 64 kbps + FEC, minptime mantido', fm(mm, '0'));
+  ok(fm(mm, '2') === fm(ans, '2'), 'm-line do som da live intocada');
+  ok(mm.split('\r\nm=')[2] === ans.split('\r\nm=')[2] && mm.split('\r\nm=')[0] === ans.split('\r\nm=')[0], 'vídeo e sessão intocados');
+  const noF = ans.replace('a=fmtp:111 minptime=10;useinbandfec=1\r\n', '');
+  ok(fm(mungeOpusFmtp(noF, '0', SFU_MIC_OPUS), '0') === 'a=fmtp:111 maxaveragebitrate=64000;useinbandfec=1;usedtx=0', 'sem a=fmtp: linha criada');
+  ok(mungeOpusFmtp(ans, '9', SFU_MIC_OPUS) === ans, 'mid que não existe: nada muda');
+
   console.log(fails ? `\n${fails} FALHA(S)` : '\nTUDO OK');
   process.exit(fails ? 1 : 0);
 })().catch((e) => { console.log('FAIL ' + e.message); process.exit(1); });
