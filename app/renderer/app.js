@@ -3846,6 +3846,7 @@ function tabVoice(body) {
         <select data-in>${opt(ins, s.inputId)}</select>
         <small class="muted">Troca sozinho se você trocar no ${darwin ? 'sistema' : 'Windows'}.</small>
         <div class="row"><button class="btn" data-test>${testStream ? 'Parar' : 'Testar'}</button><div class="meter" style="flex:1"><i></i></div></div>
+        <div class="row"><button class="btn ghost" data-hearme>Gravar e ouvir (5 s)</button><small class="muted" data-hearme-msg>Fala normal: depois toca do jeito que chega pros amigos.</small></div>
       </div>
       <label class="field"><span>Onde você ouve</span><select data-out>${opt(outs, s.outputId)}</select></label>
       <div class="field"><span>Quando seu microfone abre</span>
@@ -3882,6 +3883,7 @@ function tabVoice(body) {
     $('[data-sfx]', body).onchange = () => sound.join();
     const applyMic = async () => { saveVoiceSettings(); if (engine.roomId) await engine.reloadMic(); if (testStream) startTest(); };
     $('[data-test]', body).onclick = () => (testStream ? stopTest() : startTest());
+    $('[data-hearme]', body).onclick = () => { stopTest(); hearMe(); };
     $$('[data-mic]', body).forEach((b) => (b.onclick = async () => {
       const k = b.dataset.mic;
       if (k === micMode()) return;
@@ -3931,6 +3933,39 @@ function tabVoice(body) {
     if (alive) render();
   };
   const releaseMic = (st) => { st?.release ? st.release() : st?.getTracks().forEach((t) => t.stop()); };
+  // "Gravar e ouvir": 5 s through the real chain and a local call loop, then played back on the
+  // chosen output. Recorded first, played after: no feedback loop on speakers.
+  let hearing = false;
+  const hearMe = async () => {
+    if (hearing) return;
+    hearing = true;
+    const btn = $('[data-hearme]', body);
+    const say = (t) => { const m = $('[data-hearme-msg]', body); if (m) m.textContent = t; };
+    if (btn) btn.disabled = true;
+    let st = null;
+    try {
+      st = await engine.testMic();
+      if (!alive) return;
+      let left = 5; say('Gravando… fala agora (5)');
+      const tick = setInterval(() => { left--; if (left > 0) say(`Gravando… fala agora (${left})`); }, 1000);
+      const blob = await engine.loopbackRecord(st, 5).finally(() => clearInterval(tick));
+      releaseMic(st); st = null;
+      if (!alive) return;
+      say('Tocando o que chega pros amigos…');
+      const url = URL.createObjectURL(blob);
+      const el = new Audio(url);
+      if (s.outputId) await el.setSinkId?.(s.outputId).catch(() => {});
+      await new Promise((res) => { el.onended = res; el.onerror = res; el.play().catch(res); });
+      URL.revokeObjectURL(url);
+      say('Pronto. Quer de novo? É só apertar.');
+    } catch {
+      say('Não deu pra gravar. Confere o microfone e tenta de novo.');
+    } finally {
+      releaseMic(st);
+      hearing = false;
+      const b2 = $('[data-hearme]', body); if (b2) b2.disabled = false;
+    }
+  };
   const startTest = async () => {
     stopTest();
     const my = ++testSeq;

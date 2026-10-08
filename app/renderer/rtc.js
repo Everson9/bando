@@ -695,6 +695,42 @@ export class VoiceEngine extends EventTarget {
   // Exposed for the settings mic test, so it hears exactly what friends hear.
   testMic() { return this.#getMic(); }
 
+  // "Gravar e ouvir": a few seconds of my processed mic sent through a local WebRTC loop with the
+  // same Opus munge and the same 64 kbps cap as a call, recorded on the receiving end. What friends
+  // hear, minus the internet. Resolves a Blob (audio/webm) to play back.
+  async loopbackRecord(stream, seconds = 5) {
+    const a = new RTCPeerConnection(), b = new RTCPeerConnection();
+    a.onicecandidate = (e) => { if (e.candidate) b.addIceCandidate(e.candidate).catch(() => {}); };
+    b.onicecandidate = (e) => { if (e.candidate) a.addIceCandidate(e.candidate).catch(() => {}); };
+    const el = new Audio();
+    try {
+      const tr = a.addTransceiver(stream.getAudioTracks()[0], { direction: 'sendonly', streams: [stream] });
+      const got = new Promise((res) => { b.ontrack = (e) => res(e.streams[0] || new MediaStream([e.track])); });
+      const offer = await a.createOffer();
+      await a.setLocalDescription({ type: 'offer', sdp: mungeSdp(offer.sdp) });
+      await b.setRemoteDescription(a.localDescription);
+      const answer = await b.createAnswer();
+      await b.setLocalDescription({ type: 'answer', sdp: mungeSdp(answer.sdp) });
+      await a.setRemoteDescription(b.localDescription);
+      await tuneAudioSender(tr.sender, 64_000, true);
+      const remote = await Promise.race([got, new Promise((_, no) => setTimeout(() => no(new Error('loop timeout')), 5000))]);
+      // Chromium only pulls a remote audio track through its decoder while it is played somewhere.
+      el.muted = true; el.srcObject = remote; el.play().catch(() => {});
+      const rec = new MediaRecorder(remote, { mimeType: 'audio/webm;codecs=opus', audioBitsPerSecond: 256_000 });
+      const parts = [];
+      rec.ondataavailable = (e) => { if (e.data.size) parts.push(e.data); };
+      const done = new Promise((res) => { rec.onstop = res; });
+      rec.start();
+      await new Promise((r) => setTimeout(r, seconds * 1000));
+      rec.stop();
+      await done;
+      return new Blob(parts, { type: 'audio/webm' });
+    } finally {
+      el.srcObject = null;
+      a.close(); b.close();
+    }
+  }
+
   // TURN relay credentials from our server (app sets engine.iceProvider), cached for 12h; joins
   // never wait on a refresh. SFU access is re-asked in the background on a join: after 2 min for a
   // client that has it (the server can take it away: usage brake, tester list; a refused SFU call,
