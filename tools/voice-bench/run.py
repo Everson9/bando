@@ -44,6 +44,11 @@ CONFIGS = {
     'bagc_n25_c14':   ('hpf', 'dfn3_lim24,bagc_n25_c14,hardgate', '0.2.33, near margin 25 dB'),
     'bagc_n20_c8':    ('hpf', 'dfn3_lim24,bagc_n20_c8,hardgate', '0.2.33, cut 8 dB'),
     'bagc_n20_c20':   ('hpf', 'dfn3_lim24,bagc_n20_c20,hardgate', '0.2.33, cut 20 dB'),
+    # the gate: today's hard gate (copy or silence per 128-sample block) vs a soft one with ramps (5 ms
+    # open, release over 200 ms, hold), same -50/-56 thresholds, floor -20 / -30 dB instead of silence.
+    'prod_0233_soft20': ('hpf', 'dfn3_lim24,bagc,sgr_-50_-56_250_-20', '0.2.33 with a soft gate (hold 250 ms, floor -20 dB)'),
+    'prod_0233_soft30': ('hpf', 'dfn3_lim24,bagc,sgr_-50_-56_250_-30', '0.2.33 with a soft gate (hold 250 ms, floor -30 dB)'),
+    'prod_0233_nogate': ('hpf', 'dfn3_lim24,bagc', '0.2.33 with no gate (DFN + AGC only)'),
     # diagnostics: is the WebRTC APM path itself transparent?
     'apm_none':       ('none', None, 'DIAG: WebRTC APM with every block off'),
     'apm_hpf':        ('hpf', None, 'DIAG: WebRTC APM high-pass only'),

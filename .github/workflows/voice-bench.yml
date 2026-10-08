@@ -32,7 +32,7 @@ jobs:
             configs: dfn3_lim24,dfn3_lim24_raw,dfn3_rec,dfn3_rec_gate,dfn3_agc
           - shard: quality-5
             mode: quality
-            configs: prod_0232,prod_0233,bagc_nocut,bagc_n15_c14,bagc_n25_c14,bagc_n20_c8,bagc_n20_c20
+            configs: prod_0232,prod_0233,bagc_nocut,bagc_n15_c14,bagc_n25_c14,bagc_n20_c8,bagc_n20_c20,prod_0233_soft20,prod_0233_soft30,prod_0233_nogate
           - shard: timing
             mode: timing
             configs: ''
