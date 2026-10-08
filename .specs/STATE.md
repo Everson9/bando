@@ -1,11 +1,10 @@
 # STATE
 
-## Joguinhos — lote 1 em andamento (plano .specs/planos/joguinhos.md, aprovado 2026-10-08 noite, Codex 3 rodadas)
-- **Feito e commitado (NAO deployado, NAO publicado):** servidor web/src/games.js (mesa por sala, fila serial, alarme do DO, reconexao 60 s, rei da mesa, ranking por bando com transactionSync, freio, versao minima 0.2.37); xadrez (vendor chess.js 1.0.0 BSD-2) e damas brasileiras (app/renderer/games/damas.js); app: quadrado do jogo no palco, botao Jogos, Ranking na coluna do bando, pecas Chessnut SVG (Apache 2.0).
-- **Testes:** test/jogos.js 50/50 (wrangler dev com GAME_FAST), test/damas-unit.js 24/24, test/sim-jogos.js 13/13 (dois apps reais, fotos com SHOTS=dir).
-- **package.json ja em 0.2.37** (sem tag): o servidor so aceita game:* de app >= 0.2.37.
-- **Falta no lote:** minigolfe 3D (DO GolfSim + three.js), medir CPU por tacada contra o limite do plano; depois deploy com call vazia + release 0.2.37.
-
+## Joguinhos — lote 1 PRONTO, commitado, NAO deployado, NAO publicado (plano .specs/planos/joguinhos.md)
+- Xadrez, damas, minigolfe 3D (9 buracos, three.js 0.160 vendor), ranking por bando. Servidor: web/src/games.js + web/src/golf-sim.js + DO GolfSim (migration v2, binding GOLF).
+- Testes: test/jogos.js (servidor, inclui golfe), test/damas-unit.js 24/24, test/golf-sim.js 12/12 (9 buracos com solucao, 1000 tacadas sem atravessar parede, 6 ms pior tacada), test/sim-jogos.js 19/19 (dois apps reais, arrasta e solta no canvas). Fotos dos buracos: test/golf-fotos.js <dir>.
+- package.json em 0.2.37 (sem tag). Servidor recusa game:* de app < 0.2.37.
+- **Proximo:** dono olhar as fotos e dar o ta bom -> deploy (call vazia, --var SFU_TESTERS/SFU_ENABLED, cria o DO GolfSim) -> tag v0.2.37 -> build local -> publicar.js --only=win.
 
 ## 0.2.36 PUBLISHED — Windows (2026-10-08 ~19:39, 4 online notified) + server 3e5a06d8: Assistir junto fixes (2026-10-08 night, owner away in /loop)
 - Owner's prints: tile drawn off to one side after leaving fullscreen; bar buttons overlapping (and the tile's fullscreen button over the bar); no "close video" button; YouTube chrome (title, share, "Mais vídeos") all over the video.
