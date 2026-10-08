@@ -21,13 +21,17 @@ const NOISE_CEIL_DB = -62;
 const CHUNK_BLOCKS = 37; // ~100 ms of 128-sample blocks at 48 kHz
 // Background voices (a video on the phone, a TV, someone across the room) are speech to the denoiser
 // and to the floor tracker: with up to +24 dB of gain they came through loud while the person was
-// quiet. The person's own voice is the reference: the 90th percentile of the speech chunks of the
-// last ~60 s (a single shout doesn't move it; a background voice only takes over after the person
-// stayed silent for most of a minute). Blocks more than NEAR_DB under it are not the person: they
-// don't teach the AGC and get pulled down BG_CUT_DB (not muted, so it never sounds chopped), with a
-// hold so word tails and soft consonants aren't clipped.
-const REF_CHUNKS = 600, REF_MIN = 8, REF_PCT = 0.9;
-const NEAR_DB = 20, BG_CUT_DB = 20, BG_HOLD_S = 0.25, BG_RELEASE_S = 0.15;
+// quiet. The person's own voice is the reference: the 70th percentile of the loudest block of each
+// ~100 ms chunk that had speech, over the last ~60 s of TIME (a ring of 600 chunks, silent ones left
+// empty), recomputed once a second, and only once there are 3 s of speech. A burst of shouting or
+// laughing is too small a share to move it (the 90th percentile did: normal talk then counted as
+// background). Blocks more than NEAR_DB under it are not the person: they don't teach the AGC and get
+// pulled down BG_CUT_DB (not muted, so it never sounds chopped), with a hold for word tails. The audio
+// goes out LOOKAHEAD samples late, so the cut is already open when a word starts (a soft first
+// consonant isn't clipped while the gate waits for the vowel).
+const REF_CHUNKS = 600, REF_MIN = 30, REF_PCT = 0.7, REF_EVERY = 10;
+const NEAR_DB = 20, BG_CUT_DB = 14, BG_HOLD_S = 0.25, BG_RELEASE_S = 0.15;
+const LOOKAHEAD = 512; // ~10.7 ms at 48 kHz
 
 class AgcProcessor extends AudioWorkletProcessor {
   constructor(options) {
@@ -44,7 +48,9 @@ class AgcProcessor extends AudioWorkletProcessor {
     this.chunkMin = Infinity; this.chunkN = 0;
     this.g = 10 ** (this.gainDb / 20);
     this.blocks = 0; this.speechBlocks = 0;
-    this.refRing = new Float32Array(REF_CHUNKS); this.refN = 0; this.refAt = 0; this.chunkSpeechMax = -Infinity;
+    this.refRing = new Float32Array(REF_CHUNKS).fill(NaN); this.refAt = 0; this.refTick = 0; this.chunkSpeechMax = -Infinity;
+    this.refScratch = new Float32Array(REF_CHUNKS); // preallocated: nothing allocated on the audio thread
+    this.dly = new Float32Array(LOOKAHEAD); this.dlyAt = 0;
     this.refDb = null; this.nearHold = 0; this.bg = 1; this.bgCut = 10 ** (-BG_CUT_DB / 20);
     // The call report asks for the numbers (rtc.js micStats): what a "your voice is low" complaint needs.
     // 'destroy' (rtc.js release): stop returning true so the processor can be collected; a chain
@@ -81,16 +87,20 @@ class AgcProcessor extends AudioWorkletProcessor {
       this.mins[this.minAt] = this.chunkMin; this.minAt = (this.minAt + 1) % this.mins.length;
       this.chunkMin = Infinity; this.chunkN = 0;
       this.floorDb = Math.min(...this.mins);
-      // Voice reference: speech chunks only (silence never pulls it down).
-      if (this.chunkSpeechMax > -Infinity) {
-        this.refRing[this.refAt] = this.chunkSpeechMax; this.refAt = (this.refAt + 1) % REF_CHUNKS;
-        if (this.refN < REF_CHUNKS) this.refN++;
-        if (this.refN >= REF_MIN) {
-          const v = Array.from(this.refRing.subarray(0, this.refN)).sort((a, b) => a - b);
-          this.refDb = v[Math.min(v.length - 1, Math.floor(v.length * REF_PCT))];
+      // Voice reference over time: a chunk without speech leaves its slot empty (silence never pulls
+      // the reference down, and old speech still ages out after 60 s).
+      this.refRing[this.refAt] = this.chunkSpeechMax > -Infinity ? this.chunkSpeechMax : NaN;
+      this.refAt = (this.refAt + 1) % REF_CHUNKS;
+      this.chunkSpeechMax = -Infinity;
+      if (++this.refTick >= REF_EVERY) {
+        this.refTick = 0;
+        let k = 0;
+        for (let i = 0; i < REF_CHUNKS; i++) { const v = this.refRing[i]; if (v === v) this.refScratch[k++] = v; }
+        if (k >= REF_MIN) {
+          const v = this.refScratch.subarray(0, k).sort(); // typed-array sort: numeric, in place
+          this.refDb = v[Math.min(k - 1, Math.floor(k * REF_PCT))];
         }
       }
-      this.chunkSpeechMax = -Infinity;
     }
     this.blocks++; if (speech) this.speechBlocks++;
     // Near = the person (or no reference yet). Far speech-like blocks: background.
@@ -117,7 +127,12 @@ class AgcProcessor extends AudioWorkletProcessor {
     this.bg = bgWant >= bg0 ? bgWant : Math.max(bgWant, bg0 - (1 - this.bgCut) * (dt / BG_RELEASE_S));
     // Ramp the linear gain across the block: no zipper noise.
     const g1 = 10 ** (this.gainDb / 20) * this.bg, g0 = this.g, n = inp.length;
-    for (let i = 0; i < n; i++) out[i] = inp[i] * (g0 + (g1 - g0) * (i + 1) / n);
+    const dly = this.dly; let at = this.dlyAt;
+    for (let i = 0; i < n; i++) {
+      const x = dly[at]; dly[at] = inp[i]; if (++at === LOOKAHEAD) at = 0;
+      out[i] = x * (g0 + (g1 - g0) * (i + 1) / n);
+    }
+    this.dlyAt = at;
     this.g = g1;
     return true;
   }

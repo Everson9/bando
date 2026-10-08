@@ -2727,7 +2727,7 @@ export class VoiceEngine extends EventTarget {
     const out = {};
     for (const [key, m] of this.meters) {
       if (m.talkDb == null) continue;
-      const uid = key === 'me' ? 'me' : this.#roomNow().find((p) => p.socketId === key)?.userId || this.sfuPeers.get(key)?.userId || key;
+      const uid = key === 'me' ? 'me' : this.#roomNow().find((p) => p.socketId === key)?.userId || key;
       out[String(uid).slice(0, 40)] = Math.round(m.talkDb * 10) / 10;
     }
     return Object.keys(out).length ? out : undefined;
@@ -2812,7 +2812,8 @@ export class VoiceEngine extends EventTarget {
       // tick, so the ring missed syllables and flickered while someone talked.
       analyser.fftSize = 4096;
       src.connect(analyser);
-      this.meters.set(key, { src, analyser, buf: new Uint8Array(analyser.fftSize), hold: 0 });
+      // Float samples: the 8-bit byte data bottomed out around -42 dBFS, so a quiet voice read as silence.
+      this.meters.set(key, { src, analyser, buf: new Float32Array(analyser.fftSize), hold: 0 });
     } catch {}
   }
   // A meter's nodes stay alive in the context until disconnected; dropping the map entry alone
@@ -2829,16 +2830,17 @@ export class VoiceEngine extends EventTarget {
     this.meterTimer = setInterval(() => {
       let changed = false;
       for (const [key, m] of this.meters) {
-        m.analyser.getByteTimeDomainData(m.buf);
+        m.analyser.getFloatTimeDomainData(m.buf);
         let sum = 0;
-        for (let i = 0; i < m.buf.length; i++) { const v = (m.buf[i] - 128) / 128; sum += v * v; }
+        for (let i = 0; i < m.buf.length; i++) sum += m.buf[i] * m.buf[i];
         const rms = Math.sqrt(sum / m.buf.length);
         const silenced = key === 'me' ? !this.#micOpen() : false;
         // ~-32 dBFS: lights on normal speech, not just shouting.
         if (rms > 0.025 && !silenced) m.hold = 4; else if (m.hold > 0) m.hold--;
         // How loud this voice plays here while talking (the call report's "Voz que chega"; inbound
         // getStats has no audio energy for voices played through Web Audio: it read -100 dB).
-        if (rms > 0.01) m.talkDb = m.talkDb == null ? 20 * Math.log10(rms) : m.talkDb + (20 * Math.log10(rms) - m.talkDb) * 0.05;
+        // Above -50 dBFS (the gate sends exact silence between words): low enough to show a quiet voice.
+        if (rms > 0.003 && !silenced) m.talkDb = m.talkDb == null ? 20 * Math.log10(rms) : m.talkDb + (20 * Math.log10(rms) - m.talkDb) * 0.05;
         const now = m.hold > 0;
         if (now !== this.speaking.has(key)) { now ? this.speaking.add(key) : this.speaking.delete(key); changed = true; }
       }

@@ -584,6 +584,7 @@ export class Hub extends DurableObject {
         online: this.onlineIds().length,
         inCall: this.sockets().filter((x) => x.att.voice).length,
         live: this.sockets().filter((x) => x.att.voice?.screen).length,
+        calls: this.callCounts(),
         guilds: Object.keys(this.guilds).length,
         dms: Object.keys(this.dms).length,
         messages: count('SELECT COUNT(*) AS n FROM messages'),
@@ -895,6 +896,19 @@ export class Hub extends DurableObject {
   }
   knownUsers(userId) {
     return [...this.relatedIds(userId)].map((i) => this.publicUser(this.users[i])).filter(Boolean);
+  }
+  // Owner panel: calls going on now, private (DM) vs bando channel. Counts only, no names or rooms.
+  // People are distinct accounts (one person on two devices counts once).
+  callCounts() {
+    const out = { dm: { rooms: new Set(), people: new Set() }, guild: { rooms: new Set(), people: new Set() } };
+    for (const s of this.sockets()) {
+      const v = s.att.voice;
+      if (!v) continue;
+      const k = this.dms[v.roomId] ? out.dm : out.guild;
+      k.rooms.add(v.roomId); k.people.add(s.att.userId);
+    }
+    const n = (k) => ({ rooms: k.rooms.size, people: k.people.size });
+    return { dm: n(out.dm), guild: n(out.guild) };
   }
   voiceList(roomId) {
     return this.sockets().filter((s) => s.att.voice?.roomId === roomId).map((s) => ({ socketId: s.att.sid, userId: s.att.userId, ...s.att.voice }));
@@ -1737,6 +1751,11 @@ export class Hub extends DurableObject {
           // room pull that person's mic as if it were ours. '' = publishing nothing (allowed).
           const sess = x && typeof x.session === 'string' ? x.session.slice(0, 100) : null;
           const mine = sess === '' || (sess && this.sfuOwner(sess) === att.userId);
+          // Still in use: keep its owner record past the 24 h cleanup (a long call would otherwise lose
+          // it, and with it the right to be relayed and pulled). At most one write an hour.
+          if (mine && sess) {
+            try { const o = JSON.parse([...this.sql.exec('SELECT v FROM kv WHERE k = ?', 'sfu:' + sess)][0]?.v || 'null'); if (o && Date.now() - o.at > 3600_000) this.sql.exec('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', 'sfu:' + sess, JSON.stringify({ ...o, at: Date.now() })); } catch {}
+          }
           v.sfu = x && typeof x.session === 'string' && typeof x.video === 'string'
             ? { session: mine ? sess : '', video: x.video.slice(0, 100), audio: typeof x.audio === 'string' ? x.audio.slice(0, 100) : null }
             : null;
