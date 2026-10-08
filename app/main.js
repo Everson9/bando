@@ -298,7 +298,7 @@ function updateBeforeStart() {
     autoUpdater.on('error', finish);
     autoUpdater.on('update-available', (i) => { clearTimeout(fast); show(`Atualizando pra versão ${i.version}…`, 0); slow = setTimeout(finish, 180000); });
     autoUpdater.on('download-progress', (p) => show(`Atualizando… ${Math.round(p.percent)}%`, Math.round(p.percent)));
-    autoUpdater.on('update-downloaded', () => { show('Pronto! Abrindo…', 100); setTimeout(() => { updateBridge.start(splash?.getBounds()); autoUpdater.quitAndInstall(true, true); }, 400); });
+    autoUpdater.on('update-downloaded', () => { show('Pronto! Abrindo…', 100); setTimeout(() => { updateBridge.start(); autoUpdater.quitAndInstall(true, true); }, 400); });
     const fast = setTimeout(finish, 6000);
     autoUpdater.checkForUpdates().catch(finish);
   });
@@ -312,7 +312,7 @@ ipcMain.handle('update:check', async () => {
 });
 ipcMain.handle('update:install', () => {
   if (updateState.status !== 'ready') return;
-  updateBridge.start(win && !win.isDestroyed() && win.isVisible() ? win.getBounds() : null);
+  updateBridge.start();
   updater.quitAndInstall(true, true);
 });
 

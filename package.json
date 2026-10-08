@@ -11,7 +11,8 @@
     "teste": "electron test/e2e.js",
     "site": "cd web && wrangler deploy",
     "publicar": "node scripts/publicar.js",
-    "instalador-mac": "electron-builder --mac dmg --universal"
+    "instalador-mac": "electron-builder --mac dmg --universal",
+    "postinstall": "node scripts/patch-nsis.js"
   },
   "devDependencies": {
     "@sapphi-red/web-noise-suppressor": "^0.4.1",
