@@ -356,7 +356,8 @@ const round1 = (x) => Math.round(x * 10) / 10;
 // so read it while the friend talks. -100 = nothing.
 const audioDb = (p, s) => {
   const e = (s.totalAudioEnergy || 0) - (p?.totalAudioEnergy || 0), d = (s.totalSamplesDuration || 0) - (p?.totalSamplesDuration || 0);
-  return p && d > 0 ? Math.max(-100, round1(10 * Math.log10(e / d + 1e-10))) : undefined;
+  // No energy at all = not measured (voices played through Web Audio report none), not "silent".
+  return p && d > 0 && e > 0 ? Math.max(-100, round1(10 * Math.log10(e / d))) : undefined;
 };
 const clean = (o) => { for (const k of Object.keys(o)) if (o[k] === undefined || o[k] === null || o[k] === '') delete o[k]; return o; };
 // One connection's getStats, read twice 1 s apart (a, b) for bitrates. ICE: candidate TYPES and RTT
@@ -2716,8 +2717,20 @@ export class VoiceEngine extends EventTarget {
       sfuFail: this.sfuFailReason, muted: !!this.muted, mic: !!this.mic, cam: !!this.cam,
       live: this.screen ? clean({ codec: this.screenCodec, auto: !!this.liveAuto, rung: this.liveAuto ? LIVE_LADDER[this.liveRung] : this.screenPreset?.key, viewers: this.screenAudience || 0 }) : undefined,
       watching: this.watchSet.size, micAgc, denoiser: this.denoiserKind,
+      heard: this.#heardLevels(),
       peers: list.map((c, i) => statsSummary(c, a[i], b[i], label)),
     });
+  }
+
+  // Per friend: how loud their voice plays here while they talk (meter average, dBFS), plus mine.
+  #heardLevels() {
+    const out = {};
+    for (const [key, m] of this.meters) {
+      if (m.talkDb == null) continue;
+      const uid = key === 'me' ? 'me' : this.#roomNow().find((p) => p.socketId === key)?.userId || this.sfuPeers.get(key)?.userId || key;
+      out[String(uid).slice(0, 40)] = Math.round(m.talkDb * 10) / 10;
+    }
+    return Object.keys(out).length ? out : undefined;
   }
 
   // My mic's AGC numbers (gain, speech level, noise floor), or undefined off the AI chain / old node.
@@ -2804,6 +2817,9 @@ export class VoiceEngine extends EventTarget {
         const silenced = key === 'me' ? !this.#micOpen() : false;
         // ~-32 dBFS: lights on normal speech, not just shouting.
         if (rms > 0.025 && !silenced) m.hold = 4; else if (m.hold > 0) m.hold--;
+        // How loud this voice plays here while talking (the call report's "Voz que chega"; inbound
+        // getStats has no audio energy for voices played through Web Audio: it read -100 dB).
+        if (rms > 0.01) m.talkDb = m.talkDb == null ? 20 * Math.log10(rms) : m.talkDb + (20 * Math.log10(rms) - m.talkDb) * 0.05;
         const now = m.hold > 0;
         if (now !== this.speaking.has(key)) { now ? this.speaking.add(key) : this.speaking.delete(key); changed = true; }
       }

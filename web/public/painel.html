@@ -320,20 +320,24 @@
     const flag = (t) => `<span class="tag t-warn">${esc(t)}</span>`;
     function audioBlock(r) {
       const d = r.data || {}, rows = [];
+      const heard = d.heard && typeof d.heard === 'object' && !Array.isArray(d.heard) ? d.heard : {};
       const a = d.micAgc && typeof d.micAgc === 'object' ? d.micAgc : null;
       if (a) {
         const f = [];
-        if (a.gainDb >= 23) f.push(flag('mic baixo: ganho no máximo'));
+        if (a.gainDb >= 31) f.push(flag('mic baixo: ganho no máximo'));
         if (typeof a.floorDb === 'number' && a.floorDb > -60) f.push(flag('ruído alto'));
-        rows.push(`<div class="ra"><span class="label">Mic de ${esc(r.user.name || '?')}</span><span class="ra-val">ganho <b>${dB(a.gainDb)}</b> · fala <b>${dB(a.speechDb)}</b> · ruído <b>${dB(a.floorDb)}</b> · falando <b>${fmt(a.speechPct)}%</b> do tempo ${f.join('')}</span></div>`);
+        if (typeof a.speechDb === 'number' && a.speechDb < -48) f.push(flag('mic muito baixo no Windows'));
+        rows.push(`<div class="ra"><span class="label">Mic de ${esc(r.user.name || '?')}</span><span class="ra-val">ganho <b>${dB(a.gainDb)}</b> · fala crua <b>${dB(a.speechDb)}</b> · ruído <b>${dB(a.floorDb)}</b> · falando <b>${fmt(a.speechPct)}%</b> do tempo${typeof heard.me === 'number' ? ` · sai <b>${dB(heard.me)}</b>` : ''} ${f.join('')}</span></div>`);
       }
       const ins = (Array.isArray(d.peers) ? d.peers : []).filter((p) => p && typeof p === 'object')
         .flatMap((p) => (Array.isArray(p.in) ? p.in : []).filter((s) => s && typeof s === 'object' && s.kind === 'audio' && (s.what === 'mic' || !s.what)).map((s) => ({ ...s, uid: s.uid || p.uid })));
-      const lines = ins.filter((s) => typeof s.level === 'number' || typeof s.concealPct === 'number').slice(0, 8).map((s) => {
-        const f = [];
-        if (typeof s.level === 'number' && s.level < -40) f.push(flag('baixa'));
+      // Loudness: the app's own meter while that friend talks (d.heard, 0.2.33+); inbound 'level' from
+      // getStats only where it was really measured (it is missing for voices played through Web Audio).
+      const lines = ins.filter((s) => typeof heard[s.uid] === 'number' || typeof s.level === 'number' || typeof s.concealPct === 'number').slice(0, 8).map((s) => {
+        const lvl = typeof heard[s.uid] === 'number' ? heard[s.uid] : s.level, f = [];
+        if (typeof lvl === 'number' && lvl < -40) f.push(flag('baixa'));
         if (typeof s.concealPct === 'number' && s.concealPct > 5) f.push(flag('picotando'));
-        return `<span class="ra-val"><b>${esc(r.names?.[s.uid] || 'alguém')}</b> ${dB(s.level)} · perda ${fmt(s.lossPct || 0, 1)}% · inventado ${fmt(s.concealPct || 0, 1)}% ${f.join('')}</span>`;
+        return `<span class="ra-val"><b>${esc(r.names?.[s.uid] || 'alguém')}</b> ${dB(lvl)} · perda ${fmt(s.lossPct || 0, 1)}% · inventado ${fmt(s.concealPct || 0, 1)}% ${f.join('')}</span>`;
       });
       if (lines.length) rows.push(`<div class="ra"><span class="label">Voz que chega</span>${lines.join('')}</div>`);
       return rows.length ? `<div class="rep-audio">${rows.join('')}</div>` : '';

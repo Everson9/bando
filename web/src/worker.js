@@ -655,6 +655,7 @@ export class Hub extends DurableObject {
         name(data?.why?.uid);
         // Shapes come from the app: a malformed report must not take the whole listing down.
         for (const p of Array.isArray(data?.peers) ? data.peers : []) { name(p?.uid); for (const x of Array.isArray(p?.in) ? p.in : []) name(x?.uid); }
+        if (data?.heard && typeof data.heard === 'object' && !Array.isArray(data.heard)) for (const k of Object.keys(data.heard).slice(0, 20)) name(k);
         return { id: r.id, ts: r.ts, trigger: r.trig, user: who(r.user_id), names, data };
       }) });
     }
