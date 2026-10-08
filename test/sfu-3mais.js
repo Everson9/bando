@@ -63,7 +63,7 @@ const MIC_UP = `const e = window.__bando.engine; const m = e.sfuMine?.mic; if (!
   const fm = (s) => (s?.match(/a=fmtp:\\d+ (.*)/) || [])[1] || null;
   const live = secs.filter((s) => s.startsWith('audio') && !s.includes('a=mid:' + m.mid + '\\r\\n')).map(fm);
   return { kbps: Math.round((b1 - b0) * 8 / 5000), target, fmtp: fm(secs.find((s) => s.includes('a=mid:' + m.mid + '\\r\\n'))), otherAudio: live, maxBitrate: m.sender.getParameters().encodings?.[0]?.maxBitrate };`;
-const micUpOk = (r) => !!r && r.kbps >= 35 && r.kbps <= 72 && r.maxBitrate === 64000 && (r.target == null || r.target <= 64000) && /maxaveragebitrate=64000/.test(r.fmtp || '') && /useinbandfec=1/.test(r.fmtp || '') && r.otherAudio.every((f) => !/maxaveragebitrate=64000/.test(f || ''));
+const micUpOk = (r) => !!r && r.kbps >= 35 && r.kbps <= 105 && r.maxBitrate === 96000 && (r.target == null || r.target <= 96000) && /maxaveragebitrate=96000/.test(r.fmtp || '') && /useinbandfec=1/.test(r.fmtp || '') && r.otherAudio.every((f) => !/maxaveragebitrate=96000/.test(f || ''));
 const STATE = `const e = window.__bando.engine; return { mode: e.mode, phase: e.sfuPhase, peers: e.peers.size, mine: !!e.sfuMine, mic: !!e.sfuMine?.mic, sfuPeers: e.sfuPeers.size, cap: e.sfuCap, failed: !!e.sfuFailed, codec: e.screenCodec || null, scr: !!e.sfuMine?.scr, live: !!e.screen };`;
 let W = [], NAMES = ['Ana', 'Beto', 'Caio'];
 
@@ -211,7 +211,7 @@ app.whenReady().then(async () => {
     // Speaking meter follows the SFU path (a retired direct link must not take it down).
     ok(await waitAll([0, 1, 2], 'const e = window.__bando.engine; return [...e.sfuPeers.values()].every((p) => e.meters.has(p.sid))', 3000), 'medidor de fala de cada amigo no caminho do servidor');
     const mic2 = await js(W[0], MIC_UP);
-    ok(micUpOk(mic2), 'mic da Ana sobe pro servidor em Opus 64 kbps + FEC (só a m-line do mic)', JSON.stringify(mic2));
+    ok(micUpOk(mic2), 'mic da Ana sobe pro servidor em Opus 96 kbps + FEC (só a m-line do mic)', JSON.stringify(mic2));
     await js(W[0], 'window.__bando.engine.setDeafened(true); return 1');
     await audible([0], 'Ana ensurdecida no servidor: tudo mudo pra ela', true);
     await js(W[0], 'window.__bando.engine.setDeafened(false); return 1');
@@ -233,7 +233,7 @@ app.whenReady().then(async () => {
       log('câmera do Beto aos 25s', JSON.stringify(await Promise.all([0, 2].map((i) => js(W[i], CAM)))));
       // The camera push renegotiated Beto's link: his mic must still be at 64 kbps (fmtp re-applied).
       const mic3 = await js(W[1], MIC_UP);
-      ok(micUpOk(mic3), 'mic do Beto continua em 64 kbps + FEC depois de subir a câmera (renegociação)', JSON.stringify(mic3));
+      ok(micUpOk(mic3), 'mic do Beto continua em 96 kbps + FEC depois de subir a câmera (renegociação)', JSON.stringify(mic3));
       await js(W[1], 'window.__bando.engine.stopCamera(); return 1');
     }
 

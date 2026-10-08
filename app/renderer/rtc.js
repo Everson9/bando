@@ -466,7 +466,8 @@ export function targetMode(room) {
   return { mode: 'sfu', why: 'ok' };
 }
 // Opus fmtp for the mic pushed to the SFU (merged into Cloudflare's answer, see #doEnsureMine).
-export const SFU_MIC_OPUS = { maxaveragebitrate: 64000, useinbandfec: 1, usedtx: 0 };
+// 96 kbps = what the SFU mic already aimed at before the munge (measured); FEC kept explicit.
+export const SFU_MIC_OPUS = { maxaveragebitrate: 96000, useinbandfec: 1, usedtx: 0 };
 // Timers (ms). Starting values, tune from test/sfu-3mais.js logs. Tests may override engine.sfuCfg.
 export const SFU_CFG = {
   toSfu: 1500, toP2p: 10000, norc: 3000, deadline: 12000, silence: 6000, offerWait: 3000,

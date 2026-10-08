@@ -71,11 +71,11 @@ const ok = (c, label, extra = '') => { console.log((c ? 'PASS ' : 'FAIL ') + lab
     'm=audio 9 UDP/TLS/RTP/SAVPF 111', 'a=mid:2', 'a=rtpmap:111 opus/48000/2', 'a=fmtp:111 minptime=10;useinbandfec=1;maxaveragebitrate=128000;stereo=1', ''].join('\r\n');
   const mm = mungeOpusFmtp(ans, '0', SFU_MIC_OPUS);
   const fm = (sdp, mid) => sdp.split('\r\nm=').find((s) => s.includes('a=mid:' + mid + '\r\n'))?.split('\r\n').find((l) => l.startsWith('a=fmtp:111 '));
-  ok(fm(mm, '0') === 'a=fmtp:111 minptime=10;useinbandfec=1;maxaveragebitrate=64000;usedtx=0', 'opus do mic: 64 kbps + FEC, minptime mantido', fm(mm, '0'));
+  ok(fm(mm, '0') === 'a=fmtp:111 minptime=10;useinbandfec=1;maxaveragebitrate=96000;usedtx=0', 'opus do mic: 96 kbps + FEC, minptime mantido', fm(mm, '0'));
   ok(fm(mm, '2') === fm(ans, '2'), 'm-line do som da live intocada');
   ok(mm.split('\r\nm=')[2] === ans.split('\r\nm=')[2] && mm.split('\r\nm=')[0] === ans.split('\r\nm=')[0], 'vídeo e sessão intocados');
   const noF = ans.replace('a=fmtp:111 minptime=10;useinbandfec=1\r\n', '');
-  ok(fm(mungeOpusFmtp(noF, '0', SFU_MIC_OPUS), '0') === 'a=fmtp:111 maxaveragebitrate=64000;useinbandfec=1;usedtx=0', 'sem a=fmtp: linha criada');
+  ok(fm(mungeOpusFmtp(noF, '0', SFU_MIC_OPUS), '0') === 'a=fmtp:111 maxaveragebitrate=96000;useinbandfec=1;usedtx=0', 'sem a=fmtp: linha criada');
   ok(mungeOpusFmtp(ans, '9', SFU_MIC_OPUS) === ans, 'mid que não existe: nada muda');
 
   console.log(fails ? `\n${fails} FALHA(S)` : '\nTUDO OK');
