@@ -1,6 +1,6 @@
 # STATE
 
-## Assistir junto fixes — SERVER DEPLOYED 3e5a06d8 (19:34, owner OK: 2 people alone in rooms), app NOT published (2026-10-08 night, owner away in /loop)
+## 0.2.36 PUBLISHED — Windows (2026-10-08 ~19:39, 4 online notified) + server 3e5a06d8: Assistir junto fixes (2026-10-08 night, owner away in /loop)
 - Owner's prints: tile drawn off to one side after leaving fullscreen; bar buttons overlapping (and the tile's fullscreen button over the bar); no "close video" button; YouTube chrome (title, share, "Mais vídeos") all over the video.
 - **Server/player (web/public/player.html, served — fixes reach 0.2.35 users on deploy):** a sheet over the embed so hover never reaches YouTube (its chrome fades while playing); paused = frosted cover "PAUSADO"; `setSize` on every resize (the fullscreen glitch); iv_load_policy 3, captions module unloaded.
 - **Server:** `watch:stop` ("Encerrar"): ends the video + drops the queued ones the caller could remove (a mod clears all).
