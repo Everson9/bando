@@ -1,6 +1,7 @@
 # STATE
 
 ## BATCH READY, NOT PUBLISHED (2026-10-08 afternoon): server deploy + 0.2.33
+**Before publishing:** test/sfu-3mais.js (real SFU) + test/e2e.js with the owner's Bando closed. Everything after 03d5c1b is in .specs/planos/loop-revisao-0810.md (SFU security, invisible, AGC background cut/gain 32, DFN, native audio, brake, panel, voice delay).
 **Order:** (1) `wrangler deploy` WITH `--var "SFU_TESTERS:zzsfu_*" --var "SFU_ENABLED:1"`, with nobody in a call; (2) bump 0.2.33 + tag + CI + publicar.js.
 
 - **Automatic reports** (b5302ef):

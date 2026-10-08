@@ -16,8 +16,9 @@ pending batch is in STATE). Nothing heavy while `Bando.exe` is running (owner ga
 - [x] **B. Panel shows the mic numbers legibly**: micAgc (gain, speech, floor, % speech), the `level`
   of each received audio, a summary for mic-dead / voice-bad. No more raw JSON as the only way to read them.
   Test: render the panel with sample reports (light local server) and check it with a screenshot.
-- [ ] **C. Full `test/e2e.js` battery**: ONLY with `Bando.exe` closed (`tasklist`). If it's open,
-  skip it this tick. Fix whatever fails.
+- [ ] **C. Full `test/e2e.js` battery + `test/sfu-3mais.js` (real SFU)**: ONLY with `Bando.exe` closed
+  (`tasklist`). If it's open, skip it this tick. Fix whatever fails. sfu-3mais is mandatory before
+  publishing (the SFU security changed).
 
 ## Results
 - **A (done):** 4 reviewers, 9 real findings fixed:
@@ -33,3 +34,10 @@ pending batch is in STATE). Nothing heavy while `Bando.exe` is running (owner ga
     - native start/stop has no timeout on the main thread.
   - **Missing before publishing:** test/sfu-3mais.js (Electron + real SFU).
 - **B (done):** "Mic de X" / "Voz que chega" panel with warning tags, checked in an Electron screenshot.
+- **Extra (owner's call, 08/10 afternoon):**
+  - AGC background cut (phone video -41 -> -63 dBFS) + gain 32 (owner's mic at -50 raw);
+  - DFN swaps on scattered spikes;
+  - report `heard` (getStats level came back -100);
+  - invisible hidden from outsiders (owner said "decide": decided, privacy page updated);
+  - call panel shows the voice delay (28 ms) instead of the server ping (500).
+  - Review of this diff running.
