@@ -321,6 +321,7 @@
     function audioBlock(r) {
       const d = r.data || {}, rows = [];
       const heard = d.heard && typeof d.heard === 'object' && !Array.isArray(d.heard) ? d.heard : {};
+      const leak = d.leak && typeof d.leak === 'object' && !Array.isArray(d.leak) ? d.leak : {};
       const a = d.micAgc && typeof d.micAgc === 'object' ? d.micAgc : null;
       if (a) {
         const f = [];
@@ -337,7 +338,9 @@
         const lvl = typeof heard[s.uid] === 'number' ? heard[s.uid] : s.level, f = [];
         if (typeof lvl === 'number' && lvl < -40) f.push(flag('baixa'));
         if (typeof s.concealPct === 'number' && s.concealPct > 5) f.push(flag('picotando'));
-        return `<span class="ra-val"><b>${esc(r.names?.[s.uid] || 'alguém')}</b> ${dB(lvl)} · perda ${fmt(s.lossPct || 0, 1)}% · inventado ${fmt(s.concealPct || 0, 1)}% ${f.join('')}</span>`;
+        const lk = leak[s.uid];
+        if (lk && lk.pct >= 15) f.push(flag('vaza som'));
+        return `<span class="ra-val"><b>${esc(r.names?.[s.uid] || 'alguém')}</b> ${dB(lvl)} · perda ${fmt(s.lossPct || 0, 1)}% · inventado ${fmt(s.concealPct || 0, 1)}%${lk ? ` · som fora da fala ${dB(lk.db)} em ${fmt(lk.pct)}% do tempo` : ''} ${f.join('')}</span>`;
       });
       if (lines.length) rows.push(`<div class="ra"><span class="label">Voz que chega</span>${lines.join('')}</div>`);
       return rows.length ? `<div class="rep-audio">${rows.join('')}</div>` : '';

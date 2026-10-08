@@ -20,6 +20,7 @@ Uso longo, noturno, tela cheia → tema escuro único. Identidade: grafite quase
 | `--danger` | `#FF5C61` | sair da call, apagar, mudo |
 | `--online` | `#3DDC84` | presença |
 | `--live` | `#FF4D4D` | selo AO VIVO |
+| `--leak` | `#7A8291` | anel fino: mic deixando passar som que não é fala (chiado, teclado, vídeo) |
 | `--warning` | `#FAB219` | status "atenção" (só no painel do dono, /painel; sempre com ícone + texto) |
 
 ## Composição (decidida em 2026-10-06, pra não ser cópia do Discord)
@@ -61,6 +62,7 @@ Espaço base 4: 4 · 8 · 12 · 16 · 24 · 32.
 - Sem servidor: tela com dois cartões — Criar bando / Entrar com código.
 - Erro de conexão: faixa fina no topo `--danger` com "reconectando…".
 - Call sem vídeo: grade de avatares grandes, anel `--accent` quando fala.
+- Mic vazando som (0.2.33): quem manda som que não é fala (abaixo do limiar do anel verde, acima de ~-56 dBFS) por 1,5 s ganha um anel fino `--leak` (2px no avatar da grade, 1px no da lista, borda do quadrado); some 1 s depois que o som para. Nunca junto do verde (falando ganha). Sem animação: é feedback em tempo real, como o anel de falando.
 - Presença: bolinha `--online` = online, cinza `#5B6270` = offline. **Invisível** (só no meu próprio avatar): anel oco `--muted` sobre `--bg` + rótulo "Invisível" (700, `--muted`) no painel do usuário e na minha linha da Galera. Escolha Online / Invisível no menu que abre clicando no meu nome (painel do usuário ou minha linha na Galera), com ✓ `--accent` na opção atual; sem animação (ação simples).
 - Corte de som do soundboard (áudio > 10 s): no modal "Novo som", cartão `--bg` com forma de onda em `--raised` (84px); barras dentro do trecho `--accent`, fora `#4A5160`; janela de 10 s com borda 2px `--accent`, fundo `rgba(200,242,90,.10)`, alças de 4×26px. Clique centra, arrastar move, setas ±0,1 s (Shift ±1 s), Home/End, Espaço ouve. "Ouvir trecho" ↔ "Parar" com cursor branco de 2px correndo. **Sem animação** (arrastar é resposta direta). Som ≤ 10 s mostra só a duração + "Ouvir". Botão final: Salvar.
 - Selo da live de quem transmite (linha no quadrado, sem números por padrão): "Live lisa", "PC no limite: …", "Internet apertou: …", "Ninguém assistindo ainda". Os números (resolução, fps, placa de vídeo) só aparecem com "Mostrar detalhes da live" ligado.

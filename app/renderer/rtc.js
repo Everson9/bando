@@ -349,6 +349,8 @@ function sfuLivePreset(pr, brake) {
   return brake === 'capped' ? { ...c, bitrate: Math.min(c.bitrate, SFU_CAPPED.bitrate), floor: Math.min(c.floor, SFU_CAPPED.floor) } : c;
 }
 
+// Quietest sound that counts as "leaking" (hiss, keyboard, a video) on a speaking meter: ~-56 dBFS.
+const LEAK_MIN = 0.0015;
 // ---------- call report (numbers only; app.js decides when and sends it) ----------
 const ms1 = (s) => (typeof s === 'number' ? Math.round(s * 1000) : undefined); // seconds -> ms
 const round1 = (x) => Math.round(x * 10) / 10;
@@ -521,6 +523,9 @@ export class VoiceEngine extends EventTarget {
     this.ctx = null;
     this.meters = new Map(); // key -> { analyser, buf }
     this.speaking = new Set();
+    // Keys whose audio carries sound that isn't speech (hiss, keyboard, a video) for a while: under the
+    // speaking ring's threshold, so nobody could tell whose mic it came from. Drawn as a thin grey ring.
+    this.leaking = new Set();
     this.meterTimer = null;
 
     this.#watchDevices();
@@ -964,6 +969,7 @@ export class VoiceEngine extends EventTarget {
     this.#stopLocal();
     this.roomId = null;
     this.speaking.clear();
+    this.leaking.clear();
     // Out of the call, the audio engines would keep a real-time thread waking every ~10 ms for the
     // rest of the session. Suspended, not closed: the next call resumes them (worklets stay loaded).
     for (const c of [this.ctx, this.procCtx, this.playCtx]) if (c && c.state === 'running') c.suspend().catch(() => {});
@@ -2718,6 +2724,7 @@ export class VoiceEngine extends EventTarget {
       live: this.screen ? clean({ codec: this.screenCodec, auto: !!this.liveAuto, rung: this.liveAuto ? LIVE_LADDER[this.liveRung] : this.screenPreset?.key, viewers: this.screenAudience || 0 }) : undefined,
       watching: this.watchSet.size, micAgc, denoiser: this.denoiserKind,
       heard: this.#heardLevels(),
+      leak: this.#leakLevels(),
       peers: list.map((c, i) => statsSummary(c, a[i], b[i], label)),
     });
   }
@@ -2729,6 +2736,17 @@ export class VoiceEngine extends EventTarget {
       if (m.talkDb == null) continue;
       const uid = key === 'me' ? 'me' : this.#roomNow().find((p) => p.socketId === key)?.userId || key;
       out[String(uid).slice(0, 40)] = Math.round(m.talkDb * 10) / 10;
+    }
+    return Object.keys(out).length ? out : undefined;
+  }
+
+  // Per voice (and mine): sound that isn't speech reaching here, its level and share of the call time.
+  #leakLevels() {
+    const out = {};
+    for (const [key, m] of this.meters) {
+      if (!m.ticks || !m.leakTicks) continue;
+      const uid = key === 'me' ? 'me' : this.#roomNow().find((p) => p.socketId === key)?.userId || key;
+      out[String(uid).slice(0, 40)] = { db: Math.round(m.leakDb * 10) / 10, pct: Math.round((m.leakTicks * 1000) / m.ticks) / 10 };
     }
     return Object.keys(out).length ? out : undefined;
   }
@@ -2839,6 +2857,16 @@ export class VoiceEngine extends EventTarget {
         if (rms > 0.025 && !silenced) m.hold = 4; else if (m.hold > 0) m.hold--;
         // How loud this voice plays here while talking (the call report's "Voz que chega"; inbound
         // getStats has no audio energy for voices played through Web Audio: it read -100 dB).
+        // Sound that isn't speech: between LEAK_MIN and the ring's threshold, not silenced. 1.5 s of it
+        // marks the key as leaking; 1 s without it clears it. Counted for the call report too.
+        const leakNow = !silenced && rms > LEAK_MIN && rms <= 0.025 && m.hold === 0;
+        m.ticks = (m.ticks || 0) + 1;
+        if (leakNow) {
+          m.leakTicks = (m.leakTicks || 0) + 1; m.leakRun = (m.leakRun || 0) + 90; m.leakOff = 0;
+          m.leakDb = m.leakDb == null ? 20 * Math.log10(rms) : m.leakDb + (20 * Math.log10(rms) - m.leakDb) * 0.05;
+        } else { m.leakOff = (m.leakOff || 0) + 90; if (m.leakOff >= 1000) m.leakRun = 0; }
+        const leaking = m.leakRun >= 1500;
+        if (leaking !== this.leaking.has(key)) { leaking ? this.leaking.add(key) : this.leaking.delete(key); changed = true; }
         // Above -50 dBFS (the gate sends exact silence between words): low enough to show a quiet voice.
         if (rms > 0.003 && !silenced) m.talkDb = m.talkDb == null ? 20 * Math.log10(rms) : m.talkDb + (20 * Math.log10(rms) - m.talkDb) * 0.05;
         const now = m.hold > 0;

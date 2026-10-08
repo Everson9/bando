@@ -11,6 +11,7 @@
   --text: #EEF0F3;
   --muted: #A3AAB6;
   --accent: #C8F25A;
+  --leak: #7A8291; /* mic letting non-speech sound through (thin ring, see DESIGN.md) */
   --accent-ink: #101208;
   --danger: #FF5C61;
   --online: #3DDC84;
@@ -189,6 +190,7 @@ svg.i { width: 20px; height: 20px; flex: none; stroke: currentColor; fill: none;
 /* absolute: in a grid cell a percentage height doesn't resolve, so tall photos overflowed as ovals */
 .avatar img { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
 .avatar.speaking { box-shadow: 0 0 0 3px var(--panel), 0 0 0 5px var(--accent); }
+.avatar.leaking { box-shadow: 0 0 0 3px var(--panel), 0 0 0 4px var(--leak); }
 .avatar .dot { position: absolute; right: -2px; bottom: -2px; width: 14px; height: 14px; border-radius: 50%; background: #5B6270; border: 3px solid var(--panel); }
 .avatar .dot.on { background: var(--online); }
 /* Invisible (only on my own avatar): hollow grey ring, like an "off" dot with a hole. Label "Invisível" next to it. */
@@ -341,11 +343,13 @@ svg.i { width: 20px; height: 20px; flex: none; stroke: currentColor; fill: none;
   min-width: 0; min-height: 0; max-width: 100%; cursor: pointer; border: 2px solid transparent;
 }
 .tile.speaking { border-color: var(--accent); }
+.tile.leaking { border-color: var(--leak); }
 .tile video { width: 100%; height: 100%; object-fit: contain; background: #000; display: block; }
 .tile.cam video { object-fit: cover; }
 .tile.self-cam video { transform: scaleX(-1); }
 .tile .avatar { width: 84px; height: 84px; font-size: 34px; }
 .tile .avatar.speaking { box-shadow: 0 0 0 4px var(--panel), 0 0 0 8px var(--accent); }
+.tile .avatar.leaking { box-shadow: 0 0 0 4px var(--panel), 0 0 0 6px var(--leak); }
 .tile .tag { position: absolute; left: 10px; bottom: 10px; background: rgba(8, 9, 11, 0.75); padding: 3px 10px; border-radius: var(--r-sm); font-size: 15px; display: flex; align-items: center; gap: 6px; max-width: calc(100% - 20px); }
 .tile .tag svg { width: 15px; height: 15px; color: var(--danger); }
 .tile .live-tag { position: absolute; left: 10px; top: 10px; }

@@ -3066,8 +3066,11 @@ function updateSpeaking() {
   pushOverlay();
   for (const el of $$('[data-sid]')) {
     const sid = el.dataset.sid;
-    if (!sid) { el.classList.remove('speaking'); continue; }
-    el.classList.toggle('speaking', engine.roomId ? engine.speaking.has(sid === net.id ? 'me' : sid) : false);
+    if (!sid) { el.classList.remove('speaking', 'leaking'); continue; }
+    const key = sid === net.id ? 'me' : sid, talking = engine.roomId ? engine.speaking.has(key) : false;
+    el.classList.toggle('speaking', talking);
+    // Sound that isn't speech coming from this person (hiss, keyboard, a video): a thin grey ring.
+    el.classList.toggle('leaking', !talking && !!engine.roomId && engine.leaking.has(key));
   }
 }
 
