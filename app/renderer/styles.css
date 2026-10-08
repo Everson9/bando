@@ -391,6 +391,9 @@ svg.i { width: 20px; height: 20px; flex: none; stroke: currentColor; fill: none;
   animation: modal-in 200ms var(--ease);
 }
 .modal.wide { width: min(860px, calc(100vw - 32px)); }
+/* A <form> wrapping head/body/foot must pass the height limit down, or in a short window the
+   footer (Salvar/Cancelar) is cut off instead of the body scrolling. */
+.modal > form { display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto; }
 @keyframes modal-in { from { opacity: 0; transform: scale(0.96); } }
 .modal-head { padding: 20px 22px 4px; }
 .modal-head h2 { margin: 0; font-size: 26px; font-weight: 800; letter-spacing: -0.5px; }
@@ -578,6 +581,25 @@ svg.i { width: 20px; height: 20px; flex: none; stroke: currentColor; fill: none;
 .media-preview img.emote { width: 64px; height: 64px; }
 .media-preview img.sticker { max-width: 180px; max-height: 180px; }
 .media-preview audio { width: 100%; }
+/* Soundboard trim editor: waveform + draggable 10 s window (no motion: dragging is direct feedback). */
+.trim { display: flex; flex-direction: column; gap: 10px; background: var(--bg); border-radius: var(--r-md); padding: 14px; }
+.trim-info { display: flex; flex-direction: column; gap: 2px; }
+.trim-info b { font-size: 18px; font-weight: 700; }
+.trim-info span { color: var(--muted); font-size: 15px; }
+.trim-wave { position: relative; height: 84px; border-radius: var(--r-sm); background: var(--raised); cursor: pointer; touch-action: none; overflow: hidden; }
+.trim-wave canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.trim-win { position: absolute; top: 0; bottom: 0; min-width: 8px; border: 2px solid var(--accent); border-radius: var(--r-sm); background: rgba(200, 242, 90, 0.10); cursor: grab; }
+.trim-win::before, .trim-win::after { content: ''; position: absolute; top: 50%; width: 4px; height: 26px; margin-top: -13px; border-radius: 2px; background: var(--accent); }
+.trim-win::before { left: -3px; }
+.trim-win::after { right: -3px; }
+.trim-win:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.trim-wave.dragging, .trim-wave.dragging .trim-win { cursor: grabbing; }
+.trim-head { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--text); pointer-events: none; }
+.trim-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.trim-play { height: 34px; padding: 0 14px; }
+.trim-play svg.i { width: 16px; height: 16px; }
+.trim-play svg.i path, .trim-play svg.i rect { fill: currentColor; }
+.trim-time { font-size: 16px; font-variant-numeric: tabular-nums; color: var(--text); }
 .picker.board { width: 400px; }
 .board-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; max-height: 260px; overflow-y: auto; }
 .board-btn { height: 64px; border-radius: var(--r-sm); background: var(--raised); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 4px; transition: background-color 120ms var(--ease), transform 120ms var(--ease); }

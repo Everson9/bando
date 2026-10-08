@@ -1,6 +1,7 @@
 import { Net } from './net.js';
 import { VoiceEngine, SCREEN_PRESETS, parseRtc } from './rtc.js';
 import * as e2e from './e2e.js';
+import { toWebp, IMAGE_SIZES, encodeSound, peaks, SOUND_MAX } from './media.js';
 
 const DEFAULT_SERVER = 'https://bando.ej061222.workers.dev';
 const QUICK_REACTIONS = ['👍', '❤️', '😂', '🔥', '😮', '😢'];
@@ -13,7 +14,10 @@ const EMOJI = {
   'Símbolos': '🇧🇷 🏳️‍🌈 ✅ ❌ ⚠️ ❓ ❗ 💤 🆗 🆒 🆕 🆙 🔴 🟢 🔵 ⚫ ⚪',
 };
 const COLORS = ['#C8F25A', '#5AD7F2', '#F2A65A', '#F25AA8', '#9C8CFF', '#5AF2B4', '#F2E35A', '#FF8A80'];
-const MAX_UPLOAD = 25 * 1024 * 1024;
+const MAX_UPLOAD = 15 * 1024 * 1024;
+// Files sent before the 15 MB limit (up to 25 MB) must still open in protected DMs.
+const MAX_OLD_UPLOAD = 25 * 1024 * 1024;
+const MB_LIMIT = `${MAX_UPLOAD / 1048576} MB`;
 const MAX_DOM_MESSAGES = 250;
 
 // ---------- small helpers ----------
@@ -72,6 +76,7 @@ const P = {
   board: '<path d="M11 5 6 9H2v6h4l5 4z"/><path d="M19 12h3M17.5 6.5l2-2M17.5 17.5l2 2"/>',
   play: '<path d="m6 4 14 8-14 8z"/>',
   pause: '<path d="M6 4h4v16H6zM14 4h4v16h-4z"/>',
+  stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
   shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
   lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
   hammer: '<path d="m15 12-8.5 8.5a2.1 2.1 0 0 1-3-3L12 9M17.6 15 22 10.6M20 12.5l-6.5-6.5M9 6.5 13.5 2l7 7"/>',
@@ -1642,7 +1647,7 @@ async function openMsg(m) {
 }
 const openAll = (list) => Promise.all(list.map(openMsg));
 const sealedFiles = new Map(); // url -> Promise<object URL>
-// Opening a DM must not download and decrypt its whole history at once (25 MB files add up):
+// Opening a DM must not download and decrypt its whole history at once (15 MB files add up):
 // pictures load when scrolled near, video/audio/files on the first click, at most 3 at a time.
 function hydrateSealed(el) {
   for (const n of $$('[data-sealed]', el)) {
@@ -1699,7 +1704,7 @@ function sealedShow(n) {
       .then((r) => {
         if (!r.ok) throw new Error('arquivo');
         // The sender's declared size is inside the ciphertext and can lie; the server's can't.
-        if (+r.headers.get('content-length') > MAX_UPLOAD + 4096) throw new Error('grande demais');
+        if (+r.headers.get('content-length') > MAX_OLD_UPLOAD + 4096) throw new Error('grande demais');
         return r.arrayBuffer();
       })
       .then((b) => e2e.openFile(dmId, pub, iv, b))
@@ -1990,51 +1995,33 @@ function renderComposerExtras() {
   $$('[data-rm]', box).forEach((b) => (b.onclick = () => { S.pending = S.pending.filter((p) => p.id !== b.dataset.rm || (dropPreview(p), false)); renderComposerExtras(); }));
 }
 
-// Pictures go up as WebP: avatars/icons cropped to a 256 px square from the center, chat images
-// at most 2048 px on the long side. GIFs (may be animated) and SVGs go up untouched; if WebP
-// wouldn't be smaller and nothing had to be resized, the original goes.
-// One conversion at a time: decoding several big phone photos at once can eat >1 GB.
+// Pictures go up as WebP (media.js): avatars/icons cropped to a 256 px square from the center,
+// emotes 128 px, stickers 320 px, chat images at most 1920 px on the long side. GIFs, animated
+// WebP/APNG and SVGs go up untouched; if WebP wouldn't be smaller and nothing had to be resized,
+// the original goes. One conversion at a time: decoding several big phone photos at once can eat >1 GB.
 let shrinkChain = Promise.resolve();
 function shrinkImage(file, opts) {
-  const run = shrinkChain.then(() => shrinkImageNow(file, opts));
+  const run = shrinkChain.then(() => toWebp(file, opts));
   shrinkChain = run.catch(() => {});
   return run.catch(() => file);
 }
-async function shrinkImageNow(file, { square = 0, max = 2048 } = {}) {
-  if (!/^image\/(png|jpe?g|webp|bmp)$/i.test(file.type || '')) return file;
-  if (file.size > 40 * 1024 * 1024) return file; // too big to decode safely; the server limit applies
-  let bmp;
-  try { bmp = await createImageBitmap(file); } catch { return file; }
-  const sw = bmp.width, sh = bmp.height;
-  let sx = 0, sy = 0, cw = sw, ch = sh, w, h;
-  if (square) {
-    const side = Math.min(sw, sh);
-    sx = Math.round((sw - side) / 2); sy = Math.round((sh - side) / 2); cw = ch = side;
-    w = h = Math.min(square, side);
-  } else {
-    const k = Math.min(1, max / Math.max(sw, sh));
-    w = Math.max(1, Math.round(sw * k)); h = Math.max(1, Math.round(sh * k));
-  }
-  const c = document.createElement('canvas');
-  c.width = w; c.height = h;
-  c.getContext('2d').drawImage(bmp, sx, sy, cw, ch, 0, 0, w, h);
-  bmp.close?.();
-  const blob = await new Promise((r) => c.toBlob(r, 'image/webp', 0.86));
-  const changed = square || w !== sw || h !== sh;
-  if (!blob || (!changed && blob.size >= file.size)) return file;
-  const name = (file.name || 'imagem').replace(/\.[^.]+$/, '') + '.webp';
-  return new File([blob], name, { type: 'image/webp' });
-}
+// A still picture this big may still fit once converted: the limit is checked after shrinkImage.
+const shrinkable = (f) => /^image\/(png|jpe?g|webp|bmp)$/i.test(f.type || '') && f.size <= 40 * 1024 * 1024;
+const tooBig = (f, name) => { if (f.size > MAX_UPLOAD) throw new Error(`${name || f.name || 'O arquivo'} passa de ${MB_LIMIT}`); };
 
 async function uploadSealed(file, dmId, pub) {
-  const f = await shrinkImage(file, {});
+  // Compressed BEFORE sealing: once encrypted nothing can be shrunk.
+  const f = await shrinkImage(file, { max: IMAGE_SIZES.attachment });
+  tooBig(f, file.name);
   const { iv, data } = await e2e.sealFile(dmId, pub, await f.arrayBuffer());
   const res = await uploadFile(new File([data], 'protegido.bin', { type: 'application/octet-stream' }), false);
   return { ...res, name: f.name || file.name || 'arquivo', type: f.type || 'application/octet-stream', size: f.size, iv };
 }
 
 async function uploadFile(file, shrink) {
-  if (shrink !== false) file = await shrinkImage(file, shrink || {});
+  const name = file.name;
+  if (shrink !== false) file = await shrinkImage(file, shrink || { max: IMAGE_SIZES.attachment });
+  tooBig(file, name);
   const r = await fetch(S.server + '/upload', {
     method: 'POST',
     headers: { 'x-token': S.token, 'x-filename': encodeURIComponent(file.name || 'colado.png'), 'content-type': file.type || 'application/octet-stream' },
@@ -2050,7 +2037,7 @@ function addFiles(files) {
   if (why) return sealBlockedToast(dmId, why, 'anexar'); // never upload a protected DM's file in the clear
   const pub = sealTarget(dmId);
   for (const f of files.slice(0, 10)) {
-    if (f.size > MAX_UPLOAD) { toast(`${f.name} passa de 25 MB`, true); continue; }
+    if (f.size > MAX_UPLOAD && !shrinkable(f)) { toast(`${f.name} passa de ${MB_LIMIT}`, true); continue; }
     const p = { id: Math.random().toString(36).slice(2), name: f.name || 'imagem colada', status: 'loading', preview: f.type.startsWith('image/') ? URL.createObjectURL(f) : null };
     S.pending.push(p);
     (pub ? uploadSealed(f, dmId, pub) : uploadFile(f)).then((res) => { p.status = 'done'; p.res = res; renderComposerExtras(); })
@@ -2189,47 +2176,182 @@ function mediaMenu(g, kind, item, e) {
 }
 
 // Upload flow for emotes, stickers and sounds: pick file → validate → name it → upload.
+// Pictures are converted to WebP first (shrinkImage); sounds are always re-encoded to a <= 10 s
+// Opus clip (media.js), and longer ones open the trim editor to choose which 10 s.
 async function addMediaFlow(g, kind) {
   const accept = kind === 'sound' ? 'audio/*,.mp3,.ogg,.wav,.m4a' : 'image/png,image/jpeg,image/webp,image/gif';
-  const max = { emote: 512 * 1024, sticker: 2 * 1024 * 1024, sound: 2 * 1024 * 1024 }[kind];
   const file = await new Promise((res) => { const i = document.createElement('input'); i.type = 'file'; i.accept = accept; i.onchange = () => res(i.files[0] || null); i.click(); });
-  if (!file) return;
-  if (file.size > max) return toast(`Arquivo grande demais (máx. ${max / 1048576 >= 1 ? max / 1048576 + ' MB' : max / 1024 + ' KB'})`, true);
-  let dur = 0;
+  if (file) return openMediaForm(g, kind, file);
+}
+const MEDIA_MAX = { emote: 512 * 1024, sticker: 2 * 1024 * 1024 };
+const fmtSec = (s) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0').replace('.', ',')}`;
+async function openMediaForm(g, kind, file) {
+  const max = MEDIA_MAX[kind];
+  const sizeLabel = (n) => (n >= 1048576 ? n / 1048576 + ' MB' : n / 1024 + ' KB');
+  // A still picture may shrink under the limit once converted: checked again after shrinkImage.
+  if (kind !== 'sound' && file.size > max && !shrinkable(file)) return toast(`Arquivo grande demais (máx. ${sizeLabel(max)})`, true);
+  let buf = null;
   if (kind === 'sound') {
-    try { dur = (await audioOut().decodeAudioData(await file.arrayBuffer())).duration; } catch { return toast('Não consegui ler esse áudio', true); }
-    if (dur > 30) return toast('Som muito longo (máx. 30 s, toca os primeiros 10 s)', true);
+    if (file.size > 40 * 1024 * 1024) return toast('Áudio grande demais (máx. 40 MB)', true);
+    try { buf = await audioOut().decodeAudioData(await file.arrayBuffer()); } catch { return toast('Não consegui ler esse áudio', true); }
+    if (buf.duration > 15 * 60) return toast('Áudio longo demais (máx. 15 min). Corta um pedaço antes.', true);
   }
-  const preview = URL.createObjectURL(file);
+  const long = !!buf && buf.duration > SOUND_MAX + 0.05;
+  const preview = kind === 'sound' ? null : URL.createObjectURL(file);
   const label = { emote: 'Emote', sticker: 'Figurinha', sound: 'Som' }[kind];
   const base = file.name.replace(/\.[^.]+$/, '').slice(0, 32);
+  const top = kind === 'sound'
+    ? (long ? `
+        <div class="trim">
+          <div class="trim-info"><b>Escolhe os ${SOUND_MAX} segundos</b><span>O áudio tem ${fmtSec(buf.duration)}. Arrasta a faixa verde.</span></div>
+          <div class="trim-wave" data-wave>
+            <canvas aria-hidden="true"></canvas>
+            <div class="trim-win" data-win tabindex="0" role="slider" aria-label="Trecho do som (setas movem)" aria-valuemin="0" aria-valuemax="${(buf.duration - SOUND_MAX).toFixed(1)}"></div>
+            <div class="trim-head" data-head hidden></div>
+          </div>
+          <div class="trim-bar"><button type="button" class="btn trim-play" data-play>${icon('play')}Ouvir trecho</button><span class="trim-time" data-time></span></div>
+        </div>`
+      : `<div class="trim"><div class="trim-info"><b>${fmtSec(buf.duration)}</b><span>Cabe inteiro, vai do jeito que está.</span></div>
+          <div class="trim-bar"><button type="button" class="btn trim-play" data-play>${icon('play')}Ouvir</button></div></div>`)
+    : `<div class="media-preview"><img src="${preview}" alt="" class="${kind}"></div>`;
   const m = modal(`
     <form>
       <div class="modal-head"><h2>Novo ${label.toLowerCase()}</h2><p>${kind === 'emote' ? 'Use no chat digitando <b>:nome:</b>.' : kind === 'sound' ? 'Toca pra todo mundo da call quando alguém clicar.' : 'Vai pro chat como figurinha.'}</p></div>
       <div class="modal-body">
-        <div class="media-preview">${kind === 'sound' ? `<audio src="${preview}" controls></audio><small class="muted">${dur.toFixed(1)} s${dur > 10 ? ' · toca só os 10 primeiros' : ''}</small>` : `<img src="${preview}" alt="" class="${kind}">`}</div>
+        ${top}
         <label class="field"><span>Nome</span><input name="name" maxlength="32" required value="${esc(kind === 'emote' ? base.toLowerCase().replace(/[^a-z0-9_]/g, '_') : base)}"></label>
         ${kind === 'sound' ? `<label class="field"><span>Emoji</span><input name="emoji" maxlength="8" value="🔊"></label>` : ''}
         <p class="form-error"></p>
       </div>
-      <div class="modal-foot"><button type="button" class="btn ghost" data-x>Cancelar</button><button class="btn primary">Adicionar</button></div>
-    </form>`, { onClose: () => URL.revokeObjectURL(preview) });
+      <div class="modal-foot"><button type="button" class="btn ghost" data-x>Cancelar</button><button class="btn primary">Salvar</button></div>
+    </form>`, { onClose: () => { trim?.stop(); if (preview) URL.revokeObjectURL(preview); } });
+  const trim = buf ? trimEditor(m.el, buf, long) : null;
   $('[data-x]', m.el).onclick = () => m.close();
   $('form', m.el).onsubmit = async (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
-    const btn = $('.modal-foot .btn.primary', m.el); btn.disabled = true; btn.textContent = 'Enviando…';
+    const btn = $('.modal-foot .btn.primary', m.el); btn.disabled = true;
     try {
-      const up = await uploadFile(file, kind === 'sound' ? false : { max: kind === 'emote' ? 128 : 320 });
+      let up, dur = 0;
+      if (kind === 'sound') {
+        trim.stop();
+        btn.textContent = 'Cortando…';
+        const clip = await encodeSound(buf, trim.start(), SOUND_MAX);
+        dur = clip.duration;
+        btn.textContent = 'Enviando…';
+        up = await uploadFile(new File([clip.blob], (base || 'som') + '.' + clip.ext, { type: clip.blob.type }), false);
+      } else {
+        btn.textContent = 'Enviando…';
+        const small = await shrinkImage(file, { max: IMAGE_SIZES[kind] });
+        if (small.size > max) throw new Error(`Arquivo grande demais (máx. ${sizeLabel(max)})`);
+        up = await uploadFile(small, false);
+      }
       const r = await net.request('media:add', { guildId: g.id, kind, url: up.url, name: f.get('name'), emoji: f.get('emoji'), dur });
       if (!r.ok) throw new Error(r.error);
       m.close();
       toast(`${label} "${r.item.name}" adicionado`);
     } catch (err) {
       $('.form-error', m.el).textContent = err.message || 'Não deu';
-      btn.disabled = false; btn.textContent = 'Adicionar';
+      btn.disabled = false; btn.textContent = 'Salvar';
     }
   };
+  return m;
+}
+
+// Waveform with a draggable SOUND_MAX-second window (mouse or arrow keys) and a preview button.
+// `long` false: no window, the button just plays the whole sound.
+function trimEditor(root, buf, long) {
+  const total = buf.duration, len = Math.min(SOUND_MAX, total);
+  let start = 0, playing = null, raf = 0, cache = null;
+  const wave = $('[data-wave]', root), canvas = wave && $('canvas', wave), win = $('[data-win]', root), head = $('[data-head]', root);
+  const playBtn = $('[data-play]', root), timeEl = $('[data-time]', root);
+  const css = getComputedStyle(document.documentElement);
+  const color = (v, d) => css.getPropertyValue(v).trim() || d;
+  const draw = () => {
+    if (!canvas) return;
+    const w = canvas.clientWidth, h = canvas.clientHeight, dpr = devicePixelRatio || 1;
+    if (!w || !h) return;
+    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); }
+    const cols = Math.max(20, Math.floor(w / 3));
+    if (cache?.cols !== cols) cache = { cols, p: peaks(buf, cols) };
+    let top = 0; for (const v of cache.p) top = Math.max(top, Math.abs(v));
+    const k = top > 0 ? 1 / top : 1;
+    const x = canvas.getContext('2d');
+    x.setTransform(dpr, 0, 0, dpr, 0, 0);
+    x.clearRect(0, 0, w, h);
+    const a = start / total, b = (start + len) / total, mid = h / 2;
+    for (let c = 0; c < cols; c++) {
+      const lo = cache.p[c * 2] * k, hi = cache.p[c * 2 + 1] * k, t = (c + 0.5) / cols;
+      const y0 = mid - Math.max(1, hi * (mid - 4)), y1 = mid - Math.min(-1, lo * (mid - 4));
+      x.fillStyle = t >= a && t <= b ? color('--accent', '#C8F25A') : '#4A5160';
+      x.fillRect(c * 3 + 0.5, y0, 2, y1 - y0);
+    }
+  };
+  const place = () => {
+    if (!win) return;
+    win.style.left = (start / total) * 100 + '%';
+    win.style.width = (len / total) * 100 + '%';
+    win.setAttribute('aria-valuenow', start.toFixed(1));
+    win.setAttribute('aria-valuetext', `de ${fmtSec(start)} até ${fmtSec(start + len)}`);
+    timeEl.textContent = `${fmtSec(start)} – ${fmtSec(start + len)}`;
+    draw();
+  };
+  const setStart = (s) => { const v = Math.max(0, Math.min(total - len, s)); if (Math.abs(v - start) < 1e-6) return; start = v; stop(); place(); };
+  function stop() {
+    if (!playing) return;
+    try { playing.src.onended = null; playing.src.stop(); } catch {}
+    playing = null; cancelAnimationFrame(raf);
+    if (head) head.hidden = true;
+    playBtn.innerHTML = `${icon('play')}${long ? 'Ouvir trecho' : 'Ouvir'}`;
+  }
+  function play() {
+    const ctx = audioOut(len * 1000 + 2000), src = ctx.createBufferSource(), gain = ctx.createGain();
+    gain.gain.value = LS.get('sbVolume', 70) / 100;
+    src.buffer = buf; src.connect(gain).connect(ctx.destination);
+    const t0 = ctx.currentTime + 0.02;
+    src.start(t0, start, len);
+    src.onended = () => stop();
+    playing = { src };
+    playBtn.innerHTML = `${icon('stop')}Parar`;
+    if (head) {
+      head.hidden = false;
+      const tick = () => { if (!playing) return; head.style.left = (Math.min(start + len, start + Math.max(0, ctx.currentTime - t0)) / total) * 100 + '%'; raf = requestAnimationFrame(tick); };
+      tick();
+    }
+  }
+  playBtn.onclick = () => (playing ? stop() : play());
+  if (long) {
+    // Click outside the window centres it there; then (or on the window itself) drag to move.
+    let grab = null;
+    wave.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      const r = wave.getBoundingClientRect(), at = ((e.clientX - r.left) / r.width) * total;
+      if (e.target !== win) setStart(at - len / 2);
+      grab = { dx: at - start };
+      wave.setPointerCapture(e.pointerId);
+      wave.classList.add('dragging');
+      win.focus({ preventScroll: true });
+      e.preventDefault();
+    });
+    wave.addEventListener('pointermove', (e) => {
+      if (!grab) return;
+      const r = wave.getBoundingClientRect();
+      setStart(((e.clientX - r.left) / r.width) * total - grab.dx);
+    });
+    const end = () => { grab = null; wave.classList.remove('dragging'); };
+    wave.addEventListener('pointerup', end);
+    wave.addEventListener('pointercancel', end);
+    win.addEventListener('keydown', (e) => {
+      const step = e.shiftKey ? 1 : 0.1;
+      const to = { ArrowLeft: start - step, ArrowDown: start - step, ArrowRight: start + step, ArrowUp: start + step, PageDown: start - 1, PageUp: start + 1, Home: 0, End: total - len }[e.key];
+      if (to != null) { e.preventDefault(); setStart(to); }
+      else if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); playing ? stop() : play(); }
+    });
+    const ro = new ResizeObserver(() => draw());
+    ro.observe(wave);
+    place();
+  }
+  return { start: () => start, stop, setStart };
 }
 
 // Soundboard popover (in the call): click a sound, everyone in the call hears it.
@@ -3330,7 +3452,7 @@ function openGuildSettings(g) {
   $('[data-icon]', m.el).onclick = async () => {
     const f = await pickImage();
     if (!f) return;
-    try { iconUrl = (await uploadFile(f, { square: 256 })).url; $('[data-icon]', m.el).innerHTML = `<img src="${esc(S.server + iconUrl)}" alt="">`; }
+    try { iconUrl = (await uploadFile(f, { square: IMAGE_SIZES.icon })).url; $('[data-icon]', m.el).innerHTML = `<img src="${esc(S.server + iconUrl)}" alt="">`; }
     catch (e) { toast(e.message, true); }
   };
   $('[data-x]', m.el).onclick = () => m.close();
@@ -3554,7 +3676,7 @@ function tabAccount(body) {
     if (!f) return;
     if (f.size > 5 * 1024 * 1024) return toast('Foto grande demais (máx. 5 MB)', true);
     try {
-      avatarUrl = (await uploadFile(f, { square: 256 })).url;
+      avatarUrl = (await uploadFile(f, { square: IMAGE_SIZES.avatar })).url;
       const r = await net.request('profile:update', { avatar: avatarUrl });
       if (!r.ok) throw new Error(r.error || 'Não salvou');
       S.me = r.me; S.users.set(r.me.id, r.me);
@@ -4020,6 +4142,8 @@ function tabPerf(body) {
 window.__bando = { engine, S, get music() { return music; }, get sealedObs() { return sealedObs; } };
 window.__bandoNet = net;
 window.__bandoUpload = uploadFile; // tests
+window.__bandoMediaForm = openMediaForm; // tests: the emote/sticker/sound form with a given File
+window.__bandoShrink = shrinkImage; // tests
 Object.assign(window, { __bandoOpenDM: openDM, __bandoAddFiles: addFiles, __bandoE2E: e2e, __bandoGo: go, __bandoJoinVoice: joinVoice }); // tests
 document.body.classList.add('os-' + window.bando.platform);
 if (window.bando.platform === 'darwin') {
