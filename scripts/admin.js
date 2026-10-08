@@ -3,6 +3,7 @@
 //   node scripts/admin.js teste                  -> list accounts that look like test accounts
 //   node scripts/admin.js teste --apagar         -> delete those (same as "Excluir minha conta")
 //   node scripts/admin.js apagar <usuario> ...   -> delete these accounts by username
+//   node scripts/admin.js calls [--ver]          -> people in a call now (private vs bando); --ver repeats every 10 s
 // SERVER=http://localhost:8799 points it at a local "wrangler dev".
 const fs = require('fs');
 const path = require('path');
@@ -27,8 +28,21 @@ async function call(body) {
 }
 const show = (u) => `${u.username.padEnd(22)} ${new Date(u.created).toISOString().slice(0, 16).replace('T', ' ')}  bandos:${u.bandos} dms:${u.dms}${u.online ? '  ONLINE' : ''}`;
 
+async function calls() {
+  const { bando: b } = await call({ op: 'stats' });
+  const c = b.calls;
+  const hora = new Date().toLocaleTimeString('pt-BR');
+  if (!c) return console.log(`${hora}  em call: ${b.inCall} (servidor antigo, sem separar privada/bando)`);
+  console.log(`${hora}  em call: ${c.dm.people + c.guild.people}  |  privada: ${c.dm.people} pessoa(s) em ${c.dm.rooms} call(s)  |  bando: ${c.guild.people} pessoa(s) em ${c.guild.rooms} sala(s)`);
+}
+
 (async () => {
   const [cmd, ...rest] = process.argv.slice(2);
+  if (cmd === 'calls') {
+    await calls();
+    if (rest.includes('--ver')) setInterval(() => calls().catch((e) => console.error(e.message)), 10000);
+    return;
+  }
   const { users } = await call({ op: 'users' });
   if (cmd === 'contas') {
     users.sort((a, b) => a.created - b.created).forEach((u) => console.log(show(u)));
@@ -46,6 +60,6 @@ const show = (u) => `${u.username.padEnd(22)} ${new Date(u.created).toISOString(
     if (ids.length !== rest.length) console.log('não achei:', rest.filter((n) => !users.some((u) => u.username === n.toLowerCase())).join(', '));
     if (ids.length) console.log('apagadas:', (await call({ op: 'delete', ids })).deleted.join(', '));
   } else {
-    console.log('uso: node scripts/admin.js contas | teste [--apagar] | apagar <usuario>...');
+    console.log('uso: node scripts/admin.js contas | teste [--apagar] | apagar <usuario>... | calls [--ver]');
   }
 })().catch((e) => { console.error(e.message); process.exit(1); });

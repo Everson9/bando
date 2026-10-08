@@ -371,7 +371,7 @@
     }
 
     function tiles(b) {
-      const T = [[b.users, 'contas'], [b.online, 'online agora'], [b.inCall, 'em call'], [b.live, 'fazendo live'], [b.guilds, 'bandos'], [b.dms, 'conversas'], [b.messages, 'mensagens'], [b.sessions, 'logins ativos'], [bytes(b.dbBytes), 'banco de dados'], [bytes(b.uploadsToday), 'enviado hoje']];
+      const T = [[b.users, 'contas'], [b.online, 'online agora'], [b.inCall, 'em call'], ...(b.calls ? [[`${b.calls.dm.people} em ${b.calls.dm.rooms}`, 'call privada (pessoas em calls)'], [`${b.calls.guild.people} em ${b.calls.guild.rooms}`, 'call de bando (pessoas em salas)']] : []), [b.live, 'fazendo live'], [b.guilds, 'bandos'], [b.dms, 'conversas'], [b.messages, 'mensagens'], [b.sessions, 'logins ativos'], [bytes(b.dbBytes), 'banco de dados'], [bytes(b.uploadsToday), 'enviado hoje']];
       $('tiles').innerHTML = T.map(([v, l]) => `<div class="tile"><b>${typeof v === 'number' ? fmt(v) : v}</b><span>${l}</span></div>`).join('');
     }
 
