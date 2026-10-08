@@ -285,13 +285,13 @@
     const MODE = { p2p: 'Direto', sfu: 'Servidor' };
     let repTrig = '';
     const openReps = new Set();
-    const path = (pair, via) => (via && via.startsWith('sfu') ? 'pelo servidor de voz' : !pair ? 'sem conexão' : pair.relay ? 'via relay (TURN)' : 'direto');
+    const path = (pair, via) => (typeof via === 'string' && via.startsWith('sfu') ? 'pelo servidor de voz' : !pair ? 'sem conexão' : pair.relay ? 'via relay (TURN)' : 'direto');
     function summary(r) {
       const d = r.data || {}, why = d.why || {}, who = r.user.name || r.user.username || '?';
       const name = (uid) => r.names?.[uid] || (uid ? 'alguém' : '');
-      const peers = d.peers || [];
+      const peers = Array.isArray(d.peers) ? d.peers.filter((p) => p && typeof p === 'object') : [];
       // Every inbound stream, with the friend it comes from (a P2P link's own uid, or the SFU label).
-      const ins = peers.flatMap((p) => (p.in || []).map((s) => ({ ...s, uid: s.uid || p.uid, pair: p.pair, via: p.via })));
+      const ins = peers.flatMap((p) => (Array.isArray(p.in) ? p.in : []).filter((s) => s && typeof s === 'object').map((s) => ({ ...s, uid: s.uid || p.uid, pair: p.pair, via: p.via })));
       const pick = (kind, what, uid) => ins.filter((s) => s.kind === kind && (!what || s.what === what || !s.what) && (!uid || s.uid === uid)).sort((a, b) => (b.lossPct || 0) - (a.lossPct || 0))[0];
       const loss = (s) => (s && s.lossPct != null ? `pacotes perdidos ${fmt(s.lossPct, s.lossPct < 10 ? 1 : 0)}%` : '');
       const rtt = (s) => (s?.pair?.rtt != null ? `atraso ${fmt(s.pair.rtt)} ms` : '');
@@ -319,7 +319,7 @@
           <div class="rep-head"><time datetime="${new Date(r.ts).toISOString()}">${when}</time><span class="who">${esc(r.user.name)}</span>
             <span class="tag ${tc}">${TICON[ti] || ''}${esc(tl)}</span>
             ${d.mode ? `<span class="tag">${MODE[d.mode] || esc(d.mode)}</span>` : ''}${d.n ? `<span class="tag">${fmt(d.n)} na call</span>` : ''}${d.ver ? `<span class="tag" style="text-transform:none">v${esc(d.ver)}</span>` : ''}</div>
-          <p class="rep-sum">${esc(summary(r))}</p>
+          <p class="rep-sum">${esc((() => { try { return summary(r); } catch { return '?'; } })())}</p>
           <details data-rep="${esc(r.id)}"${openReps.has(r.id) ? ' open' : ''}><summary>Ver os números</summary><pre>${esc(JSON.stringify(d, null, 2))}</pre></details>
         </article>`;
       }).join('');

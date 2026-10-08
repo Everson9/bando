@@ -270,6 +270,17 @@ const until = async (fn, ms = 8000, step = 100) => { const t0 = Date.now(); whil
   await new Promise((res) => setTimeout(res, 10_500)); // one report per account every 10 s
   r = await C.net.request('call:report', { trigger: 'voice-bad', data: { v: 1, why: { uid: A.me.id, via: 'p2p', reason: '12% inventado em 20 s' } } });
   ok(r.ok, 'motivo novo voice-bad (0.2.33) é aceito', JSON.stringify(r));
+  // A string built around an escape ("\b" + ":ab:cd") used to come out of the IP pass as invalid JSON.
+  await new Promise((res) => setTimeout(res, 10_500));
+  r = await C.net.request('call:report', { trigger: 'manual', data: { v: 1, x: '\b:ab:cd' } });
+  ok(!r.ok, 'relatório que viraria JSON inválido depois do filtro de IP: recusado', JSON.stringify(r));
+  // A malformed shape (peers not a list) is stored, and must not take the owner's listing down.
+  await new Promise((res) => setTimeout(res, 10_500));
+  r = await C.net.request('call:report', { trigger: 'manual', data: { v: 1, peers: 5, why: { uid: 7 } } });
+  const badId = r.id;
+  let lst = await admin('reports', { limit: 50 });
+  ok(r.ok && lst.ok && lst.reports.some((x) => x.id === badId), 'relatório com peers malformado não derruba a lista do painel', JSON.stringify({ r, ok: lst.ok }));
+  await admin('reports:backdate', { ids: [badId], ms: 31 * 86400000 }); // out of the counts below
 
   let list = await admin('reports', { limit: 10 });
   const mine = list.reports?.find((x) => x.id === firstId);

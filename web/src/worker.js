@@ -648,7 +648,8 @@ export class Hub extends DurableObject {
         const names = {};
         const name = (id) => { if (typeof id === 'string' && this.users[id]) names[id] = this.users[id].name; };
         name(data?.why?.uid);
-        for (const p of data?.peers || []) { name(p?.uid); for (const x of p?.in || []) name(x?.uid); }
+        // Shapes come from the app: a malformed report must not take the whole listing down.
+        for (const p of Array.isArray(data?.peers) ? data.peers : []) { name(p?.uid); for (const x of Array.isArray(p?.in) ? p.in : []) name(x?.uid); }
         return { id: r.id, ts: r.ts, trigger: r.trig, user: who(r.user_id), names, data };
       }) });
     }
@@ -709,7 +710,7 @@ export class Hub extends DurableObject {
       loginsAtivos: [...this.sql.exec('SELECT created FROM sessions WHERE user_id = ?', user.id)].map((r) => ({ ultimoUso: new Date(r.created).toISOString() })),
       mensagens: messages,
       // Technical call numbers this account sent (kept 30 days).
-      relatoriosDeCall: [...this.sql.exec('SELECT ts, trig, data FROM reports WHERE user_id = ? AND ts >= ? ORDER BY ts', user.id, Date.now() - REPORT_TTL)].map((r) => ({ quando: new Date(r.ts).toISOString(), motivo: r.trig, numeros: JSON.parse(r.data) })),
+      relatoriosDeCall: [...this.sql.exec('SELECT ts, trig, data FROM reports WHERE user_id = ? AND ts >= ? ORDER BY ts', user.id, Date.now() - REPORT_TTL)].map((r) => ({ quando: new Date(r.ts).toISOString(), motivo: r.trig, numeros: (() => { try { return JSON.parse(r.data); } catch { return null; } })() })),
     };
     // No indent: pretty-printing a big history multiplies the memory it takes.
     return new Response(JSON.stringify(out), {
@@ -1732,7 +1733,9 @@ export class Hub extends DurableObject {
         const trig = REPORT_TRIGGERS.includes(d.trigger) ? d.trigger : null;
         if (!trig || !d.data || typeof d.data !== 'object') return { ok: false, error: 'Relatório inválido' };
         let raw;
-        try { raw = stripIps(JSON.stringify(d.data)); } catch { return { ok: false, error: 'Relatório inválido' }; }
+        // The IP pass works on the JSON text: a string crafted around escapes could come out as invalid
+        // JSON, which would break this account's data export. Only valid JSON is stored.
+        try { raw = stripIps(JSON.stringify(d.data)); JSON.parse(raw); } catch { return { ok: false, error: 'Relatório inválido' }; }
         if (raw.length > REPORT_MAX) return { ok: false, error: 'Relatório grande demais' };
         const now = Date.now();
         // Per account: one every 10 s, 20 a day (a stuck loop in an app must not fill the table).
