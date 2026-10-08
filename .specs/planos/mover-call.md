@@ -10,23 +10,39 @@ changes rooms without doing anything and sees who moved them.
 
 ## Abordagem
 
-- **Server, `web/src/worker.js`:** new event `voice:move { guildId, userId, roomId }`.
+- **Server, `web/src/worker.js`:** new event `voice:move { guildId, userId, roomId, fromRoomId }`.
   - Checks:
     - `canAct(g, me, userId, 1)`, the same rank rule as `voice:mute`;
     - the target room is a voice channel of the same bando;
     - the target isn't banned from calls (`voiceBans`);
     - the person is in a room of this bando right now (a socket with `att.voice.roomId` in `g.channels`).
-  - Sends `voice:moved { roomId, by: publicUser(me) }` to THAT socket (the one in the call), not every PC of the account.
-  - Answers `{ ok: true }`, or `{ ok: false, error }` when the app is old (`att.ver` < 0.2.35): "Fulano está numa versão antiga, pede pra atualizar".
-- **App, `app/renderer/app.js`:** `net.on('voice:moved')` runs the same flow as clicking the target room.
-  - That flow is `engine.leave()` then `engine.join(roomId)`, already used when changing rooms by hand.
-  - Live and camera stop (as they already do on a room change) and a toast says "Fulano te moveu pra <sala>".
+    - The person is still in `fromRoomId` (whoever moved acted on what they saw; if the person already
+      left or was moved by someone else, the server refuses).
+  - Generates a `moveId` and keeps the latest one per person. Sends `voice:moved { moveId, roomId, by }`
+    to THAT socket (the one in the call), not every PC of the account.
+  - The answer only comes when the moved person's app confirms (`voice:moved:ack { moveId, ok, error }`
+    after the new join) or after 10 s:
+    - `{ ok: true }`;
+    - `{ ok: false, error: 'não respondeu' }`;
+    - `{ ok: false, error }` from the join.
+    Whoever moved only sees "movido" once it is confirmed.
+  - Old app: version compared semantically, with the same comparator the server uses for `MIN_APP_VERSION`.
+    It answers right away `{ ok: false, error }` "Fulano está numa versão antiga, pede pra atualizar".
+    A missing or malformed `att.ver` counts as old.
+- **App, `app/renderer/app.js`:** `net.on('voice:moved')` calls the same `joinVoice(roomId)` as clicking the room.
+  - That function stops/loads the Rádio, clears the moderator mute, updates the sounds and the state on screen.
+  - Live and camera stop (as on any room change). A toast says "Fulano te moveu pra <sala>".
+  - It answers `voice:moved:ack` with the result of the join.
+  - Keeps the latest `moveId`: an older move that arrives late is dropped.
 - **Sidebar UI (moderator only, rank > the person's):**
   - each participant in a room card becomes `draggable`, and the other voice rooms are drop targets;
   - right-click on the participant › "Mover para" › list of the other rooms.
   - Someone with no permission sees neither.
 
 ## Decisões e trade-offs
+
+- **Move confirmed by the moved person's app (ack + 10 s)** — whoever moved waits a moment for the
+  answer, but never sees a false "movido" (Codex p1).
 
 - **Moderator and up, only on a lower rank** — a mod can't move another mod or an admin (same as mute).
 - **Drag and menu** — two ways to the same server event; more UI to test.
@@ -40,6 +56,9 @@ changes rooms without doing anything and sees who moved them.
 
 - **Drag and drop in Electron** with the sidebar re-rendering on every `voice:update`: the drag can lose its element mid-way. To be checked when built (maybe hold the re-render while dragging).
 - **Two PCs of the same account:** only the socket that's in the call moves; the other PC isn't touched.
+- **Invisible:** someone invisible in a room doesn't show up for a moderator outside it (voiceFor), so
+  that moderator can't move them. Accepted limitation (Codex p1): opening a "moderator view" would weaken
+  invisible mode. A moderator inside the same room sees and moves them normally.
 - **The moved person is mid-join somewhere else** (callGen race): `engine.join` already drops stale joins; to be checked in the test.
 - **DM (private call):** doesn't apply, there's no bando or other room. The server refuses.
 
@@ -63,5 +82,11 @@ changes rooms without doing anything and sees who moved them.
   - person outside a call: refused;
   - person with ver < 0.2.35: `{ ok: false }` with the "versão antiga" message.
 - Electron test with 2-3 windows: moved person changes rooms by itself, the others see them in the new room, live is stopped, toast shown.
+- Codex p1 cases (server test):
+  - two moderators moving the same person at the same time (only the latest wins, the other gets an error);
+  - person leaves between the command and the join;
+  - ack never arrives (10 s -> "não respondeu");
+  - join in the new room fails (error reaches whoever moved);
+  - `fromRoomId` outdated -> refused.
 - Manual check in the sidebar: drag works, the menu shows the rooms, nothing shows up for someone without permission.
 - sim-mod-mute and e2e still green.
