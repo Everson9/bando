@@ -261,13 +261,15 @@
     //    0.1 ms buckets, posted once per second as { type: 'stats', ... };
     //  - no per-sample modulo in the ring buffers, preallocated everything on the audio path;
     //  - too slow for this PC: every 2 s window (after a 2 s warm-up) is judged on the 10 ms frames'
-    //    cost; frames eating more than half of real time, or 3+ frames of 20 ms or more, make a bad
-    //    window. Two bad windows in a row post { type: 'slow' } once and the app swaps in RNNoise.
+    //    cost; frames eating more than half of real time, 3+ late frames (8 ms or more: close to a
+    //    dropout) or 2+ frames of 20 ms or more make a bad window. Two bad windows within 30 s (not
+    //    necessarily in a row: a game spiking the CPU now and then made the voice choppy for minutes
+    //    without ever giving two in a row) post { type: 'slow' } once and the app swaps in RNNoise.
     //    (On the PC it was measured on, a frame costs ~1 ms and the worst one 3 ms: test/dfn3-measure.js.)
     // The AudioWorklet scope has no performance.now(): Date.now() (1 ms steps) is what there is.
     const now = (typeof performance !== 'undefined' && performance.now) ? () => performance.now() : () => Date.now();
     const HIST = 200; // 0.1 ms buckets, last one = >= 20 ms
-    const WIN_S = 2, SLOW_SHARE = 0.5, SLOW_FRAME_MS = 20, SLOW_FRAMES = 3, SLOW_WINDOWS = 2;
+    const WIN_S = 2, SLOW_SHARE = 0.5, SLOW_FRAME_MS = 20, SLOW_FRAMES = 2, LATE_FRAME_MS = 8, LATE_FRAMES = 3, SLOW_WINDOWS = 2, SLOW_SPAN_S = 30;
 
     class BandoDeepFilter extends AudioWorkletProcessor {
         constructor(options) {
@@ -280,7 +282,7 @@
                 else if (e.data?.type === 'atten' && this.ok) df_set_atten_lim(this.h, Math.max(0, Math.min(100, +e.data.value || 0)));
             };
             this.fault = o.fault || null; // tests only: 'error' | 'hang' | 'slow'
-            this.winStart = currentTime + WIN_S; this.winMs = 0; this.winLong = 0; this.bad = 0; this.slowSent = false;
+            this.winStart = currentTime + WIN_S; this.winMs = 0; this.winLong = 0; this.winLate = 0; this.badAt = []; this.slowSent = false;
             if (this.fault === 'hang') return; // never says ready: the app's timeout must fire
             try {
                 if (this.fault === 'error') throw new Error('test fault');
@@ -324,7 +326,7 @@
                 const tf = now();
                 const y = df_process_frame(this.h, this.frame);
                 const d = now() - tf;
-                this.winMs += d; if (d >= SLOW_FRAME_MS) this.winLong++;
+                this.winMs += d; if (d >= SLOW_FRAME_MS) this.winLong++; if (d >= LATE_FRAME_MS) this.winLate++;
                 if (this.stats) { this.frames++; this.frameSum += d; if (d > this.frameMax) this.frameMax = d; }
                 let w = this.outW;
                 for (let i = 0; i < fl; i++) { this.outBuf[w] = y[i]; if (++w === size) w = 0; }
@@ -337,15 +339,16 @@
                 for (let i = 0; i < m; i++) { out[i] = this.outBuf[r]; if (++r === size) r = 0; }
                 this.outR = r; this.outN -= m;
             } else if (this.stats && this.frames) this.under++;
-            if (currentTime < this.winStart) { this.winMs = 0; this.winLong = 0; } // warm-up (JIT, first frames)
+            if (currentTime < this.winStart) { this.winMs = 0; this.winLong = 0; this.winLate = 0; } // warm-up (JIT, first frames)
             else if (currentTime >= this.winStart + WIN_S) {
-                const slow = this.fault === 'slow' || this.winMs > WIN_S * 1000 * SLOW_SHARE || this.winLong >= SLOW_FRAMES;
-                this.bad = slow ? this.bad + 1 : 0;
-                if (this.bad >= SLOW_WINDOWS && !this.slowSent) {
+                const slow = this.fault === 'slow' || this.winMs > WIN_S * 1000 * SLOW_SHARE || this.winLong >= SLOW_FRAMES || this.winLate >= LATE_FRAMES;
+                if (slow) this.badAt.push(currentTime);
+                while (this.badAt.length && this.badAt[0] < currentTime - SLOW_SPAN_S) this.badAt.shift();
+                if (this.badAt.length >= SLOW_WINDOWS && !this.slowSent) {
                     this.slowSent = true;
-                    this.port.postMessage({ type: 'slow', windowMs: this.winMs, longFrames: this.winLong });
+                    this.port.postMessage({ type: 'slow', windowMs: this.winMs, longFrames: this.winLong, lateFrames: this.winLate });
                 }
-                this.winStart = currentTime; this.winMs = 0; this.winLong = 0;
+                this.winStart = currentTime; this.winMs = 0; this.winLong = 0; this.winLate = 0;
             }
             if (this.stats) {
                 const d = now() - t0;

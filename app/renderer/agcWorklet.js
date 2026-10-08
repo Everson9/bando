@@ -5,7 +5,9 @@
 // A fixed compressor (0.2.27) gave only ~+8.6 dB: normal speech on a quiet mic stayed around -35 dBFS,
 // friends had to shout to be heard and to light the speaking ring.
 const TARGET_DB = -23;  // block-level speech we aim for (~-20 dBFS RMS out, peaks keep headroom under the -3 dB limiter)
-const MAX_GAIN_DB = 24;
+// 24 wasn't enough: a real mic measured at -50..-55 dBFS of raw speech (call reports, 08/10) still came
+// out quiet. The noise ceiling below keeps a high gain from lifting the hiss.
+const MAX_GAIN_DB = 32;
 const MIN_GAIN_DB = -6;
 const UP_DB_S = 6;      // slow up: no pumping on a single loud word
 const DOWN_DB_S = 30;   // fast down: a shout gets tamed quickly (the limiter catches the first peaks)
@@ -17,6 +19,15 @@ const SPEECH_MIN_DB = -65;
 // MIN_GAIN_DB there (cutting more would bury the speech with it).
 const NOISE_CEIL_DB = -62;
 const CHUNK_BLOCKS = 37; // ~100 ms of 128-sample blocks at 48 kHz
+// Background voices (a video on the phone, a TV, someone across the room) are speech to the denoiser
+// and to the floor tracker: with up to +24 dB of gain they came through loud while the person was
+// quiet. The person's own voice is the reference: the 90th percentile of the speech chunks of the
+// last ~60 s (a single shout doesn't move it; a background voice only takes over after the person
+// stayed silent for most of a minute). Blocks more than NEAR_DB under it are not the person: they
+// don't teach the AGC and get pulled down BG_CUT_DB (not muted, so it never sounds chopped), with a
+// hold so word tails and soft consonants aren't clipped.
+const REF_CHUNKS = 600, REF_MIN = 8, REF_PCT = 0.9;
+const NEAR_DB = 20, BG_CUT_DB = 20, BG_HOLD_S = 0.25, BG_RELEASE_S = 0.15;
 
 class AgcProcessor extends AudioWorkletProcessor {
   constructor(options) {
@@ -33,6 +44,8 @@ class AgcProcessor extends AudioWorkletProcessor {
     this.chunkMin = Infinity; this.chunkN = 0;
     this.g = 10 ** (this.gainDb / 20);
     this.blocks = 0; this.speechBlocks = 0;
+    this.refRing = new Float32Array(REF_CHUNKS); this.refN = 0; this.refAt = 0; this.chunkSpeechMax = -Infinity;
+    this.refDb = null; this.nearHold = 0; this.bg = 1; this.bgCut = 10 ** (-BG_CUT_DB / 20);
     // The call report asks for the numbers (rtc.js micStats): what a "your voice is low" complaint needs.
     // 'destroy' (rtc.js release): stop returning true so the processor can be collected; a chain
     // rebuilt by every gate/device/test change otherwise left one running per rebuild.
@@ -42,6 +55,7 @@ class AgcProcessor extends AudioWorkletProcessor {
       speechDb: this.levelDb === null ? null : Math.round(this.levelDb * 10) / 10,
       floorDb: Math.round(this.floorDb * 10) / 10,
       speechPct: this.blocks ? Math.round((this.speechBlocks * 1000) / this.blocks) / 10 : 0,
+      voiceRefDb: this.refDb === null ? null : Math.round(this.refDb * 10) / 10,
     }));
   }
 
@@ -60,19 +74,36 @@ class AgcProcessor extends AudioWorkletProcessor {
     // Real speech has short silences between words, so the floor sits on the noise, not on the speech
     // troughs, and a fan turning on is learned within ~3 s. Speech is judged against it.
     if (db < this.chunkMin) this.chunkMin = db;
+    const floor = Math.min(this.floorDb, this.chunkMin);
+    const speech = db > SPEECH_MIN_DB && db > floor + SPEECH_OVER_FLOOR_DB;
+    if (speech && db > this.chunkSpeechMax) this.chunkSpeechMax = db;
     if (++this.chunkN >= CHUNK_BLOCKS) {
       this.mins[this.minAt] = this.chunkMin; this.minAt = (this.minAt + 1) % this.mins.length;
       this.chunkMin = Infinity; this.chunkN = 0;
       this.floorDb = Math.min(...this.mins);
+      // Voice reference: speech chunks only (silence never pulls it down).
+      if (this.chunkSpeechMax > -Infinity) {
+        this.refRing[this.refAt] = this.chunkSpeechMax; this.refAt = (this.refAt + 1) % REF_CHUNKS;
+        if (this.refN < REF_CHUNKS) this.refN++;
+        if (this.refN >= REF_MIN) {
+          const v = Array.from(this.refRing.subarray(0, this.refN)).sort((a, b) => a - b);
+          this.refDb = v[Math.min(v.length - 1, Math.floor(v.length * REF_PCT))];
+        }
+      }
+      this.chunkSpeechMax = -Infinity;
     }
-    const floor = Math.min(this.floorDb, this.chunkMin);
-    const speech = db > SPEECH_MIN_DB && db > floor + SPEECH_OVER_FLOOR_DB;
     this.blocks++; if (speech) this.speechBlocks++;
+    // Near = the person (or no reference yet). Far speech-like blocks: background.
+    const near = this.refDb === null || db >= this.refDb - NEAR_DB;
+    if (speech && near) this.nearHold = BG_HOLD_S; else this.nearHold = Math.max(0, this.nearHold - dt);
+    // Only the person's own voice opens it: the silences between a background voice's syllables used
+    // to reopen it every time, so it never closed. Before any reference exists nothing is cut.
+    const bgWant = this.nearHold > 0 || this.refDb === null ? 1 : this.bgCut;
     // Ceiling from the noise floor (digital silence counts as -100): applies in pauses too, so a
     // rising floor pulls the gain down.
     const cap = Math.min(MAX_GAIN_DB, this.ceilDb - Math.max(floor, -100));
     let want = null;
-    if (speech) {
+    if (speech && near) {
       // ~0.4 s smoothing of the speech level, in dB.
       this.levelDb = this.levelDb === null ? db : this.levelDb + (db - this.levelDb) * Math.min(1, dt / 0.4);
       want = Math.max(MIN_GAIN_DB, Math.min(cap, TARGET_DB - this.levelDb));
@@ -81,8 +112,11 @@ class AgcProcessor extends AudioWorkletProcessor {
       const step = (want > this.gainDb ? UP_DB_S : DOWN_DB_S) * dt;
       this.gainDb = want > this.gainDb ? Math.min(want, this.gainDb + step) : Math.max(want, this.gainDb - step);
     }
+    // Background cut: opens at once (a word start is never lost), closes over BG_RELEASE_S.
+    const bg0 = this.bg;
+    this.bg = bgWant >= bg0 ? bgWant : Math.max(bgWant, bg0 - (1 - this.bgCut) * (dt / BG_RELEASE_S));
     // Ramp the linear gain across the block: no zipper noise.
-    const g1 = 10 ** (this.gainDb / 20), g0 = this.g, n = inp.length;
+    const g1 = 10 ** (this.gainDb / 20) * this.bg, g0 = this.g, n = inp.length;
     for (let i = 0; i < n; i++) out[i] = inp[i] * (g0 + (g1 - g0) * (i + 1) / n);
     this.g = g1;
     return true;
