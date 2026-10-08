@@ -22,7 +22,15 @@ Cada bando tem um ranking de vitórias por jogo, que o servidor conta sem dar pr
     entre as mesas (fim do tempo, fim da janela de reconexão, W.O. por AFK). Ao disparar, varre as
     mesas vencidas e fecha cada uma com resultado. Todo `game:get`/`game:move` também confere o
     prazo antes de agir.
-  - **Limpeza**: `closeVoiceRoom` e o esvaziar da sala apagam `game:`. Apagar bando apaga
+  - **Partida com identidade**: cada partida tem `matchId` e um marcador `settled`. Fechar a
+    partida (mate, tempo, W.O., desistência, alarme) e somar no `rank:` acontece num único
+    `transactionSync` que só roda se `settled` ainda for falso. Assim nada conta duas vezes, e
+    resultado nunca fica gravado sem ranking.
+  - **Cadeira presa ao socket**: o lugar guarda `userId` + `socketId` controlador. Só esse socket
+    joga. Um segundo PC da mesma conta entra como "assistindo". Na reconexão (socket antigo caiu)
+    a cadeira passa pro socket novo da mesma pessoa.
+  - **Limpeza**: `closeVoiceRoom` apaga `game:`. Sala esvaziada só apaga a mesa **depois que as
+    reservas de reconexão (60 s) vencerem**: se todo mundo cair junto, a mesa espera. Apagar bando apaga
     `rank:<guildId>`. Apagar conta tira a pessoa de lugar/fila/assistindo e do ranking.
 - **Mesa**: quem abre escolhe o jogo e as opções. Xadrez/damas: relógio de 3, 5 ou 10 min por
   jogador, ou sem tempo. Golfe: 3, 6 ou 9 buracos. A mesa tem lugares (2 no xadrez/damas, até 4 no
@@ -41,6 +49,9 @@ Cada bando tem um ranking de vitórias por jogo, que o servidor conta sem dar pr
   com `fetch` e espera de forma assíncrona. A simulação não bloqueia a voz/sinalização de ninguém.
   - Física própria em `web/src/golf-sim.js`: bola contra planos, caixas, rampas retas e caixas
     que giram por tempo (moinho), passo fixo de 1/120 s, teto de 15 s simulados.
+  - O `GolfSim` é **sem estado**: cada chamada leva pista, buraco, posição da bola, `matchId` e
+    `shotSeq`. O DO principal só aplica a resposta se `matchId` e `shotSeq` ainda baterem com a
+    mesa (tacada atrasada de partida fechada é jogada fora).
   - Quem taca manda só `{ângulo, força}`. O `GolfSim` devolve a **trajetória com autoridade**
     (posição a 30 Hz, quantizada em mm, e eventos de batida/buraco). O DO principal grava o
     resultado e repassa a trajetória pra sala, e **todo PC, inclusive o de quem tacou, anima
@@ -51,7 +62,10 @@ Cada bando tem um ranking de vitórias por jogo, que o servidor conta sem dar pr
     em superfície curva). Limite de 8 tacadas por buraco. Vence quem fizer menos tacadas no total.
 - **App (`app/renderer/app.js` + `app/renderer/games/*.js`)**: botão de controle novo na call
   ("Jogos"), modal pra abrir a mesa, tile `game` no palco ao lado do `watch` (vídeo e jogo podem
-  estar no palco juntos, e o clique escolhe qual fica grande). Xadrez e damas em DOM/SVG; golfe
+  estar no palco juntos, e o clique escolhe qual fica grande). O palco força 16:9 em todo tile:
+  o tabuleiro (quadrado) fica à esquerda, em `aspect-ratio: 1` na altura toda, e a coluna da
+  direita mostra jogadores, relógio, fila e assistindo. Nada deforma, nem em foco/tela cheia.
+  Xadrez e damas em DOM/SVG; golfe
   num `<canvas>` com three.js, que só carrega quando uma partida de golfe abre.
 - **Ciclo da mesa** (casos fechados):
   - Criador sai antes de começar: a mesa passa pro próximo sentado. Sem ninguém sentado, fecha.
@@ -118,6 +132,9 @@ Cada bando tem um ranking de vitórias por jogo, que o servidor conta sem dar pr
 - Damas brasileiras vs. internacionais/americanas: assumido regra brasileira. Confirmar com a turma.
 - Pistas 3D desenhadas por código: a qualidade visual depende de iteração com print. Precisa de
   rodadas de "tá feio" do dono.
+- Codex r2 (5 achados) incorporada: sala vazia espera a reconexão, cadeira presa ao socket,
+  `matchId`/`settled` com transação única, `GolfSim` sem estado validando `matchId`/`shotSeq`,
+  tabuleiro dentro do tile 16:9.
 - Codex r1 (12 achados) incorporada inteira: fila serial, freio, alarme, DO separado, sem looping,
   trajetória com autoridade, reconexão, limpeza, ciclo da mesa, vendorização, versão,
   observabilidade.
@@ -143,7 +160,9 @@ Cada bando tem um ranking de vitórias por jogo, que o servidor conta sem dar pr
   - ranking soma só em sala de bando, e quem não está na sala não recebe nada;
   - lances simultâneos passam pela fila serial;
   - o alarme fecha a partida por tempo com todo mundo parado;
-  - queda de 30 s volta e segue; queda de 70 s perde;
+  - queda de 30 s volta e segue; queda de 70 s perde; todo mundo cai junto e a mesa espera;
+  - segundo PC da mesma conta não joga; resultado nunca conta duas vezes (alarme + lance final
+    juntos); tacada atrasada de partida fechada é ignorada;
   - cliente velho é recusado e mesa presa é fechada;
   - apagar bando/conta limpa o ranking.
 - `node test/golf-sim.js`: as 9 pistas têm sequência de tacadas que termina no buraco; tacada de
