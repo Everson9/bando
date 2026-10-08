@@ -658,6 +658,12 @@ export class Hub extends DurableObject {
         return { id: r.id, ts: r.ts, trigger: r.trig, user: who(r.user_id), names, data };
       }) });
     }
+    // Test hook: registers an SFU session owner without calling Cloudflare (test/freio-relatorio.js).
+    if (d.op === 'sfu:own') {
+      if (typeof d.id !== 'string' || !/^[\w-]{1,100}$/.test(d.id) || !this.users[d.user]) return json({ ok: false });
+      this.sql.exec('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', 'sfu:' + d.id, JSON.stringify({ u: d.user, at: Date.now() }));
+      return json({ ok: true });
+    }
     // Test hook: moves the given reports back in time (then 'reports' purges what passed 30 days).
     if (d.op === 'reports:backdate') {
       const ids = (Array.isArray(d.ids) ? d.ids : []).slice(0, 50).map(String);
@@ -1012,6 +1018,12 @@ export class Hub extends DurableObject {
 
   // Thin proxy to Cloudflare Realtime SFU (keeps the app token server-side). Used for lives with
   // 4+ viewers: the sharer uploads once, Cloudflare fans out.
+  // Who created an SFU session (kv 'sfu:<id>', written on op 'new'), or null.
+  sfuOwner(sessionId) {
+    if (typeof sessionId !== 'string' || !sessionId) return null;
+    try { return JSON.parse([...this.sql.exec('SELECT v FROM kv WHERE k = ?', 'sfu:' + sessionId)][0]?.v || 'null')?.u || null; } catch { return null; }
+  }
+
   async sfu(req) {
     if (req.method !== 'POST') return json({ ok: false }, 405);
     const user = this.userByToken(req.headers.get('x-token'));
@@ -1021,9 +1033,20 @@ export class Hub extends DurableObject {
     if (sessionId && !/^[\w-]{1,100}$/.test(sessionId)) return json({ ok: false, error: 'bad session' }, 400);
     // A session can only be used by whoever created it (pulling a friend's tracks names their
     // session inside the body, which is fine; the session in the URL must be ours).
-    if (op !== 'new') {
-      const own = [...this.sql.exec('SELECT v FROM kv WHERE k = ?', 'sfu:' + sessionId)][0]?.v;
-      if (!own || JSON.parse(own).u !== user.id) return json({ ok: false, error: 'not your session' }, 403);
+    if (op !== 'new' && this.sfuOwner(sessionId) !== user.id) return json({ ok: false, error: 'not your session' }, 403);
+    // Pulling someone's tracks: both of us must be in the same voice room right now. Session ids
+    // travel in the voice state every guild member gets, so without this anyone in the guild could
+    // pull a call's mic/camera/live from outside it, unseen.
+    if (op === 'tracks') {
+      const remote = (Array.isArray(body?.tracks) ? body.tracks : []).filter((t) => t?.location === 'remote');
+      if (remote.length) {
+        const rooms = (uid) => new Set(this.sockets().filter((s) => s.att.userId === uid && s.att.voice?.roomId).map((s) => s.att.voice.roomId));
+        const mine = rooms(user.id);
+        for (const t of remote) {
+          const owner = typeof t.sessionId === 'string' ? this.sfuOwner(t.sessionId) : null;
+          if (!owner || ![...rooms(owner)].some((r) => mine.has(r))) return json({ ok: false, error: 'not in this call' }, 403);
+        }
+      }
     }
     const base = `https://rtc.live.cloudflare.com/v1/apps/${this.env.SFU_APP_ID}`;
     const route = {
@@ -1694,8 +1717,12 @@ export class Hub extends DurableObject {
         if ('via' in d) v.via = d.via === 'sfu' ? 'sfu' : d.via === 'p2p' ? 'p2p' : null;
         if ('sfu' in d) {
           const x = d.sfu;
+          // Only a session this account created is relayed: advertising someone else's would make the
+          // room pull that person's mic as if it were ours. '' = publishing nothing (allowed).
+          const sess = x && typeof x.session === 'string' ? x.session.slice(0, 100) : null;
+          const mine = sess === '' || (sess && this.sfuOwner(sess) === att.userId);
           v.sfu = x && typeof x.session === 'string' && typeof x.video === 'string'
-            ? { session: x.session.slice(0, 100), video: x.video.slice(0, 100), audio: typeof x.audio === 'string' ? x.audio.slice(0, 100) : null }
+            ? { session: mine ? sess : '', video: x.video.slice(0, 100), audio: typeof x.audio === 'string' ? x.audio.slice(0, 100) : null }
             : null;
         }
         this.setAtt(ws, { voice: v });
