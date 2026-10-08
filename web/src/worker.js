@@ -843,6 +843,11 @@ export class Hub extends DurableObject {
       st.radioPause = null;
     }
     this.watchSet(roomId, st);
+    // Songs queued while the video played (nothing was playing before): the Rádio starts now.
+    if (!st.current) {
+      const m = this.musicGet(roomId);
+      if (!m.current && m.queue.length) return this.musicNext(roomId, m);
+    }
   }
   // Who may pause/seek/skip/end the current video: who put it on, a moderator and up of the bando,
   // or anyone in the room once that person left it.
@@ -2080,7 +2085,8 @@ export class Hub extends DurableObject {
           if (room <= 0) return { ok: false, error: `Fila cheia (${MUSIC_QUEUE})` };
           const add = items.slice(0, room).map((x) => ({ key: newId(), ...x, by }));
           st.queue.push(...add);
-          if (!st.current) await this.musicNext(d.roomId, st); else this.musicSet(d.roomId, st);
+          // A video on (Assistir junto): the song waits in the queue; watchNext starts the Rádio after.
+          if (!st.current && !this.watchGet(d.roomId).current) await this.musicNext(d.roomId, st); else this.musicSet(d.roomId, st);
           if (items.length === 1) return { ok: true, title: label, count: 1 };
           const left = items.length - add.length;
           return { ok: true, title: `${label} · ${add.length} músicas${left ? ` (fila cheia: ${left} ficaram de fora)` : ''}`, count: add.length };
@@ -2157,10 +2163,10 @@ export class Hub extends DurableObject {
       }),
       'watch:skip': H(function ({ att, me, d }) {
         if (att.voice?.roomId !== d.roomId) return { ok: false, error: 'Só quem está na call' };
-        return this.withMusic(d.roomId, () => {
+        return this.withMusic(d.roomId, async () => {
           const st = this.watchGet(d.roomId);
           if (!this.watchControl(me, d.roomId, st.current)) return { ok: false, error: 'Só quem pôs o vídeo ou um moderador' };
-          this.watchNext(d.roomId, st);
+          await this.watchNext(d.roomId, st);
           return { ok: true };
         });
       }),
@@ -2180,30 +2186,39 @@ export class Hub extends DurableObject {
       // clock agrees (position >= duration - 5 s): anyone else's "ended" would skip it for everyone.
       'watch:ended': H(function ({ att, me, d }) {
         if (att.voice?.roomId !== d.roomId) return;
-        return this.withMusic(d.roomId, () => {
+        return this.withMusic(d.roomId, async () => {
           const st = this.watchGet(d.roomId);
           const c = st.current;
           if (!c || c.key !== d.key || c.pausedAt != null) return;
           const pos = (Date.now() - c.startedAt) / 1000;
-          if (this.watchControl(me, d.roomId, c) || (c.duration && !c.live && pos >= c.duration - 5)) this.watchNext(d.roomId, st);
+          if (this.watchControl(me, d.roomId, c) || (c.duration && !c.live && pos >= c.duration - 5)) await this.watchNext(d.roomId, st);
         });
       }),
-      // First player to load says the length and whether it is a live (YouTube knows, not the URL).
-      'watch:meta': H(function ({ att, d }) {
+      // The player says the length and whether it is a live (YouTube knows, not the URL). Taken from
+      // someone who controls the video, or once two different people report the same thing (±2 s):
+      // a forged short duration would otherwise let anyone end the video for everyone (Codex r9).
+      'watch:meta': H(function ({ att, me, d }) {
         if (att.voice?.roomId !== d.roomId) return;
         return this.withMusic(d.roomId, () => {
           const st = this.watchGet(d.roomId);
           const c = st.current;
           if (!c || c.key !== d.key || c.duration != null) return;
-          c.live = !!d.live;
-          c.duration = c.live ? 0 : Math.max(1, Math.min(86400, +d.duration || 0)) || null;
+          const live = !!d.live, dur = live ? 0 : Math.max(1, Math.min(86400, +d.duration || 0));
+          if (!live && !dur) return;
+          const votes = (c.metaVotes ||= {});
+          votes[me.id] = { live, dur };
+          const agree = Object.entries(votes).filter(([, v]) => v.live === live && Math.abs(v.dur - dur) <= 2).length;
+          if (!this.watchControl(me, d.roomId, c) && agree < 2) { this.sql.exec('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', 'watch:' + d.roomId, JSON.stringify(st)); return; }
+          c.live = live;
+          c.duration = live ? 0 : dur;
+          delete c.metaVotes;
           this.watchSet(d.roomId, st);
         });
       }),
 
       'music:skip': H(function ({ att, d }) {
         if (att.voice?.roomId !== d.roomId) return { ok: false, error: 'Só quem está na call' };
-        return this.withMusic(d.roomId, () => this.musicNext(d.roomId, this.musicGet(d.roomId)));
+        return this.withMusic(d.roomId, () => (this.watchGet(d.roomId).current ? { ok: false, error: 'Tem vídeo rolando no Assistir junto: a Rádio volta quando ele acabar' } : this.musicNext(d.roomId, this.musicGet(d.roomId))));
       }),
 
       'music:ended': H(function ({ att, d }) {
@@ -2219,6 +2234,7 @@ export class Hub extends DurableObject {
         return this.withMusic(d.roomId, () => {
           const st = this.musicGet(d.roomId);
           if (!st.current) return;
+          if (!d.on && this.watchGet(d.roomId).current) return { ok: false, error: 'Tem vídeo rolando no Assistir junto: a Rádio volta quando ele acabar' };
           if (d.on && st.current.pausedAt == null) st.current.pausedAt = Math.max(0, Date.now() - st.current.startedAt);
           if (!d.on && st.current.pausedAt != null) { st.current.startedAt = Date.now() - st.current.pausedAt; st.current.pausedAt = null; }
           this.musicSet(d.roomId, st);
@@ -2238,6 +2254,7 @@ export class Hub extends DurableObject {
       'music:jump': H(function ({ att, d }) {
         if (att.voice?.roomId !== d.roomId) return { ok: false, error: 'Só quem está na call' };
         return this.withMusic(d.roomId, async () => {
+          if (this.watchGet(d.roomId).current) return { ok: false, error: 'Tem vídeo rolando no Assistir junto: a Rádio volta quando ele acabar' };
           const st = this.musicGet(d.roomId);
           const i = st.queue.findIndex((x) => x.key === d.key);
           if (i < 0) return { ok: false, error: 'Não está mais na fila' };

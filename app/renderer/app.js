@@ -1265,7 +1265,7 @@ function releaseModMute() {
 // Resolves true once in the room (or already there), false if the join failed.
 async function joinVoice(roomId, { quiet } = {}) {
   if (engine.roomId === roomId) return true;
-  if (engine.roomId) stopMusic(); // switching rooms: the old room's radio must not keep playing
+  if (engine.roomId) { stopMusic(); resetWatch(); mark('stage'); } // switching rooms: the old room's radio and video must not follow
   // A moderator mute belongs to the old room; if the new room still has it, voice:update re-sets it.
   releaseModMute();
   S.serverMuted = false;
@@ -3185,6 +3185,7 @@ function canControlWatch(c) {
 }
 async function loadWatch(roomId) {
   watch.roomId = roomId;
+  watch.state = null; // empty while it loads (and if it fails): never the previous room's video
   const r = await net.request('watch:get', { roomId }).catch(() => null);
   if (!r?.ok || engine.roomId !== roomId) return;
   watch.offset = r.now - Date.now();

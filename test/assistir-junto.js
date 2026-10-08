@@ -118,29 +118,45 @@ const until = async (fn, ms = 8000, step = 100) => { const t0 = Date.now(); whil
   await until(() => A.music.filter((u) => u.roomId === r1).pop()?.state?.current?.pausedAt == null);
   ok(A.music.filter((u) => u.roomId === r1).pop()?.state?.current?.pausedAt == null, 'a Rádio voltou sozinha de onde parou');
 
-  // The Rádio paused by hand while a video plays: the end of the video doesn't bring it back.
-  await W(B, 'watch:add', { url: 'https://youtu.be/jNQXAC9IVRw' });
-  await until(() => last(A)?.current);
-  await A.net.request('music:pause', { roomId: r1, on: false });
-  await A.net.request('music:pause', { roomId: r1, on: true }); // someone else's pause, another pausedAt
-  const manual = A.music.filter((u) => u.roomId === r1).pop()?.state?.current?.pausedAt;
-  await W(B, 'watch:skip');
-  await wait(500);
-  ok(A.music.filter((u) => u.roomId === r1).pop()?.state?.current?.pausedAt === manual, 'Rádio pausada de novo à mão durante o vídeo: continua pausada no fim', String(manual));
-
-  // Ended from the clock: a non-controller's "ended" counts once the server says it's over.
+  // Codex r9: a forged short duration from one non-controller is ignored; two agreeing people set it.
   await W(B, 'watch:add', { url: 'https://youtu.be/jNQXAC9IVRw' });
   await until(() => last(A)?.current);
   const v3 = last(A).current;
-  await W(D, 'watch:meta', { key: v3.key, duration: 4 });
+  await W(D, 'watch:meta', { key: v3.key, duration: 1 });
+  await W(D, 'watch:ended', { key: v3.key });
+  await wait(400);
+  ok(last(A)?.current?.key === v3.key && last(A).current.duration == null, 'duração falsa de uma pessoa só (sem controle) é ignorada, e o "acabou" dela também');
+  // The Rádio can't come back while the video plays; a song added meanwhile waits.
+  r = await A.net.request('music:pause', { roomId: r1, on: false });
+  ok(!r?.ok && /Assistir junto/.test(r?.error || ''), 'Rádio não despausa com vídeo rolando', r?.error);
+  r = await A.net.request('music:skip', { roomId: r1 });
+  ok(!r?.ok && /Assistir junto/.test(r?.error || ''), 'Rádio não pula com vídeo rolando', r?.error);
+  // Two people agree on the length: it counts, and then anyone's "ended" counts once the clock agrees.
+  await W(A, 'watch:meta', { key: v3.key, duration: 4 }); // Ana is the owner (controls): taken at once
+  await until(() => last(A)?.current?.duration === 4, 3000);
+  ok(last(A)?.current?.duration === 4, 'duração de quem controla vale na hora');
   await wait(5600);
   await W(D, 'watch:ended', { key: v3.key });
   await until(() => !last(A)?.current, 3000);
   ok(!last(A)?.current, '"acabou" de qualquer um conta quando o relógio do servidor confirma o fim');
+  await W(B, 'watch:add', { url: 'https://youtu.be/jNQXAC9IVRw' });
+  await until(() => last(A)?.current);
+  const v4 = last(A).current;
+  await W(D, 'watch:meta', { key: v4.key, duration: 6 });
+  await W(E, 'watch:meta', { key: v4.key, duration: 6 }).catch(() => {}); // Eva is in another room: ignored
+  await wait(300);
+  ok(last(A)?.current?.duration == null, 'voto de quem está em outra sala não conta');
+  await W(A, 'watch:pause', { on: false }).catch(() => {});
+  const Cn = C; await Cn.net.request('voice:join', { roomId: r1, state: { muted: true } });
+  await W(Cn, 'watch:meta', { key: v4.key, duration: 6.5 });
+  await until(() => last(A)?.current?.duration > 0, 3000);
+  ok(Math.abs((last(A)?.current?.duration || 0) - 6.5) < 1, 'duas pessoas (sem controle) concordando (±2 s): a duração vale', String(last(A)?.current?.duration));
+  await W(B, 'watch:skip');
+  await until(() => !last(A)?.current, 3000);
 
   // Everyone leaves: the room's watch state goes.
   await W(B, 'watch:add', { url: 'https://youtu.be/jNQXAC9IVRw' });
-  for (const X of [A, B, D]) await X.net.request('voice:leave', {});
+  for (const X of [A, B, C, D]) await X.net.request('voice:leave', {});
   await A.net.request('voice:join', { roomId: r1, state: { muted: true } });
   r = await W(A, 'watch:get');
   ok(r.ok && !r.state.current && !r.state.queue.length, 'sala esvaziou: o vídeo não volta quando alguém entra depois', JSON.stringify(r.state).slice(0, 80));
