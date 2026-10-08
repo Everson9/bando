@@ -934,6 +934,8 @@ export class VoiceEngine extends EventTarget {
     // The join state carries no 'sfu': tell the room right away whether I can do SFU calls.
     if (this.sfuAvailable) this.#pushState();
     if (this.mic) this.#meter('me', this.mic);
+    this.#meterRaw();
+    this.micDead = null;
     this.#startMeters();
     clearInterval(this.usageTimer);
     this.usageTimer = setInterval(() => { this.#keepIce(); this.#reportUsage().catch(() => {}); }, 60000);
@@ -979,6 +981,7 @@ export class VoiceEngine extends EventTarget {
     for (const s of [this.cam, this.screen, this.screen?.source]) s?.getTracks().forEach((t) => t.stop());
     this.mic = this.cam = this.screen = null;
     for (const key of [...this.meters.keys()]) this.#unmeter(key);
+    this.#unmeterRaw();
     clearInterval(this.meterTimer);
     this.meterTimer = null;
   }
@@ -1281,6 +1284,7 @@ export class VoiceEngine extends EventTarget {
     const old = this.mic;
     this.mic = fresh;
     this.#meter('me', this.mic);
+    this.#meterRaw();
     const track = fresh.getAudioTracks()[0];
     // First mic of a listen-only call goes out muted, even if it lands while #join still waits for
     // the server (before it sets muted): the user unmutes on purpose.
@@ -2729,9 +2733,16 @@ export class VoiceEngine extends EventTarget {
     const out = [];
     for (const x of this.audioPaths()) {
       if (!x.pc || !x.track) { out.push({ userId: x.userId, via: x.via, packets: null }); continue; }
-      let n = null;
-      (await x.pc.getStats(x.track).catch(() => null))?.forEach((s) => { if (s.type === 'inbound-rtp' && s.kind === 'audio') n = Math.max(n ?? 0, s.packetsReceived || 0); });
-      out.push({ userId: x.userId, via: x.via, packets: n, state: x.pc.connectionState });
+      let n = null, conceal = 0, total = 0;
+      (await x.pc.getStats(x.track).catch(() => null))?.forEach((s) => {
+        if (s.type !== 'inbound-rtp' || s.kind !== 'audio') return;
+        n = Math.max(n ?? 0, s.packetsReceived || 0);
+        // Samples the decoder had to invent (lost/late packets), minus the ones in silence: the
+        // robotic sound. app.js turns it into a rate over a window ("voice-bad" report).
+        conceal += Math.max(0, (s.concealedSamples || 0) - (s.silentConcealedSamples || 0));
+        total += s.totalSamplesReceived || 0;
+      });
+      out.push({ userId: x.userId, via: x.via, packets: n, state: x.pc.connectionState, conceal, total });
     }
     return out;
   }
@@ -2789,7 +2800,51 @@ export class VoiceEngine extends EventTarget {
         if (now !== this.speaking.has(key)) { now ? this.speaking.add(key) : this.speaking.delete(key); changed = true; }
       }
       if (changed) this.#emit('speaking');
+      this.#checkMicDead();
     }, 90);
+  }
+
+  // "Mic dead": the device hears a voice but what we send never lights the ring (the processed
+  // chain went silent; seen once on the first call after updating to 0.2.31, leaving and joining
+  // fixed it). Within a 30 s window: >= 4 s of raw voice (louder than -26 dBFS) with the mic open
+  // and not one lit tick -> 'micdead', once per call. The raw meter only exists when a processing
+  // chain sits between the device and the call.
+  #meterRaw() {
+    this.#unmeterRaw();
+    this.micDead = null; // a new mic starts a fresh window
+    const raw = this.mic?.rawTrack;
+    // Chromium's fake device (tests) is a beep the denoiser removes: it would always look "dead".
+    if (!raw || this.mic.getAudioTracks()[0] === raw || /^Fake /.test(this.micLabel || '')) return;
+    try {
+      this.ctx ||= new AudioContext();
+      const src = this.ctx.createMediaStreamSource(new MediaStream([raw]));
+      const analyser = this.ctx.createAnalyser();
+      analyser.fftSize = 4096;
+      src.connect(analyser);
+      this.rawMeter = { src, analyser, buf: new Uint8Array(analyser.fftSize) };
+    } catch {}
+  }
+  #unmeterRaw() {
+    try { this.rawMeter?.src.disconnect(); } catch {}
+    this.rawMeter = null;
+  }
+  #checkMicDead() {
+    const m = this.rawMeter;
+    if (!m || this.micDeadSent === this.callGen) return;
+    const now = Date.now();
+    if (!this.micDead || now - this.micDead.start > 30000) this.micDead = { start: now, voiceMs: 0, lit: false };
+    const w = this.micDead;
+    if (this.speaking.has('me')) { w.lit = true; return; }
+    if (w.lit || !this.#micOpen()) return;
+    m.analyser.getByteTimeDomainData(m.buf);
+    let sum = 0;
+    for (let i = 0; i < m.buf.length; i++) { const v = (m.buf[i] - 128) / 128; sum += v * v; }
+    const rms = Math.sqrt(sum / m.buf.length);
+    if (rms > 0.05) w.voiceMs += 90;
+    if (w.voiceMs >= 4000) {
+      this.micDeadSent = this.callGen;
+      this.#emit('micdead', { rawDb: Math.round(20 * Math.log10(rms)), denoiser: this.denoiserKind, ctx: this.procCtx?.state });
+    }
   }
 
   // ---------- live stats (shown on screen-share tiles) ----------

@@ -2757,6 +2757,42 @@ async function reportProblem() {
 }
 engine.addEventListener('sfufail', (e) => sendCallReport('sfu-fallback', { reason: e.detail?.reason }));
 engine.addEventListener('linkfail', (e) => sendCallReport('link-fail', { uid: e.detail?.userId, state: e.detail?.state, rebuild: e.detail?.rebuild }));
+// My mic hears a voice but what goes out never lights the ring (engine #checkMicDead).
+// The engine says it once per call: a report that can't go right now (another one going out, the
+// 2 min gap) is retried a few times instead of lost.
+engine.addEventListener('micdead', (e) => {
+  const d = e.detail || {}, info = { reason: `raw ${d.rawDb} dB, ${d.denoiser || '?'}, ctx ${d.ctx || '?'}` };
+  const room = engine.roomId;
+  const attempt = async (left) => {
+    if (engine.roomId !== room) return;
+    const r = await sendCallReport('mic-dead', info);
+    if (!r.ok && (r.why === 'busy' || r.why === 'soon') && left > 0) setTimeout(() => attempt(left - 1), 30_000);
+  };
+  attempt(4);
+});
+// "Voice bad": a friend's voice arrives but the decoder had to invent more than 8% of it over the
+// last ~20 s (lost/late packets: the robotic sound). Once per friend per 5 min.
+const VOICE_BAD = { windowMs: 20000, pct: 8, gapMs: 300000 };
+function checkVoiceBad(u, x, now) {
+  if (x.total == null || x.conceal == null) return;
+  // Another path (SFU <-> direct link) is another receiver: its counters can't be compared.
+  if (u.via !== x.via) { u.via = x.via; u.hist = null; }
+  (u.hist ||= []).push({ t: now, c: x.conceal, n: x.total });
+  while (u.hist.length > 2 && now - u.hist[1].t >= VOICE_BAD.windowMs) u.hist.shift();
+  const old = u.hist[0];
+  // Counters went back (the voice moved between SFU and direct link): start the window over.
+  if (x.total < old.n || x.conceal < old.c) { u.hist = [u.hist[u.hist.length - 1]]; return; }
+  if (now - old.t < VOICE_BAD.windowMs || x.total === old.n) return;
+  const pct = ((x.conceal - old.c) * 100) / (x.total - old.n);
+  if (pct > VOICE_BAD.pct && !u.badPending && now - (u.badAt || 0) > VOICE_BAD.gapMs) {
+    // The 5 min quiet only starts once a report really went out: a refused one ('busy', the 2 min
+    // gap) is tried again on a later poll while the voice is still bad.
+    u.badPending = true;
+    sendCallReport('voice-bad', { uid: x.userId, via: x.via, state: x.state, reason: `${Math.round(pct)}% inventado em 20 s` })
+      .then((r) => { if (r.ok || r.why === 'day') u.badAt = Date.now(); }, () => {})
+      .finally(() => { u.badPending = false; });
+  }
+}
 // "Unheard": a friend in the room with the mic on (not muted by themselves or a moderator) whose
 // voice packets stopped arriving for 8 s on the path that plays them. Once per silence per friend;
 // friends who joined less than 15 s ago (links still coming up) are left alone.
@@ -2769,7 +2805,8 @@ setInterval(async () => {
     const p = room.find((q) => q.userId === x.userId && q.socketId !== net.id);
     let u = heardBy.get(x.userId);
     if (!u) { heardBy.set(x.userId, (u = { packets: null, since: now, done: false, seen: now })); }
-    if (!p || p.muted || p.serverMuted || x.packets == null || now - u.seen < 15000) { u.packets = x.packets; u.since = now; continue; }
+    if (!p || p.muted || p.serverMuted || x.packets == null || now - u.seen < 15000) { u.packets = x.packets; u.since = now; u.hist = null; continue; }
+    checkVoiceBad(u, x, now);
     if (x.packets !== u.packets) { u.packets = x.packets; u.since = now; u.done = false; continue; }
     if (!u.done && now - u.since >= 8000) { u.done = true; sendCallReport('unheard', { uid: x.userId, via: x.via, state: x.state }); }
   }

@@ -273,6 +273,7 @@
     const TRIG = {
       manual: ['Reportado', 't-info', 'flag'], unheard: ['Sem áudio', 't-crit', 'mic'], 'live-freeze': ['Live travou', 't-warn', 'screen'],
       'sfu-fallback': ['Servidor caiu', 't-warn', 'swap'], 'link-fail': ['Conexão caiu', 't-crit', 'plug'],
+      'mic-dead': ['Mic mudo', 't-crit', 'mic'], 'voice-bad': ['Voz picotando', 't-warn', 'mic'],
     };
     const TICON = {
       flag: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 22V4"/><path d="M5 4h12l-2.5 4.5L17 13H5"/></svg>',
@@ -299,6 +300,8 @@
       if (r.trigger === 'unheard') { const s = pick('audio', 'mic', why.uid); main = join(`áudio parou de chegar d${name(why.uid) ? 'e ' + name(why.uid) : 'e alguém'}`, loss(s), rtt(s), path(s?.pair, s?.via || why.via)); }
       else if (r.trigger === 'live-freeze') { const s = pick('video', 'live', why.uid); main = join(`live de ${name(why.uid) || 'alguém'} travou`, s?.fps != null ? `${fmt(s.fps)} fps` : '', loss(s), path(s?.pair, s?.via)); }
       else if (r.trigger === 'sfu-fallback') main = join(`servidor de voz falhou${why.reason ? ` (${why.reason})` : ''}, call voltou pro direto`);
+      else if (r.trigger === 'mic-dead') main = join('o mic ouvia voz mas nada saía pra call', why.reason || '', d.micAgc ? `ganho ${fmt(d.micAgc.gainDb)} dB, fala ${d.micAgc.speechDb != null ? fmt(d.micAgc.speechDb) + ' dB' : '—'}` : '');
+      else if (r.trigger === 'voice-bad') { const s = pick('audio', 'mic', why.uid); main = join(`voz de ${name(why.uid) || 'alguém'} picotando`, why.reason || '', loss(s), rtt(s), path(s?.pair, s?.via || why.via)); }
       else if (r.trigger === 'link-fail') { const p = peers.find((x) => x.uid === why.uid); main = join(`conexão com ${name(why.uid) || 'alguém'} caiu${why.state ? ` (${why.state})` : ''}`, p?.pair ? path(p.pair, p.via) : ''); }
       else { const s = pick('audio', null, null); main = join('reportou problema', s && s.lossPct ? `pior áudio: ${name(s.uid) || 'alguém'}, ${loss(s)}` : '', rtt(s)); }
       return `${who}: ${main}`;

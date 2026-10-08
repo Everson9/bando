@@ -265,6 +265,11 @@ const until = async (fn, ms = 8000, step = 100) => { const t0 = Date.now(); whil
   ok(!r.ok, 'motivo desconhecido: recusado');
   r = await B.net.request('call:report', { trigger: 'live-freeze', data: { v: 1, mode: 'sfu', n: 3, why: { uid: C.me.id } } });
   ok(r.ok, 'relatório de outra conta passa (o limite é por conta)');
+  r = await C.net.request('call:report', { trigger: 'mic-dead', data: { v: 1, micAgc: { gainDb: 6, speechDb: null, floorDb: -70, speechPct: 0 }, why: { reason: 'raw -20 dB, dfn, ctx running' } } });
+  ok(r.ok, 'motivo novo mic-dead (0.2.33) é aceito', JSON.stringify(r));
+  await new Promise((res) => setTimeout(res, 10_500)); // one report per account every 10 s
+  r = await C.net.request('call:report', { trigger: 'voice-bad', data: { v: 1, why: { uid: A.me.id, via: 'p2p', reason: '12% inventado em 20 s' } } });
+  ok(r.ok, 'motivo novo voice-bad (0.2.33) é aceito', JSON.stringify(r));
 
   let list = await admin('reports', { limit: 10 });
   const mine = list.reports?.find((x) => x.id === firstId);
@@ -293,11 +298,11 @@ const until = async (fn, ms = 8000, step = 100) => { const t0 = Date.now(); whil
   r = await admin('cron');
   ok(r.ok, 'op cron (hora em hora) roda sem token e apaga relatórios vencidos', JSON.stringify(r).slice(0, 120));
   list = await admin('reports', { limit: 50 });
-  ok(list.ok && !list.reports.some((x) => x.id === firstId) && list.reports.length === 1, 'relatório com mais de 30 dias foi apagado sozinho', `${list.reports?.length} sobrou`);
+  ok(list.ok && !list.reports.some((x) => x.id === firstId) && list.reports.length === 3, 'relatório com mais de 30 dias foi apagado sozinho (sobram o de B e os 2 de C)', `${list.reports?.length} sobrou`);
   // Account deletion takes its reports along.
   await admin('delete', { ids: [B.me.id] });
   list = await admin('reports', { limit: 50 });
-  ok(list.ok && list.reports.length === 0, 'excluir a conta apaga os relatórios dela', `${list.reports?.length}`);
+  ok(list.ok && list.reports.length === 2 && list.reports.every((x) => x.user.id === C.me.id), 'excluir a conta apaga os relatórios dela (só os 2 de C ficam)', `${list.reports?.length}`);
   const st = await admin('stats');
   ok(st.ok && st.brake?.level && typeof st.reports === 'number', 'stats do painel traz o freio e a contagem de relatórios', JSON.stringify({ level: st.brake?.level, reports: st.reports }));
 
