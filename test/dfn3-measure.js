@@ -63,7 +63,7 @@ makeWav(WAV);
 
 app.commandLine.appendSwitch('use-fake-device-for-media-stream');
 app.commandLine.appendSwitch('use-fake-ui-for-media-stream');
-app.commandLine.appendSwitch('use-file-for-fake-audio-capture', WAV);
+if (process.env.BEEP !== '1') app.commandLine.appendSwitch('use-file-for-fake-audio-capture', WAV); // BEEP=1: Chromium's own fake beep
 app.commandLine.appendSwitch('mute-audio');
 require('../app/switches').apply(app);
 

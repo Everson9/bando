@@ -115,7 +115,8 @@ async function main() {
   const betoId = await js(beto, `return window.__bando.S.me.id`);
   const room = g.channels.find((c) => c.type === 'voice').id;
   // The app's own joinVoice (resets the moderator flags, renders the user panel).
-  for (const w of W) { await js(w, `await window.__bandoJoinVoice(${JSON.stringify(room)}); return 1`); await wait(1500); }
+  // No AI denoise: DeepFilterNet3 scrubs the fake device's beep (not speech); the energy checks need it.
+  for (const w of W) { await js(w, `window.__bando.engine.settings.noise = 'off'; await window.__bandoJoinVoice(${JSON.stringify(room)}); return 1`); await wait(1500); }
   for (let i = 0; i < 40; i++) { const s = await js(ana, FROM_BETO); if (s.links === 1 && s.conn === 'connected') break; await wait(500); }
   // Count setMuted(false) on Beto's engine: proves who opened the mic (app path, not the test).
   await js(beto, `const e = window.__bando.engine; const orig = e.setMuted.bind(e); window.__simUnmute = 0; e.setMuted = (v) => { if (!v) window.__simUnmute++; return orig(v); }; return 1`);
