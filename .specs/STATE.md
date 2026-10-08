@@ -1,5 +1,22 @@
 # STATE
 
+## 0.2.31 PUBLISHED (Win + Mac, 2026-10-08 ~14h06, 2 online notified)
+- 0.2.29 and 0.2.30 were built and never published; 0.2.31 carries everything.
+- **Mic (follow-up to 0.2.28):**
+  - AGC noise floor by minimum statistics (the quietest block of the last ~3 s; before, it crept up during speech and a quiet mic never got gain in a long monologue);
+  - gain capped so floor + gain ≤ -62 dBFS (hiss in the pauses stays under the gate). A floor above -56 still goes over the gate, since the AGC cuts at most -6 dB;
+  - speaking ring with an 85 ms window (512 samples missed syllables).
+- **"Reportar problema" now carries:**
+  - `micAgc` (gainDb / speechDb / floorDb / speechPct of whoever sends it);
+  - `level` (dBFS) for each inbound audio stream.
+  - Next step: when a friend sounds "quiet", that friend reports WHILE TALKING and the listener reports too. Read it in the panel.
+- **Windows update:**
+  - the card now goes through wscript (no console flash), not TopMost, bottom-right; fallback to cmd start if WSH is missing or blocked;
+  - `scripts/patch-nsis.js` (postinstall) takes the SHChangeNotify out of updates (the desktop was flashing and the icon went blank). Confirmed in the CI log: patched + NSIS compiled.
+  - **Takes effect only on the NEXT update after 0.2.31** (the old version launches the card; the old uninstaller does the uninstall's refresh, so that part waits two updates).
+- **Codex r5 + r6:** all findings fixed or explained (`.claude/codex-review/r5|r6`).
+- **Not tested:** a real update on the owner's PC (rule: don't open the packaged build). The update to 0.2.32 is the proof.
+
 ## 0.2.28 PUBLISHED (Win + Mac) (2026-10-08 ~13h04, 2 people online notified)
 - **0.2.27 was too quiet:** with the browser AGC off, the compressor only gave ~+8.6 dB. Friends had to shout to be heard and to light the speaking ring.
 - **Fix (9190a8b):** `app/renderer/agcWorklet.js` replaces the compressor. It's a speech-keyed AGC:
