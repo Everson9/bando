@@ -54,24 +54,38 @@ function startNativeAudio({ pid = process.pid, owner = null, lib = load() } = {}
   if (!lib) throw new Error('native audio addon unavailable' + (loadError ? `: ${loadError.message}` : ''));
   const { port1, port2 } = new MessageChannelMain();
   let stopped = false;
-  let cap = null, startedAt = 0, gen = 0;
+  let cap = null, gen = 0;
   let restarting = false, again = false;
   const entry = { stop: null, restart: null, chunks: 0, bytes: 0, restarts: 0 };
-  // The addon only stops a capture that already started (stop() between start() and the MF work
-  // item that starts the client would be ignored and leave it running): give it a moment.
-  const settle = () => Math.max(0, startedAt + 300 - Date.now());
-  const halt = (c) => { try { c?.stop(); } catch (e) { console.warn('native audio: stop failed:', e.message); } };
+  // The addon only stops a capture that already started: stop() while it is still 'Starting' fails
+  // with E_NOT_VALID_STATE AND drops the addon's handle (LoopbackCaptureWrap::Stop resets it before
+  // checking), so that capture runs until Bando quits with nothing able to stop it. Each capture is
+  // stopped only once it proved it runs (first chunk) or after READY_MS (a silent PC sends no chunks;
+  // after sleep/wake the start step can take well over the old fixed 300 ms).
+  const READY_MS = 1500;
+  const settleOf = (c) => (!c || c.ready ? 0 : Math.max(0, c.at + READY_MS - Date.now()));
+  // Restarts only space themselves out (300 ms after the last start): the old capture's stop waits on
+  // its own readiness in halt().
+  const settle = () => Math.max(0, (cap?.at || 0) + 300 - Date.now());
+  const halt = (c) => {
+    if (!c) return;
+    const wait = settleOf(c);
+    if (wait) { setTimeout(() => halt(c), wait); return; }
+    try { c.stop(); } catch (e) { console.warn('native audio: stop failed:', e.message); }
+  };
   const begin = () => {
     const c = new lib.LoopbackCapture();
     const g = ++gen;
     // false = PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE. Throws when activation fails.
+    c.at = Date.now(); c.ready = false;
     c.start(pid, false, (buf) => {
+      c.ready = true;
       if (stopped || g !== gen) return;
       entry.chunks++; entry.bytes += buf.length;
       // A view over a bigger (pooled) ArrayBuffer would clone all of it: send exactly the chunk.
       port1.postMessage(buf.byteOffset === 0 && buf.buffer.byteLength === buf.length ? buf : Uint8Array.prototype.slice.call(buf));
     });
-    cap = c; startedAt = Date.now();
+    cap = c;
   };
   const stop = () => {
     if (stopped) return;
@@ -81,9 +95,7 @@ function startNativeAudio({ pid = process.pid, owner = null, lib = load() } = {}
     try { port1.close(); } catch {}
     if (owner && !owner.isDestroyed()) { owner.off('destroyed', stop); owner.off('render-process-gone', stop); }
     const c = cap; cap = null;
-    const wait = settle();
-    if (!c) return;
-    if (wait) setTimeout(() => halt(c), wait); else halt(c);
+    halt(c);
   };
   // One restart at a time; a request during one runs once more after it. Resolves true/false.
   const restart = () => new Promise((resolve) => {
