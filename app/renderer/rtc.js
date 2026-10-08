@@ -645,18 +645,25 @@ export class VoiceEngine extends EventTarget {
           this.#emit('denoiser', { kind: 'rnnoise', why: 'slow' });
         };
         nodes.push(await this.#denoiser(ctx, s.noise === 'rnnoise' || this.dfnSlow ? 'rnnoise' : 'dfn', swap));
-        // Level control after the denoiser (replaces the browser AGC turned off above): lifts quiet
-        // speech by up to ~8 dB and evens out loud bursts; silence stays silence.
-        const comp = ctx.createDynamicsCompressor();
-        comp.threshold.value = -28; comp.knee.value = 12; comp.ratio.value = 3.5;
-        comp.attack.value = 0.005; comp.release.value = 0.25;
-        const makeup = ctx.createGain();
-        makeup.gain.value = 2.2;
-        nodes.push(comp, makeup);
       }
+      // Gate right after the denoiser, on the real level (before any gain lifts the leftover hiss).
       if (s.gate) {
         this.gateNode = new NoiseGateWorkletNode(ctx, { openThreshold: s.gateDb, closeThreshold: s.gateDb - 6, holdMs: 220, maxChannels: 1 });
         nodes.push(this.gateNode);
+      }
+      if (ai) {
+        // Level control (replaces the browser AGC turned off above). No extra gain node: Chromium's
+        // compressor already applies its own makeup gain (~0.6 x the full-scale reduction, here
+        // ~+8.6 dB). 0.2.26 stacked +6.8 dB on top of that (~+16 dB total): peaks clipped and the
+        // denoiser's leftover hiss came up — the "robotic" voice of the first SFU call.
+        const comp = ctx.createDynamicsCompressor();
+        comp.threshold.value = -24; comp.knee.value = 10; comp.ratio.value = 2.5;
+        comp.attack.value = 0.005; comp.release.value = 0.25;
+        // Brick-wall limiter so nothing ever reaches 0 dBFS.
+        const lim = ctx.createDynamicsCompressor();
+        lim.threshold.value = -3; lim.knee.value = 0; lim.ratio.value = 20;
+        lim.attack.value = 0.001; lim.release.value = 0.05;
+        nodes.push(comp, lim);
       }
       // The worklets only fill channel 0. Copy it to both sides, otherwise friends hear us only
       // in the left ear (Opus is negotiated stereo for screen-share audio).
