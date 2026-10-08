@@ -477,7 +477,7 @@ export function targetMode(room) {
 }
 // Opus fmtp for the mic pushed to the SFU (merged into Cloudflare's answer, see #doEnsureMine).
 // 96 kbps = what the SFU mic already aimed at before the munge (measured); FEC kept explicit.
-export const SFU_MIC_OPUS = { maxaveragebitrate: 96000, useinbandfec: 1, usedtx: 0 };
+export const SFU_MIC_OPUS = { maxaveragebitrate: 64000, useinbandfec: 1, usedtx: 0 }; // 64k: see #tune (voice)
 // Timers (ms). Starting values, tune from test/sfu-3mais.js logs. Tests may override engine.sfuCfg.
 export const SFU_CFG = {
   toSfu: 1500, toP2p: 10000, norc: 3000, deadline: 12000, silence: 6000, offerWait: 3000,
@@ -2049,7 +2049,9 @@ export class VoiceEngine extends EventTarget {
           // PC at its limit during an auto live: the camera gives way first (see #autoLiveStep).
           if (this.camLight) { enc.maxBitrate = Math.min(enc.maxBitrate, 700_000); enc.scaleResolutionDownBy = Math.max(enc.scaleResolutionDownBy || 1, 2); enc.maxFramerate = 15; }
         } else if (sender.track.kind === 'audio') {
-          enc.maxBitrate = kind === 'screen' ? 160_000 : 96_000;
+          // Voice: 64 kbps is transparent for speech; 96 put a third more on uplinks that already
+          // choke on Wi-Fi (the live's PC sound keeps 160).
+          enc.maxBitrate = kind === 'screen' ? 160_000 : 64_000;
           enc.priority = enc.networkPriority = 'high';
         }
         await sender.setParameters(params);
@@ -2725,6 +2727,7 @@ export class VoiceEngine extends EventTarget {
       watching: this.watchSet.size, micAgc, denoiser: this.denoiserKind,
       heard: this.#heardLevels(),
       leak: this.#leakLevels(),
+      voiceBuf: this.voiceBuf?.size ? Object.fromEntries([...this.voiceBuf].map(([k, v]) => [String(k).slice(0, 40), v])) : undefined,
       peers: list.map((c, i) => statsSummary(c, a[i], b[i], label)),
     });
   }
@@ -2784,6 +2787,20 @@ export class VoiceEngine extends EventTarget {
       if (by.get(pair.localCandidateId)?.candidateType === 'relay' || by.get(pair.remoteCandidateId)?.candidateType === 'relay') relay = true;
     }
     return rtt == null ? null : { rtt, relay };
+  }
+
+  // Extra jitter buffer (ms) for a friend's voice, on whichever path plays it now. A friend on a shaky
+  // Wi-Fi sends packets late or in bursts: a deeper buffer here turns those gaps into a little delay
+  // instead of cut syllables. 0 = Chromium's own adaptive default. Called every few seconds by app.js
+  // (also re-applies it after the voice moves between the SFU and a direct link).
+  setVoiceBuffer(userId, ms) {
+    (this.voiceBuf ||= new Map());
+    if (ms > 0) this.voiceBuf.set(userId, ms); else this.voiceBuf.delete(userId);
+    for (const x of this.audioPaths()) {
+      if (x.userId !== userId || !x.pc || !x.track) continue;
+      const r = x.pc.getReceivers().find((rc) => rc.track === x.track);
+      if (r && 'jitterBufferTarget' in r && r.jitterBufferTarget !== (ms > 0 ? ms : null)) { try { r.jitterBufferTarget = ms > 0 ? ms : null; } catch {} }
+    }
   }
 
   // Inbound audio packet counters per friend on whichever path plays them (app.js "unheard" check).

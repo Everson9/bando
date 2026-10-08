@@ -63,7 +63,7 @@ const MIC_UP = `const e = window.__bando.engine; const m = e.sfuMine?.mic; if (!
   const fm = (s) => (s?.match(/a=fmtp:\\d+ (.*)/) || [])[1] || null;
   const live = secs.filter((s) => s.startsWith('audio') && !s.includes('a=mid:' + m.mid + '\\r\\n')).map(fm);
   return { kbps: Math.round((b1 - b0) * 8 / 5000), target, fmtp: fm(secs.find((s) => s.includes('a=mid:' + m.mid + '\\r\\n'))), otherAudio: live, maxBitrate: m.sender.getParameters().encodings?.[0]?.maxBitrate };`;
-const micUpOk = (r) => !!r && r.kbps >= 35 && r.kbps <= 105 && r.maxBitrate === 96000 && (r.target == null || r.target <= 96000) && /maxaveragebitrate=96000/.test(r.fmtp || '') && /useinbandfec=1/.test(r.fmtp || '') && r.otherAudio.every((f) => !/maxaveragebitrate=96000/.test(f || ''));
+const micUpOk = (r) => !!r && r.kbps >= 25 && r.kbps <= 72 && r.maxBitrate === 64000 && (r.target == null || r.target <= 64000) && /maxaveragebitrate=64000/.test(r.fmtp || '') && /useinbandfec=1/.test(r.fmtp || '') && r.otherAudio.every((f) => !/maxaveragebitrate=64000/.test(f || ''));
 const STATE = `const e = window.__bando.engine; return { mode: e.mode, phase: e.sfuPhase, peers: e.peers.size, mine: !!e.sfuMine, mic: !!e.sfuMine?.mic, sfuPeers: e.sfuPeers.size, cap: e.sfuCap, failed: !!e.sfuFailed, codec: e.screenCodec || null, scr: !!e.sfuMine?.scr, live: !!e.screen };`;
 let W = [], NAMES = ['Ana', 'Beto', 'Caio'];
 

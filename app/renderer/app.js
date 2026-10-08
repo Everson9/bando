@@ -2821,6 +2821,20 @@ function checkVoiceBad(u, x, now) {
       .finally(() => { u.badPending = false; });
   }
 }
+// Adaptive buffer per friend: over the last poll (4 s) more than 3% of their voice concealed -> 50 ms
+// more buffer here (up to 150 ms); a calm minute (under 0.5%) -> 50 ms less. Cuts from a shaky Wi-Fi
+// become a little delay instead (engine.setVoiceBuffer).
+function tuneVoiceBuffer(u, x, now) {
+  const prev = u.bufPrev;
+  u.bufPrev = { c: x.conceal, n: x.total, via: x.via };
+  if (!prev || prev.via !== x.via || x.total == null || x.total <= prev.n || x.conceal < prev.c) { engine.setVoiceBuffer(x.userId, u.buf || 0); return; }
+  const pct = ((x.conceal - prev.c) * 100) / (x.total - prev.n);
+  if (pct > 3) { u.buf = Math.min(150, (u.buf || 0) + 50); u.calmAt = now; }
+  else if (pct >= 0.5) u.calmAt = now;
+  else if (u.buf && now - (u.calmAt || now) >= 60_000) { u.buf = Math.max(0, u.buf - 50); u.calmAt = now; }
+  engine.setVoiceBuffer(x.userId, u.buf || 0);
+}
+
 // "Unheard": a friend in the room with the mic on (not muted by themselves or a moderator) whose
 // voice packets stopped arriving for 8 s on the path that plays them. Once per silence per friend;
 // friends who joined less than 15 s ago (links still coming up) are left alone.
@@ -2835,6 +2849,7 @@ setInterval(async () => {
     if (!u) { heardBy.set(x.userId, (u = { packets: null, since: now, done: false, seen: now })); }
     if (!p || p.muted || p.serverMuted || x.packets == null || now - u.seen < 15000) { u.packets = x.packets; u.since = now; u.hist = null; continue; }
     checkVoiceBad(u, x, now);
+    tuneVoiceBuffer(u, x, now);
     if (x.packets !== u.packets) { u.packets = x.packets; u.since = now; u.done = false; continue; }
     if (!u.done && now - u.since >= 8000) { u.done = true; sendCallReport('unheard', { uid: x.userId, via: x.via, state: x.state }); }
   }
