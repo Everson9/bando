@@ -2749,6 +2749,25 @@ export class VoiceEngine extends EventTarget {
     });
   }
 
+  // The voice's real round trip (ms): the worst selected ICE pair among the paths that play a voice
+  // (direct links, or our SFU pull), and whether one goes through a relay. null = nothing measured.
+  async voiceRtt() {
+    let rtt = null, relay = false;
+    const pcs = new Set(this.audioPaths().map((x) => x.pc).filter(Boolean));
+    for (const pc of pcs) {
+      const st = await pc.getStats().catch(() => null);
+      if (!st) continue;
+      const by = new Map(); st.forEach((s) => by.set(s.id, s));
+      let pair = null;
+      st.forEach((s) => { if (s.type === 'transport' && s.selectedCandidatePairId) pair = by.get(s.selectedCandidatePairId) || pair; });
+      if (!pair || typeof pair.currentRoundTripTime !== 'number') continue;
+      const ms = Math.round(pair.currentRoundTripTime * 1000);
+      if (rtt == null || ms > rtt) rtt = ms;
+      if (by.get(pair.localCandidateId)?.candidateType === 'relay' || by.get(pair.remoteCandidateId)?.candidateType === 'relay') relay = true;
+    }
+    return rtt == null ? null : { rtt, relay };
+  }
+
   // Inbound audio packet counters per friend on whichever path plays them (app.js "unheard" check).
   async audioIn() {
     const out = [];

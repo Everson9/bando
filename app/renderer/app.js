@@ -963,12 +963,17 @@ engine.addEventListener('device', (e) => {
 // (no hibernation) and eat the free-tier request quota for nothing.
 let pinging = false; // one ping at a time: a stalled link must not pile them up
 setInterval(async () => {
+  if (!engine.roomId) S.voiceRtt = null; // the next call starts without the last one's number
   if (pinging || !net.connected || !S.me || !engine.roomId) return;
   pinging = true;
   try {
     const t0 = performance.now();
     const r = await net.request('ping');
-    if (r.ok) { S.ping = Math.round(performance.now() - t0); if (engine.roomId) mark('voicepanel'); }
+    if (r.ok) S.ping = Math.round(performance.now() - t0);
+    // What people feel is the voice's own round trip (straight between PCs, or to the nearest SFU),
+    // not the message server's (in the US, ~160 ms at best): show that one, the server's in the tooltip.
+    S.voiceRtt = await engine.voiceRtt().catch(() => null);
+    if (engine.roomId) mark('voicepanel');
   } finally { pinging = false; }
 }, 5000);
 
@@ -1155,7 +1160,7 @@ function renderVoicePanel() {
   el.innerHTML = `
     <div class="vp-top">
       <div style="min-width:0">
-        <div class="vp-status" data-vpstatus title="Problema na call? Clique pra mandar um relatório">Voz conectada ${S.ping != null ? `<small>${S.ping} ms</small>` : ''}</div>
+        <div class="vp-status" data-vpstatus title="Problema na call? Clique pra mandar um relatório">Voz conectada ${S.voiceRtt ? `<small title="Atraso da voz${S.voiceRtt.relay ? ' (via relay)' : ''}${S.ping != null ? ` · servidor de mensagens: ${S.ping} ms` : ''}">${S.voiceRtt.rtt} ms</small>` : S.ping != null ? `<small title="Servidor de mensagens">${S.ping} ms</small>` : ''}</div>
         <div class="vp-room" data-goto>${esc(r.title)} / ${esc(r.sub)}</div>
       </div>
       ${guildOfChannel(engine.roomId) ? `<button class="icon-btn" data-summon title="Chamar a galera: avisa quem está online e fora da call">${icon('bell')}</button>` : ''}
