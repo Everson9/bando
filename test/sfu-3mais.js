@@ -53,14 +53,17 @@ const PATHS = `const e = window.__bando.engine, S = window.__bando.S; const out 
   return out;`;
 // The mic as it goes up to the SFU: payload kbps over 5 s (fake mic = constant beep, so always
 // "talking"), the opus fmtp of its m-section in Cloudflare's answer, and the sender's maxBitrate.
+// Measured 2026-10-07 on the beep: 64 kbps target -> ~48 kbps payload (Opus VBR spends less on a
+// pure tone); before (no fmtp bitrate, maxBitrate 96k) -> ~70 kbps, FEC already in Cloudflare's answer.
 const MIC_UP = `const e = window.__bando.engine; const m = e.sfuMine?.mic; if (!m) return null;
-  const get = async () => { let b = 0; (await m.sender.getStats()).forEach((x) => { if (x.type === 'outbound-rtp') b = x.bytesSent; }); return b; };
+  let target = null;
+  const get = async () => { let b = 0; (await m.sender.getStats()).forEach((x) => { if (x.type === 'outbound-rtp') { b = x.bytesSent; target = x.targetBitrate ?? null; } }); return b; };
   const b0 = await get(); await new Promise((r) => setTimeout(r, 5000)); const b1 = await get();
   const secs = (e.sfuPub?.pc?.remoteDescription?.sdp || '').split('\\r\\nm=');
   const fm = (s) => (s?.match(/a=fmtp:\\d+ (.*)/) || [])[1] || null;
   const live = secs.filter((s) => s.startsWith('audio') && !s.includes('a=mid:' + m.mid + '\\r\\n')).map(fm);
-  return { kbps: Math.round((b1 - b0) * 8 / 5000), fmtp: fm(secs.find((s) => s.includes('a=mid:' + m.mid + '\\r\\n'))), otherAudio: live, maxBitrate: m.sender.getParameters().encodings?.[0]?.maxBitrate };`;
-const micUpOk = (r) => !!r && r.kbps >= 50 && r.kbps <= 80 && /maxaveragebitrate=64000/.test(r.fmtp || '') && /useinbandfec=1/.test(r.fmtp || '') && r.otherAudio.every((f) => !/maxaveragebitrate=64000/.test(f || ''));
+  return { kbps: Math.round((b1 - b0) * 8 / 5000), target, fmtp: fm(secs.find((s) => s.includes('a=mid:' + m.mid + '\\r\\n'))), otherAudio: live, maxBitrate: m.sender.getParameters().encodings?.[0]?.maxBitrate };`;
+const micUpOk = (r) => !!r && r.kbps >= 35 && r.kbps <= 72 && r.maxBitrate === 64000 && (r.target == null || r.target <= 64000) && /maxaveragebitrate=64000/.test(r.fmtp || '') && /useinbandfec=1/.test(r.fmtp || '') && r.otherAudio.every((f) => !/maxaveragebitrate=64000/.test(f || ''));
 const STATE = `const e = window.__bando.engine; return { mode: e.mode, phase: e.sfuPhase, peers: e.peers.size, mine: !!e.sfuMine, mic: !!e.sfuMine?.mic, sfuPeers: e.sfuPeers.size, cap: e.sfuCap, failed: !!e.sfuFailed, codec: e.screenCodec || null, scr: !!e.sfuMine?.scr, live: !!e.screen };`;
 let W = [], NAMES = ['Ana', 'Beto', 'Caio'];
 
