@@ -2712,10 +2712,15 @@ export class VoiceEngine extends EventTarget {
   micStats() {
     const n = this.mic?.agc;
     if (!n) return Promise.resolve(undefined);
+    // Each read carries its own id: two reads at once never take each other's answer.
+    const id = (this.micStatsId = (this.micStatsId || 0) + 1);
     return new Promise((res) => {
-      const t = setTimeout(() => { n.port.onmessage = null; res(undefined); }, 300);
-      n.port.onmessage = (e) => { clearTimeout(t); n.port.onmessage = null; res(e.data); };
-      n.port.postMessage(0);
+      const done = (v) => { clearTimeout(t); n.port.removeEventListener('message', on); res(v); };
+      const on = (e) => { if (e.data?.id === id) { const { id: _, ...v } = e.data; done(v); } };
+      const t = setTimeout(() => done(undefined), 300);
+      n.port.addEventListener('message', on);
+      n.port.start();
+      n.port.postMessage(id);
     });
   }
 

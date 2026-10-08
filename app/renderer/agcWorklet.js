@@ -1,7 +1,7 @@
 // Mic level control that replaces the browser AGC on the AI-denoiser path.
 // The browser AGC raises gain in the pauses (a fan got ~11 dB louder, tools/voice-bench run 37694639134).
-// This one only learns from blocks that look like speech (well above the tracked noise floor) and
-// holds its gain in the pauses, so the denoiser's leftover hiss isn't pumped up between words.
+// This one only learns from blocks that look like speech (well above the tracked noise floor), holds
+// its gain in the pauses and never lifts the leftover hiss above NOISE_CEIL_DB.
 // A fixed compressor (0.2.27) gave only ~+8.6 dB: normal speech on a quiet mic stayed around -35 dBFS,
 // friends had to shout to be heard and to light the speaking ring.
 const TARGET_DB = -23;  // block-level speech we aim for (~-20 dBFS RMS out, peaks keep headroom under the -3 dB limiter)
@@ -11,17 +11,24 @@ const UP_DB_S = 6;      // slow up: no pumping on a single loud word
 const DOWN_DB_S = 30;   // fast down: a shout gets tamed quickly (the limiter catches the first peaks)
 const SPEECH_OVER_FLOOR_DB = 10;
 const SPEECH_MIN_DB = -65;
+// Leftover noise in the pauses is never lifted above this: it stays under the noise gate (default
+// -50 open / -56 close) instead of opening it between words. A noisy mic gets less lift, by design.
+const NOISE_CEIL_DB = -62;
+const CHUNK_BLOCKS = 37; // ~100 ms of 128-sample blocks at 48 kHz
 
 class AgcProcessor extends AudioWorkletProcessor {
   constructor() {
     super();
     this.gainDb = 6;       // modest start; settles within a couple of seconds of speech
     this.levelDb = null;   // smoothed speech level (input side)
-    this.floorDb = -70;    // tracked noise floor
+    this.floorDb = -70;    // tracked noise floor (until the first chunks are in)
+    this.mins = new Array(30).fill(-70); this.minAt = 0;
+    this.chunkMin = Infinity; this.chunkN = 0;
     this.g = 10 ** (this.gainDb / 20);
     this.blocks = 0; this.speechBlocks = 0;
     // The call report asks for the numbers (rtc.js micStats): what a "your voice is low" complaint needs.
-    this.port.onmessage = () => this.port.postMessage({
+    this.port.onmessage = (e) => this.port.postMessage({
+      id: e.data,
       gainDb: Math.round(this.gainDb * 10) / 10,
       speechDb: this.levelDb === null ? null : Math.round(this.levelDb * 10) / 10,
       floorDb: Math.round(this.floorDb * 10) / 10,
@@ -38,14 +45,28 @@ class AgcProcessor extends AudioWorkletProcessor {
     for (let i = 0; i < inp.length; i++) e += inp[i] * inp[i];
     const db = 10 * Math.log10(e / inp.length + 1e-12);
     const dt = inp.length / sampleRate;
-    // Noise floor: follows quiet blocks down fast, creeps up slowly (1 dB/s) so speech doesn't drag it.
-    this.floorDb = db < this.floorDb ? this.floorDb + (db - this.floorDb) * 0.2 : Math.min(db, this.floorDb + 1 * dt);
-    const speech = db > SPEECH_MIN_DB && db > this.floorDb + SPEECH_OVER_FLOOR_DB;
+    // Noise floor by minimum statistics: the quietest block of the last ~3 s (30 chunks of ~100 ms).
+    // Real speech has short silences between words, so the floor sits on the noise, not on the speech
+    // troughs, and a fan turning on is learned within ~3 s. Speech is judged against it.
+    if (db < this.chunkMin) this.chunkMin = db;
+    if (++this.chunkN >= CHUNK_BLOCKS) {
+      this.mins[this.minAt] = this.chunkMin; this.minAt = (this.minAt + 1) % this.mins.length;
+      this.chunkMin = Infinity; this.chunkN = 0;
+      this.floorDb = Math.min(...this.mins);
+    }
+    const floor = Math.min(this.floorDb, this.chunkMin);
+    const speech = db > SPEECH_MIN_DB && db > floor + SPEECH_OVER_FLOOR_DB;
     this.blocks++; if (speech) this.speechBlocks++;
+    // Ceiling from the noise floor (digital silence counts as -100): applies in pauses too, so a
+    // rising floor pulls the gain down.
+    const cap = Math.min(MAX_GAIN_DB, NOISE_CEIL_DB - Math.max(floor, -100));
+    let want = null;
     if (speech) {
       // ~0.4 s smoothing of the speech level, in dB.
       this.levelDb = this.levelDb === null ? db : this.levelDb + (db - this.levelDb) * Math.min(1, dt / 0.4);
-      const want = Math.max(MIN_GAIN_DB, Math.min(MAX_GAIN_DB, TARGET_DB - this.levelDb));
+      want = Math.max(MIN_GAIN_DB, Math.min(cap, TARGET_DB - this.levelDb));
+    } else if (this.gainDb > cap) want = Math.max(MIN_GAIN_DB, cap);
+    if (want !== null) {
       const step = (want > this.gainDb ? UP_DB_S : DOWN_DB_S) * dt;
       this.gainDb = want > this.gainDb ? Math.min(want, this.gainDb + step) : Math.max(want, this.gainDb - step);
     }
