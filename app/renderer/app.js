@@ -1056,6 +1056,7 @@ function voiceUsersHTML(roomId) {
 }
 
 function renderSidebar() {
+  if (S.dragMove) return; // a moderator is dragging someone between rooms: redraw on dragend/drop
   const head = $('#sidebar-head'), body = $('#sidebar-body');
   if (S.view.g === 'home') {
     head.innerHTML = `<h2>Conversas</h2>`;
@@ -1092,7 +1093,7 @@ function renderSidebar() {
     const here = engine.roomId === c.id;
     const live = list.some((p) => p.screen);
     const meta = here ? 'você está aqui' : live ? `live rolando · ${list.length}` : list.length ? `${list.length} na sala` : 'vazia · entrar';
-    return `<div class="room ${here ? 'here' : ''} ${live ? 'live' : ''} ${list.length ? '' : 'empty'} ${S.view.c === c.id ? 'on' : ''}">
+    return `<div class="room ${here ? 'here' : ''} ${live ? 'live' : ''} ${list.length ? '' : 'empty'} ${S.view.c === c.id ? 'on' : ''}" data-room="${c.id}">
       <button class="room-head" data-v="${c.id}">${icon('volume')}<span class="name">${esc(c.name)}</span><span class="room-meta">${meta}</span></button>
       ${voiceUsersHTML(c.id)}
     </div>`;
@@ -1112,6 +1113,27 @@ function renderSidebar() {
   });
   $$('[data-addc]', body).forEach((b) => (b.onclick = () => openCreateChannel(g, b.dataset.addc)));
   $$('.vu', body).forEach((el) => (el.oncontextmenu = (e) => { e.preventDefault(); memberMenu(el.dataset.user, e.clientX, e.clientY); }));
+  // Moderators drag someone from one room card onto another (plan mover-call.md). Only people they
+  // outrank are draggable; the sidebar holds its re-renders while a drag is on (see renderSidebar).
+  $$('.room .vu', body).forEach((el) => {
+    const from = el.closest('.room')?.dataset.room;
+    if (!from || !canAct(g, el.dataset.user, 1)) return;
+    el.draggable = true;
+    el.ondragstart = (e) => { S.dragMove = { userId: el.dataset.user, from }; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', el.dataset.user); };
+    el.ondragend = () => { S.dragMove = null; $$('.room.drop-over', body).forEach((r) => r.classList.remove('drop-over')); mark('sidebar'); };
+  });
+  $$('.room', body).forEach((r) => {
+    r.ondragover = (e) => { if (S.dragMove && S.dragMove.from !== r.dataset.room) { e.preventDefault(); r.classList.add('drop-over'); } };
+    r.ondragleave = () => r.classList.remove('drop-over');
+    r.ondrop = (e) => {
+      e.preventDefault();
+      r.classList.remove('drop-over');
+      const m = S.dragMove; S.dragMove = null;
+      const to = g.channels.find((c) => c.id === r.dataset.room);
+      if (m && to && m.from !== to.id) moveToRoom(g, user(m.userId), m.from, to);
+      mark('sidebar');
+    };
+  });
 }
 
 function channelMenu(g, channelId, e) {
@@ -1231,24 +1253,44 @@ function releaseModMute() {
   if (S.modForcedMute && engine.muted) engine.setMuted(false);
   S.modForcedMute = false;
 }
+// Resolves true once in the room (or already there), false if the join failed.
 async function joinVoice(roomId, { quiet } = {}) {
-  if (engine.roomId === roomId) return;
+  if (engine.roomId === roomId) return true;
   if (engine.roomId) stopMusic(); // switching rooms: the old room's radio must not keep playing
   // A moderator mute belongs to the old room; if the new room still has it, voice:update re-sets it.
   releaseModMute();
   S.serverMuted = false;
   try {
     await engine.join(roomId);
-    if (engine.roomId !== roomId) return; // left or kicked while the join reply was on its way
+    if (engine.roomId !== roomId) return false; // left or kicked while the join reply was on its way
     if (!quiet) sound.join();
     loadMusic(roomId);
     S.focusKey = null;
+    return true;
   } catch (e) {
     if (!engine.roomId) stopMusic(); // join failed after leaving the old room
     toast(e.message || 'Não deu pra entrar na call', true);
+    return false;
+  } finally {
+    mark('main', 'sidebar', 'voicepanel', 'rail', 'user');
   }
-  mark('main', 'sidebar', 'voicepanel', 'rail', 'user');
 }
+
+// A moderator moved me to another room of the bando (plan mover-call.md): change rooms the same way a
+// click does, then confirm to the server, which only then tells the moderator "movido". A newer move
+// that arrives while this one is joining wins; the older one doesn't confirm.
+let lastMoveId = null;
+net.on('voice:moved', async ({ moveId, roomId, guildId, room, by }) => {
+  lastMoveId = moveId;
+  const wasViewing = S.view.c && S.view.c === engine.roomId;
+  const ok = await joinVoice(roomId, { quiet: true });
+  if (moveId !== lastMoveId) return;
+  net.emit('voice:moved:ack', { moveId, ok: ok && engine.roomId === roomId, error: ok ? undefined : 'Não deu pra entrar na sala nova' });
+  if (!ok) return;
+  if (wasViewing && guildId) go(guildId, roomId);
+  sound.join();
+  toast(`${by?.name || 'Um moderador'} te moveu pra ${room || 'outra sala'}`);
+});
 async function leaveVoice() {
   if (!engine.roomId) return;
   await engine.leave();
@@ -3349,6 +3391,13 @@ function memberMenu(userId, x, y) {
   menu(x, y, items);
 }
 
+// Asks the server to move u from room fromId to room `to`; the answer waits for u's app (up to 10 s).
+function moveToRoom(g, u, fromId, to) {
+  toast(`Movendo ${u.name}…`);
+  net.request('voice:move', { guildId: g.id, userId: u.id, roomId: to.id, fromRoomId: fromId })
+    .then((r) => toast(r.ok ? `${u.name} foi pra ${to.name}` : r.error === 'evento desconhecido' ? 'O servidor ainda não tem essa função' : r.error || 'Não deu pra mover', !r.ok));
+}
+
 function moderationItems(g, u) {
   const userId = u.id;
   const items = [];
@@ -3366,6 +3415,10 @@ function moderationItems(g, u) {
     const p = live?.[1].find((x) => x.userId === userId);
     items.push('-');
     if (p) {
+      // Move to another room of this bando (plan mover-call.md): one item per other voice room.
+      for (const c of g.channels.filter((ch) => ch.type === 'voice' && ch.id !== live[0])) {
+        items.push({ label: `Mover pra ${c.name}`, icon: 'volume', run: () => moveToRoom(g, u, live[0], c) });
+      }
       items.push({ label: 'Tirar da call', icon: 'hang', run: () => act('voice:kick', {}, `${u.name} saiu da call`) });
       items.push(p.serverMuted
         ? { label: 'Tirar silêncio', icon: 'mic', run: () => act('voice:mute', { on: false }, `${u.name} pode falar de novo`) }

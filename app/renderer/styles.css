@@ -343,6 +343,9 @@ svg.i { width: 20px; height: 20px; flex: none; stroke: currentColor; fill: none;
   min-width: 0; min-height: 0; max-width: 100%; cursor: pointer; border: 2px solid transparent;
 }
 .tile.speaking { border-color: var(--accent); }
+/* Moving someone between rooms (moderators): the room under the drag gets the accent outline. */
+.room.drop-over { outline: 2px dashed var(--accent); outline-offset: 2px; }
+.room .vu[draggable="true"] { cursor: grab; }
 .tile.leaking { border-color: var(--leak); }
 .tile video { width: 100%; height: 100%; object-fit: contain; background: #000; display: block; }
 .tile.cam video { object-fit: cover; }

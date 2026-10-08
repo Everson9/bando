@@ -11,6 +11,16 @@ const MEDIA_LIMITS = { sound: 60, emote: 120, sticker: 80 };
 // Bump when a release changes how two clients talk to each other: older apps get a blocking
 // "update to keep using" screen. Clients report their version on login.
 const MIN_APP_VERSION = '0.2.3';
+// a >= b for "x.y.z" app versions (numeric per part: 0.2.100 > 0.2.35). Missing/malformed = too old.
+const verAtLeast = (a, b) => {
+  if (typeof a !== 'string' || !/^\d+\.\d+\.\d+/.test(a)) return false;
+  const pa = a.split('.').map((x) => parseInt(x, 10)), pb = b.split('.').map(Number);
+  for (let i = 0; i < 3; i++) if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0);
+  return true;
+};
+// First app version that obeys 'voice:moved' (plan .specs/planos/mover-call.md).
+const MOVE_MIN_VERSION = '0.2.35';
+const MOVE_ACK_MS = 10_000;
 const MAX_UPLOAD = 15 * 1024 * 1024;
 const UPLOAD_TOO_BIG = `Arquivo passa de ${MAX_UPLOAD / 1048576} MB`;
 // Soundboard: the app cuts every sound to 10 s of 64 kbps Opus (~80 KB). The declared duration and
@@ -1571,6 +1581,43 @@ export class Hub extends DurableObject {
           this.setAtt(s.ws, { voice: { ...v, serverMuted: !!d.on } });
           this.broadcastVoice(v.roomId);
         }
+      }),
+
+      // A moderator moves someone already in one of the bando's voice rooms into another one
+      // (plan mover-call.md). The server can't move media: it tells the person's app, which changes
+      // rooms itself and confirms. The answer waits for that confirmation (or MOVE_ACK_MS), so whoever
+      // moved never sees a false "movido". A newer move of the same person supersedes an older one.
+      'voice:move': H(function ({ me, d }) {
+        const g = this.guilds[d.guildId];
+        if (!this.canAct(g, me, d.userId, 1)) return { ok: false, error: 'Sem permissão' };
+        const to = g.channels.find((c) => c.id === d.roomId && c.type === 'voice');
+        if (!to) return { ok: false, error: 'Sala inválida' };
+        if (g.voiceBans?.[d.userId]) return { ok: false, error: 'Essa pessoa está banida das calls deste bando' };
+        const s = this.sockets().find((x) => x.att.userId === d.userId && x.att.voice?.roomId && g.channels.some((c) => c.id === x.att.voice.roomId));
+        if (!s) return { ok: false, error: 'Essa pessoa não está em nenhuma sala deste bando' };
+        if (d.fromRoomId && s.att.voice.roomId !== d.fromRoomId) return { ok: false, error: 'Essa pessoa já mudou de sala' };
+        if (s.att.voice.roomId === d.roomId) return { ok: false, error: 'Já está nessa sala' };
+        const name = this.users[d.userId]?.name || 'Essa pessoa';
+        if (!verAtLeast(s.att.ver, MOVE_MIN_VERSION)) return { ok: false, error: `${name} está numa versão antiga do Bando, pede pra atualizar` };
+        const moveId = newId();
+        const moves = (this.moves ||= new Map());
+        const prev = moves.get(d.userId);
+        if (prev) { clearTimeout(prev.timer); prev.resolve({ ok: false, error: 'Outro moderador moveu essa pessoa agora' }); }
+        return new Promise((resolve) => {
+          const timer = setTimeout(() => {
+            if (moves.get(d.userId)?.moveId === moveId) moves.delete(d.userId);
+            resolve({ ok: false, error: `${name} não respondeu` });
+          }, MOVE_ACK_MS);
+          moves.set(d.userId, { moveId, resolve, timer });
+          this.send(s.ws, 'voice:moved', { moveId, roomId: d.roomId, guildId: g.id, room: to.name, by: this.publicUser(me) });
+        });
+      }),
+      'voice:moved:ack': H(function ({ me, d }) {
+        const m = this.moves?.get(me.id);
+        if (!m || m.moveId !== d.moveId) return;
+        clearTimeout(m.timer);
+        this.moves.delete(me.id);
+        m.resolve(d.ok ? { ok: true } : { ok: false, error: typeof d.error === 'string' ? d.error.slice(0, 120) : 'Não deu pra trocar de sala' });
       }),
 
       'channel:create': H(function ({ me, d }) {

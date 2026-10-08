@@ -212,6 +212,21 @@ async function main() {
   await wait(400);
   s = await js(beto, BETO);
   ok(!s.deafened && s.muted && s.track === false, 'C: ensurdecer e voltar não abre o mic dele', brief(s));
+
+  // ---------- Caso D: mover de sala (plan mover-call.md) ----------
+  console.log('-- caso D: Ana (dona) move o Beto pra Sala 2');
+  const room2 = await js(ana, `const r = await window.__bandoNet.request('channel:create', { guildId: ${JSON.stringify(g.id)}, name: 'Sala 2', type: 'voice' }); return r.channel?.id || null`);
+  ok(!!room2, 'D: Sala 2 criada');
+  await wait(800);
+  await js(beto, `window.__simToasts = []; const orig = window.__bando.toast || null; return 1`);
+  const rD = await js(ana, `const r = await window.__bandoNet.request('voice:move', { guildId: ${JSON.stringify(g.id)}, userId: ${JSON.stringify(betoId)}, roomId: ${JSON.stringify(room2)}, fromRoomId: ${JSON.stringify(room)} }); return r || {}`);
+  ok(rD.ok === true, 'D: servidor respondeu ok depois do app do Beto confirmar', JSON.stringify(rD));
+  const inRoom2 = await js(beto, `return window.__bando.engine.roomId`);
+  ok(inRoom2 === room2, 'D: o app do Beto trocou de sala sozinho', String(inRoom2));
+  const anaSees = await js(ana, `return (window.__bando.S.voice[${JSON.stringify(room2)}] || []).some((p) => p.userId === ${JSON.stringify(betoId)})`);
+  ok(anaSees, 'D: a Ana vê o Beto na Sala 2');
+  const toastTxt = await js(beto, `return [...document.querySelectorAll('.toast')].map((t) => t.textContent).join(' | ')`);
+  ok(/te moveu pra Sala 2/.test(toastTxt), 'D: o Beto viu "Ana te moveu pra Sala 2"', toastTxt.slice(0, 120));
 }
 
 const hardStop = setTimeout(() => { console.log('FAIL tempo esgotado'); stopServer(); app.exit(1); }, 170000);
