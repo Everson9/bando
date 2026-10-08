@@ -1,0 +1,152 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>dfn3 measure</title>
+<body style="margin:0;background:#0E0F12;color:#E6E8EC;font:600 15px/1.4 system-ui,sans-serif;padding:16px">
+<div id="out">dfn3 measure</div>
+<script type="module">
+// Driven by test/dfn3-measure.js. Runs the real mic chain (VoiceEngine.testMic) and collects timing.
+import { VoiceEngine } from '../app/renderer/rtc.js';
+
+const sock = { on() {}, off() {}, emit() {}, connected: true };
+const PROBE = `registerProcessor('late-probe', class extends AudioWorkletProcessor {
+  constructor() { super(); this.lo = Infinity; this.hi = -Infinity; this.sec = -1; }
+  process() {
+    const now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+    const late = now - currentFrame / sampleRate * 1000;
+    if (late < this.lo) this.lo = late; if (late > this.hi) this.hi = late;
+    const s = Math.floor(currentTime);
+    if (s !== this.sec) { if (this.sec >= 0) this.port.postMessage({ lo: this.lo, hi: this.hi, t: s }); this.sec = s; this.lo = Infinity; this.hi = -Infinity; }
+    return true;
+  }
+});`;
+// Same worklet code, run flat out in a Worker where performance.now() exists (the AudioWorklet scope
+// has only Date.now(), 1 ms steps): precise compute cost per 128-sample block, no real-time pacing.
+const WB = `let P;
+globalThis.AudioWorkletProcessor = class { constructor() { this.port = { postMessage(m) { if (m && m.type) globalThis.__msg = m; } }; } };
+globalThis.registerProcessor = (n, c) => { P = c; };
+globalThis.currentTime = 0;
+onmessage = (e) => {
+  const { code, module, model, seconds } = e.data;
+  (0, eval)(code);
+  const t0 = performance.now();
+  const p = new P({ processorOptions: { wasmModule: module, modelBytes: model, attenLimit: 24 } });
+  const initMs = performance.now() - t0;
+  if (!p.ok) return postMessage({ error: globalThis.__msg });
+  const n = Math.floor(seconds * 48000 / 128), t = new Float64Array(n);
+  const inp = new Float32Array(128), out = new Float32Array(128);
+  let seed = 1, lp = 0;
+  for (let k = 0; k < n; k++) {
+    for (let i = 0; i < 128; i++) { const s = (k * 128 + i) / 48000; seed = (seed * 1103515245 + 12345) >>> 0; lp += 0.08 * (seed / 4294967296 * 2 - 1 - lp);
+      inp[i] = 0.03 * lp + ((s % 2.5) < 1.5 ? 0.05 * Math.sin(2 * Math.PI * 150 * s) * Math.sin(2 * Math.PI * 4 * s) : 0); }
+    const a = performance.now(); p.process([[inp]], [[out]]); t[k] = performance.now() - a;
+  }
+  const warm = t.slice(0, 400), run = t.slice(400), sum = run.reduce((x, y) => x + y, 0);
+  const s = Float64Array.from(run).sort();
+  const q = (f) => Math.round(s[Math.min(s.length - 1, Math.floor(s.length * f))] * 1000) / 1000;
+  postMessage({ initMs: Math.round(initMs), blocks: run.length, meanMs: Math.round(sum / run.length * 1000) / 1000, p50: q(0.5), p99: q(0.99), p999: q(0.999), max: q(1),
+    over2: run.filter((x) => x > 2).length, over10: run.filter((x) => x > 10).length, warmMax: Math.round(Math.max(...warm) * 100) / 100,
+    cpuPctOfCore: Math.round(sum / (run.length * 128 / 48) * 10000) / 100 });
+};`;
+window.workerBench = async (seconds) => {
+  const [code, wasm, model] = await Promise.all(['deepFilterWorklet.js', 'df_bg.wasm', 'DeepFilterNet3_onnx.tar.gz'].map((n) => window.bando.readAsset(n)));
+  const module = await WebAssembly.compile(wasm);
+  const wk = new Worker(URL.createObjectURL(new Blob([WB], { type: 'text/javascript' })));
+  const r = await new Promise((ok) => { wk.onmessage = (e) => ok(e.data); wk.onerror = (e) => ok({ error: e.message }); wk.postMessage({ code: new TextDecoder().decode(code), module, model, seconds }); });
+  wk.terminate();
+  return r;
+};
+let eng, out, st, mon, timer;
+const fresh = () => ({ hist: new Array(200).fill(0), n: 0, sum: 0, max: 0, frames: 0, frameSum: 0, frameMax: 0, under: 0, secMax: [], late: [], cap: [], levels: [], counting: false });
+
+window.probe = async () => {
+  const c = new AudioContext({ sampleRate: 48000 });
+  const r = { sab: typeof SharedArrayBuffer, coi: self.crossOriginIsolated, renderCapacity: !!c.renderCapacity, playbackStats: !!c.playbackStats, hc: navigator.hardwareConcurrency };
+  await c.close();
+  return r;
+};
+
+window.start = async (mode, gate = true, fault = null) => {
+  st = fresh();
+  eng = new VoiceEngine(sock);
+  Object.assign(eng.settings, { noise: mode, gate, inputId: "" });
+  eng.dfnStats = true; eng.dfnFault = fault;
+  eng.addEventListener('dfn-stats', (e) => {
+    const m = e.detail;
+    if (!st.counting) return;
+    st.n += m.n; st.sum += m.sum; st.max = Math.max(st.max, m.max); st.frames += m.frames; st.frameSum += m.frameSum;
+    st.frameMax = Math.max(st.frameMax, m.frameMax); st.under += m.under; st.secMax.push(+m.max.toFixed(2));
+    m.hist.forEach((v, i) => { st.hist[i] += v; });
+  });
+  const t0 = performance.now();
+  out = await eng.testMic();
+  st.getMicMs = Math.round(performance.now() - t0);
+  st.kind = mode === 'off' ? 'none' : eng.denoiserKind; st.dfnInitMs = eng.dfnInitMs && Math.round(eng.dfnInitMs); st.dfnError = eng.dfnError || null;
+  const ctx = eng.procCtx;
+  st.baseLatency = ctx.baseLatency; st.outputLatency = ctx.outputLatency;
+  await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([PROBE], { type: 'text/javascript' })));
+  const probe = new AudioWorkletNode(ctx, 'late-probe');
+  const z = ctx.createGain(); z.gain.value = 0; probe.connect(z).connect(ctx.destination);
+  probe.port.onmessage = (e) => { if (st.counting) st.late.push(e.data); };
+  st.probe = probe;
+  if (ctx.renderCapacity) {
+    ctx.renderCapacity.onupdate = (e) => { if (st.counting) st.cap.push({ avg: e.averageLoad, peak: e.peakLoad, under: e.underrunRatio }); };
+    ctx.renderCapacity.start({ updateInterval: 1 });
+  }
+  // Levels: raw device track vs chain output, 50 ms windows, in a separate context.
+  mon = new AudioContext({ sampleRate: 48000 });
+  const an = (stream) => { const a = mon.createAnalyser(); a.fftSize = 2048; mon.createMediaStreamSource(stream).connect(a); return a; };
+  const aIn = an(new MediaStream([out.rawTrack])), aOut = an(new MediaStream([out.getAudioTracks()[0]]));
+  const buf = new Float32Array(2048);
+  const db = (a) => { a.getFloatTimeDomainData(buf); let e = 0; for (const x of buf) e += x * x; return 10 * Math.log10(e / buf.length + 1e-12); };
+  timer = setInterval(() => { if (st.counting) st.levels.push([db(aIn), db(aOut)]); }, 50);
+  document.getElementById('out').textContent = 'running ' + mode + ' (' + st.kind + ')';
+};
+
+window.mark = () => {
+  st.counting = true;
+  st.pb0 = eng.procCtx.playbackStats ? { ev: eng.procCtx.playbackStats.underrunEvents, dur: eng.procCtx.playbackStats.underrunDuration } : null;
+  return { getMicMs: st.getMicMs, kind: st.kind, dfnInitMs: st.dfnInitMs, dfnError: st.dfnError };
+};
+
+const r2 = (x) => Math.round(x * 100) / 100;
+window.stop = async () => {
+  st.counting = false;
+  clearInterval(timer);
+  const ctx = eng.procCtx;
+  const pb = ctx.playbackStats && st.pb0 ? { underrunEvents: ctx.playbackStats.underrunEvents - st.pb0.ev, underrunDurationS: r2(ctx.playbackStats.underrunDuration - st.pb0.dur) } : null;
+  try { ctx.renderCapacity?.stop(); } catch {}
+  out.release();
+  st.probe.disconnect();
+  await mon.close();
+  await ctx.close();
+  // Lateness: the per-second minimum is the floor the render thread runs at. It only moves up when
+  // the thread fell behind the device (an underrun = audible gap); the jitter inside a second is
+  // the device buffer.
+  let floor = Infinity, jumps = 0, jumpMs = 0; const spread = [];
+  for (const l of st.late) {
+    if (floor !== Infinity && l.lo > floor + 3) { jumps++; jumpMs += l.lo - floor; floor = l.lo; } else floor = Math.min(floor, l.lo);
+    spread.push(l.hi - l.lo);
+  }
+  spread.sort((a, b) => a - b);
+  const res = { kind: st.kind, kindNow: eng.denoiserKind, dfnSlow: !!eng.dfnSlow, getMicMs: st.getMicMs, dfnInitMs: st.dfnInitMs, dfnError: st.dfnError, baseLatencyMs: r2(st.baseLatency * 1000),
+    lateJumps: jumps, lateJumpMs: Math.round(jumpMs), lateSpreadP50: r2(spread[spread.length >> 1] || 0), lateSpreadMax: r2(spread[spread.length - 1] || 0), playbackStats: pb };
+  if (st.cap.length) res.renderCapacity = { avgLoad: r2(st.cap.reduce((p, c) => p + c.avg, 0) / st.cap.length), peakLoad: r2(Math.max(...st.cap.map((c) => c.peak))), underrunRatioMax: Math.max(...st.cap.map((c) => c.under)) };
+  if (st.n) {
+    let acc = 0, p99 = 0, p999 = 0; const tot = st.hist.reduce((p, v) => p + v, 0);
+    for (let i = 0; i < 200; i++) { acc += st.hist[i]; if (!p99 && acc >= tot * 0.99) p99 = (i + 1) / 10; if (!p999 && acc >= tot * 0.999) p999 = (i + 1) / 10; }
+    const over = (ms) => st.hist.slice(Math.round(ms * 10)).reduce((p, v) => p + v, 0);
+    res.blocks = { n: st.n, meanMs: r2(st.sum / st.n), p99Ms: p99, p999Ms: p999, maxMs: r2(st.max), over2_67: over(2.7), over5: over(5), over10: over(10),
+      framesMeanMs: r2(st.frameSum / st.frames), framesMaxMs: r2(st.frameMax), dfnCpuPctOfCore: r2(st.frameSum / (st.n * 128 / 48) * 100), outputStarved: st.under,
+      worstSeconds: st.secMax.slice().sort((a, b) => b - a).slice(0, 8) };
+  }
+  // Fan-only windows (quietest 40% of the input) vs voiced ones (loudest 25%): what each loses in the
+  // chain (the compressor's makeup gain lifts both, so compare modes with each other).
+  const med = (a) => { const s = a.slice().sort((x, y) => x - y); return s.length ? r2(s[s.length >> 1]) : null; };
+  const ins = st.levels.map((x) => x[0]).sort((a, b) => a - b);
+  const loT = ins[Math.floor(ins.length * 0.4)], hiT = ins[Math.floor(ins.length * 0.75)];
+  const fan = st.levels.filter(([i]) => i <= loT && i > -80), voice = st.levels.filter(([i]) => i >= hiT);
+  res.levels = { fanIn: med(fan.map((x) => x[0])), fanOut: med(fan.map((x) => x[1])), voiceIn: med(voice.map((x) => x[0])), voiceOut: med(voice.map((x) => x[1])), nFan: fan.length, nVoice: voice.length };
+  return res;
+};
+</script>
+</body>

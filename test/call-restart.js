@@ -132,7 +132,9 @@ app.whenReady().then(async () => {
   await wait(800);
   for (const w of W) await js(w, `window.__bando.S.users = new Map([...window.__bando.S.users]); return 1`);
   const room = g.channels.find((c) => c.type === 'voice').id;
-  for (const w of W) { await js(w, `await window.__bando.engine.join(${JSON.stringify(room)}); return 1`); await wait(1500); }
+  // No AI denoise: DeepFilterNet3 scrubs the fake device's beep (not speech) and the gate then sends
+  // nothing; the "hears" checks count audio bytes.
+  for (const w of W) { await js(w, `window.__bando.engine.settings.noise = 'off'; await window.__bando.engine.join(${JSON.stringify(room)}); return 1`); await wait(1500); }
   await wait(25000); // room for the stuck-link watchdog (12 s) to rebuild
   await hearing(W, 'antes');
 

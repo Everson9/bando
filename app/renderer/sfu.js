@@ -2,6 +2,30 @@
 // Cloudflare; tracks are pushed (sharer) or pulled (viewer) by name. Every negotiation is queued:
 // the SFU API is offer/answer per call, and overlapping ones would corrupt the session.
 
+// Opus parameters for ONE m-section (by mid) of a remote description: each key in params replaces
+// that key in the opus a=fmtp line (added if missing), every other parameter stays. Other sections,
+// other codecs and a section without opus are left as they are. Used on Cloudflare's descriptions
+// for the mic only (64 kbps + in-band FEC); the live's PC-sound section keeps its own bitrate.
+export function mungeOpusFmtp(sdp, mid, params) {
+  if (!sdp || !params) return sdp;
+  const parts = sdp.split('\r\nm=');
+  return parts.map((sec, i) => {
+    if (i === 0) return sec;
+    const lines = ('m=' + sec).split('\r\n');
+    if (!lines[0].startsWith('m=audio') || !lines.includes('a=mid:' + mid)) return sec;
+    const pt = lines.map((l) => /^a=rtpmap:(\d+) opus\/48000/i.exec(l)).find(Boolean)?.[1];
+    if (!pt) return sec;
+    const at = lines.findIndex((l) => l.startsWith(`a=fmtp:${pt} `));
+    const kv = new Map();
+    if (at >= 0) for (const p of lines[at].slice(`a=fmtp:${pt} `.length).split(';')) { const [k, ...v] = p.trim().split('='); if (k) kv.set(k, v.join('=')); }
+    for (const [k, v] of Object.entries(params)) kv.set(k, String(v));
+    const line = `a=fmtp:${pt} ` + [...kv].map(([k, v]) => (v === '' ? k : `${k}=${v}`)).join(';');
+    if (at >= 0) lines[at] = line;
+    else lines.splice(lines.findIndex((l) => l.startsWith(`a=rtpmap:${pt} `)) + 1, 0, line);
+    return lines.join('\r\n').slice(2);
+  }).join('\r\nm=');
+}
+
 export class SfuClient {
   constructor(api, iceServers = null) {
     this.api = api; // (op, sessionId, body) => Promise<json>
@@ -11,7 +35,17 @@ export class SfuClient {
     this.sessionId = null;
     this.queue = Promise.resolve();
     this.waiting = new Map(); // mid -> resolve(track)
+    // mid -> opus fmtp params for a pushed track (item.opus). Applied to EVERY remote description
+    // this pc takes (push answers, renegotiation offers, close answers): a later one without them
+    // would put the encoder back on Chromium's default (32 kbps mono, no FEC).
+    this.opusByMid = new Map();
     this.onClosed = null;
+  }
+
+  #remote(pc, desc) {
+    let sdp = desc.sdp;
+    for (const [mid, params] of this.opusByMid) sdp = mungeOpusFmtp(sdp, mid, params);
+    return pc.setRemoteDescription({ type: desc.type, sdp });
   }
 
   // Every call to our proxy. 'sfu off' (503) = the server took my SFU access away (tester list, usage
@@ -34,6 +68,7 @@ export class SfuClient {
     if (this.pc && this.sessionId && this.pc.connectionState !== 'closed' && this.pc.connectionState !== 'failed') return;
     this.pc?.close();
     this.sessionId = null; // a new pc needs a new Cloudflare session
+    this.opusByMid.clear(); // mids belong to the old pc
     const pc = new RTCPeerConnection({ iceServers: this.iceServers, bundlePolicy: 'max-bundle' });
     this.pc = pc;
     pc.ontrack = (e) => {
@@ -58,7 +93,8 @@ export class SfuClient {
     }
   }
 
-  // Push local tracks. items: [{ track, name, stream, tune?(sender) }]. Returns { sessionId, mids, senders }.
+  // Push local tracks. items: [{ track, name, stream, tune?(sender), opus?: { fmtp params } }].
+  // Returns { sessionId, mids, senders }.
   push(items, munge = (s) => s) {
     return this.#run(async () => {
       await this.#ensure();
@@ -74,7 +110,8 @@ export class SfuClient {
       if (!r?.sessionDescription) throw new Error(r?.errorDescription || 'push falhou');
       const bad = (r.tracks || []).find((t) => t.error);
       if (bad) throw new Error(bad.error.errorDescription || 'push falhou');
-      await this.pc.setRemoteDescription(r.sessionDescription);
+      items.forEach((it, i) => { if (it.opus && trs[i].mid != null) this.opusByMid.set(trs[i].mid, it.opus); });
+      await this.#remote(this.pc, r.sessionDescription);
       for (let i = 0; i < items.length; i++) await items[i].tune?.(trs[i].sender);
       return { sessionId: this.sessionId, mids: trs.map((t) => t.mid), senders: trs.map((t) => t.sender) };
     });
@@ -92,7 +129,7 @@ export class SfuClient {
       if (!r?.tracks || bad) throw new Error(bad?.error?.errorDescription || r?.errorDescription || 'pull falhou');
       const got = r.tracks.map((t) => ({ name: t.trackName, mid: t.mid, track: new Promise((res) => this.waiting.set(t.mid, res)) }));
       if (r.requiresImmediateRenegotiation) {
-        await this.pc.setRemoteDescription(r.sessionDescription);
+        await this.#remote(this.pc, r.sessionDescription);
         const answer = await this.pc.createAnswer();
         await this.pc.setLocalDescription(answer);
         const rr = await this.#api('renegotiate', this.sessionId, { sessionDescription: { type: 'answer', sdp: answer.sdp } });
@@ -111,6 +148,7 @@ export class SfuClient {
     return this.#run(async () => {
       if (!this.pc || !this.sessionId) return;
       const pc = this.pc;
+      for (const mid of mids) this.opusByMid.delete(mid);
       const trs = pc.getTransceivers().filter((t) => mids.includes(t.mid));
       // The BUNDLE-tag m-line (the first one) carries the one ICE/DTLS transport to Cloudflare.
       // Stopping it moved the bundle to a new transport that never connected: every other track on
@@ -129,7 +167,7 @@ export class SfuClient {
         });
       } finally {
         // No answer: undo our offer, or the pc stays in have-local-offer and the next push/pull fails.
-        if (r?.sessionDescription) await pc.setRemoteDescription(r.sessionDescription);
+        if (r?.sessionDescription) await this.#remote(pc, r.sessionDescription);
         else if (pc.signalingState === 'have-local-offer') await pc.setLocalDescription({ type: 'rollback' }).catch(() => {});
       }
     }).catch((e) => { if (window.__sfuDebug) console.warn('SFU close', e?.message); });

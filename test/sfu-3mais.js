@@ -51,6 +51,19 @@ const PATHS = `const e = window.__bando.engine, S = window.__bando.S; const out 
     if (a.pc && a.track) (await a.pc.getStats(a.track).catch(() => new Map())).forEach((s) => { if (s.type === 'inbound-rtp' && s.kind === 'audio') { en += s.totalAudioEnergy || 0; pk += s.packetsReceived || 0; } });
     out[name] = { via: a.via, en, pk }; }
   return out;`;
+// The mic as it goes up to the SFU: payload kbps over 5 s (fake mic = constant beep, so always
+// "talking"), the opus fmtp of its m-section in Cloudflare's answer, and the sender's maxBitrate.
+// Measured 2026-10-07 on the beep: 64 kbps target -> ~48 kbps payload (Opus VBR spends less on a
+// pure tone); before (no fmtp bitrate, maxBitrate 96k) -> ~70 kbps, FEC already in Cloudflare's answer.
+const MIC_UP = `const e = window.__bando.engine; const m = e.sfuMine?.mic; if (!m) return null;
+  let target = null;
+  const get = async () => { let b = 0; (await m.sender.getStats()).forEach((x) => { if (x.type === 'outbound-rtp') { b = x.bytesSent; target = x.targetBitrate ?? null; } }); return b; };
+  const b0 = await get(); await new Promise((r) => setTimeout(r, 5000)); const b1 = await get();
+  const secs = (e.sfuPub?.pc?.remoteDescription?.sdp || '').split('\\r\\nm=');
+  const fm = (s) => (s?.match(/a=fmtp:\\d+ (.*)/) || [])[1] || null;
+  const live = secs.filter((s) => s.startsWith('audio') && !s.includes('a=mid:' + m.mid + '\\r\\n')).map(fm);
+  return { kbps: Math.round((b1 - b0) * 8 / 5000), target, fmtp: fm(secs.find((s) => s.includes('a=mid:' + m.mid + '\\r\\n'))), otherAudio: live, maxBitrate: m.sender.getParameters().encodings?.[0]?.maxBitrate };`;
+const micUpOk = (r) => !!r && r.kbps >= 35 && r.kbps <= 72 && r.maxBitrate === 64000 && (r.target == null || r.target <= 64000) && /maxaveragebitrate=64000/.test(r.fmtp || '') && /useinbandfec=1/.test(r.fmtp || '') && r.otherAudio.every((f) => !/maxaveragebitrate=64000/.test(f || ''));
 const STATE = `const e = window.__bando.engine; return { mode: e.mode, phase: e.sfuPhase, peers: e.peers.size, mine: !!e.sfuMine, mic: !!e.sfuMine?.mic, sfuPeers: e.sfuPeers.size, cap: e.sfuCap, failed: !!e.sfuFailed, codec: e.screenCodec || null, scr: !!e.sfuMine?.scr, live: !!e.screen };`;
 let W = [], NAMES = ['Ana', 'Beto', 'Caio'];
 
@@ -197,6 +210,8 @@ app.whenReady().then(async () => {
     await audible([0, 1, 2], '3 pessoas: só o caminho do servidor toca (sem som dobrado)');
     // Speaking meter follows the SFU path (a retired direct link must not take it down).
     ok(await waitAll([0, 1, 2], 'const e = window.__bando.engine; return [...e.sfuPeers.values()].every((p) => e.meters.has(p.sid))', 3000), 'medidor de fala de cada amigo no caminho do servidor');
+    const mic2 = await js(W[0], MIC_UP);
+    ok(micUpOk(mic2), 'mic da Ana sobe pro servidor em Opus 64 kbps + FEC (só a m-line do mic)', JSON.stringify(mic2));
     await js(W[0], 'window.__bando.engine.setDeafened(true); return 1');
     await audible([0], 'Ana ensurdecida no servidor: tudo mudo pra ela', true);
     await js(W[0], 'window.__bando.engine.setDeafened(false); return 1');
@@ -216,6 +231,9 @@ app.whenReady().then(async () => {
       ok(c10.every((c) => c.viaSfu && c.fd > 0 && /VP8/i.test(c.codec || '')), 'câmera pelo servidor (VP8) chega pra Ana e Caio', JSON.stringify(c10));
       await wait(15000);
       log('câmera do Beto aos 25s', JSON.stringify(await Promise.all([0, 2].map((i) => js(W[i], CAM)))));
+      // The camera push renegotiated Beto's link: his mic must still be at 64 kbps (fmtp re-applied).
+      const mic3 = await js(W[1], MIC_UP);
+      ok(micUpOk(mic3), 'mic do Beto continua em 64 kbps + FEC depois de subir a câmera (renegociação)', JSON.stringify(mic3));
       await js(W[1], 'window.__bando.engine.stopCamera(); return 1');
     }
 
