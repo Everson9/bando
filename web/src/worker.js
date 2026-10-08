@@ -4,6 +4,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { cloudUsage, LIMITS, BRAKE, brakeOf, monthOf, estAdd } from './usage.js';
 import { stripIps, shownOnline, onlineFor, presenceTargets, typingShown } from './privacy.js';
+import { gameMethods, gameHandlers } from './games.js';
 
 // Reactions: any single emoji (≤ 16 chars, must contain a pictographic char) or a custom emote "e:<id>".
 const isReaction = (r) => typeof r === 'string' && ((r.length <= 16 && /\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(r)) || /^e:[0-9a-f]{16}$/.test(r));
@@ -105,7 +106,7 @@ const BROWSER = {
 const MUSIC_QUEUE = 100;
 const WATCH_QUEUE = 30; // "Assistir junto" (plan youtube-junto.md): videos waiting in a room
 // Token cost of the events that write to storage (see the write brake in webSocketMessage).
-const WRITE_COST = { 'msg:send': 1, 'msg:edit': 1, 'msg:react': 1, 'guild:create': 5, 'channel:create': 2, 'channel:rename': 1 };
+const WRITE_COST = { 'game:open': 2, 'game:sit': 1, 'game:stand': 1, 'game:start': 1, 'game:move': 1, 'game:resign': 1, 'game:draw': 1, 'game:wo': 1, 'game:close': 1, 'msg:send': 1, 'msg:edit': 1, 'msg:react': 1, 'guild:create': 5, 'channel:create': 2, 'channel:rename': 1 };
 
 // YouTube sometimes answers a burst of requests with redirects that set a cookie and loop when the
 // cookie isn't sent back (Workers' fetch keeps no cookie jar): follow by hand, carrying cookies.
@@ -301,6 +302,8 @@ export default {
 };
 
 export class Hub extends DurableObject {
+  // Game deadlines (clocks, reconnect windows, stuck tables): see games.js.
+  async alarm() { await this.gameAlarm(); }
   constructor(ctx, env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
@@ -453,6 +456,7 @@ export class Hub extends DurableObject {
     for (const ch of g.channels) if (ch.type === 'voice') this.closeVoiceRoom(ch.id, 'O bando foi apagado');
     this.toUsers(g.members, 'guild:delete', { guildId: g.id });
     delete this.guilds[g.id]; this.unstore('guild', g.id);
+    this.sql.exec('DELETE FROM kv WHERE k = ?', 'rank:' + g.id);
     for (const ch of g.channels) await this.deleteChannelMessages(ch.id);
     const items = Object.values(g.media || {}).flat();
     for (const it of items) await this.dropFiles([it.url], it.by);
@@ -493,6 +497,7 @@ export class Hub extends DurableObject {
   }
   async deleteAccountNow(u, ws) {
     this.sql.exec('DELETE FROM sessions WHERE user_id = ?', u.id);
+    this.gameForgetUser(u.id);
     for (const s of this.sockets()) if (s.att.userId === u.id && s.ws !== ws) { this.send(s.ws, 'auth:ended', {}); try { s.ws.close(4001, 'deleted'); } catch {} }
     const related = this.relatedIds(u.id);
     for (const g of Object.values(this.guilds)) {
@@ -793,7 +798,7 @@ export class Hub extends DurableObject {
       const roomId = s.att.voice.roomId;
       if (!g.channels.some((c) => c.id === roomId)) continue;
       this.setAtt(s.ws, { voice: null });
-      this.leftVoice(s.att.sid, roomId);
+      this.leftVoice(s.att.sid, roomId, 'drop', 'kick', userId);
       this.send(s.ws, 'voice:kicked', { roomId, reason });
     }
   }
@@ -810,6 +815,7 @@ export class Hub extends DurableObject {
     if (had) this.broadcastVoice(roomId); // members' sidebars drop the participants
     this.sql.exec('DELETE FROM kv WHERE k = ?', 'music:' + roomId);
     this.sql.exec('DELETE FROM kv WHERE k = ?', 'watch:' + roomId);
+    this.withGame(roomId, () => { const t = this.gameGet(roomId); if (t?.phase === 'playing') this.gameFinish(roomId, t, { how: 'sala apagada' }); this.gameSet(roomId, null); });
   }
 
   // ---------- "Assistir junto" (plan .specs/planos/youtube-junto.md) ----------
@@ -1261,12 +1267,15 @@ export class Hub extends DurableObject {
     const att = this.att(ws);
     if (att.closed) return;
     this.setAtt(ws, { closed: true, voice: null, userId: null });
-    if (att.voice) this.leftVoice(att.sid, att.voice.roomId);
+    if (att.voice) this.leftVoice(att.sid, att.voice.roomId, 'drop', 'drop', att.userId);
     if (att.userId && !this.isOnline(att.userId)) this.presenceTo(this.relatedIds(att.userId), att.userId, false);
   }
 
-  leftVoice(sid, roomId, reason = 'drop') {
+  // reason goes to the friends' media links; why tells the game table whether it was on purpose
+  // ('leave', 'switch', 'kick': the match is given up) or a fall ('drop': the seat waits 60 s).
+  leftVoice(sid, roomId, reason = 'drop', why = reason, userId = null) {
     this.broadcastVoice(roomId);
+    this.gameLeft(roomId, sid, why, userId);
     if (!this.voiceList(roomId).length && this.musicGet(roomId).current) this.musicSet(roomId, { queue: [], current: null });
     if (!this.voiceList(roomId).length) this.sql.exec('DELETE FROM kv WHERE k = ?', 'watch:' + roomId);
     for (const p of this.voiceList(roomId)) this.toSid(p.socketId, 'voice:peer-left', { socketId: sid, reason });
@@ -1302,6 +1311,7 @@ export class Hub extends DurableObject {
   get handlers() {
     const H = (fn, open) => Object.assign(fn, { open });
     return {
+      ...gameHandlers(H),
       // ----- accounts -----
       'auth:register': H(async function ({ ws, d }) {
         const username = String(d.username || '').trim().toLowerCase();
@@ -1808,7 +1818,7 @@ export class Hub extends DurableObject {
         if (att.voice) {
           const old = att.voice.roomId;
           this.setAtt(ws, { voice: null });
-          this.leftVoice(att.sid, old);
+          this.leftVoice(att.sid, old, 'drop', old === d.roomId ? 'drop' : 'switch', me.id);
         }
         // Same person can only be in one call once: drop stale sockets of this user (dead
         // connections the server hasn't noticed yet would otherwise show up as a duplicate).
@@ -1817,13 +1827,15 @@ export class Hub extends DurableObject {
           const room = s.att.voice.roomId;
           this.setAtt(s.ws, { voice: null });
           // 'drop' (not 'leave'): friends keep the media link and re-key it to the new socket.
-          this.leftVoice(s.att.sid, room, 'drop');
+          // For a game table it is a switch when the new PC joins another room.
+          this.leftVoice(s.att.sid, room, 'drop', room === d.roomId ? 'drop' : 'switch', me.id);
           this.send(s.ws, 'voice:kicked', { roomId: room, reason: null });
         }
         const existing = this.voiceList(d.roomId);
         const st = d.state || {};
         this.setAtt(ws, { voice: { ver: this.att(ws).ver || null, roomId: d.roomId, muted: !!st.muted, deafened: !!st.deafened, serverMuted: !!a.guild?.voiceMutes?.[me.id], video: null, screen: null, joined: Date.now() } });
         this.broadcastVoice(d.roomId);
+        this.gameJoined(d.roomId, me.id, att.sid);
         for (const e of existing) this.toSid(e.socketId, 'voice:peer-joined', { socketId: att.sid, userId: me.id });
         if (a.dm && existing.length === 0) {
           const other = a.dm.members.find((m) => m !== me.id);
@@ -1835,7 +1847,7 @@ export class Hub extends DurableObject {
       'voice:leave': H(function ({ ws, att }) {
         if (!att.voice) return;
         this.setAtt(ws, { voice: null });
-        this.leftVoice(att.sid, att.voice.roomId, 'leave');
+        this.leftVoice(att.sid, att.voice.roomId, 'leave', 'leave', att.userId);
       }),
 
       'voice:state': H(function ({ ws, att, d }) {
@@ -2315,3 +2327,5 @@ export class Hub extends DurableObject {
     };
   }
 }
+
+Object.assign(Hub.prototype, gameMethods);

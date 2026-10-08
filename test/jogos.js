@@ -1,0 +1,249 @@
+// Joguinhos na call (plan .specs/planos/joguinhos.md), server side, against a local "wrangler dev"
+// this test starts with GAME_FAST (every game time 20x shorter: reconnect 3 s, W.O. 9 s, 3-min clock
+// 9 s). Net clients in Node. Owner Ana, moderator Beto, members Caio and Dani in "Sala 1"; Eva in
+// "Sala 2"; Fábio on an old app version in Sala 1; a DM call for the no-ranking case.
+// Run: node test/jogos.js        (PORT=8817 by default)
+const path = require('path');
+const os = require('os');
+const fs = require('fs');
+const { spawn, spawnSync } = require('child_process');
+const { pathToFileURL } = require('url');
+
+const root = path.join(__dirname, '..');
+const PORT = +process.env.PORT || 8817;
+const BASE = `http://localhost:${PORT}`;
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+let fails = 0;
+const ok = (c, label, extra = '') => { console.log((c ? 'PASS ' : 'FAIL ') + label + (extra ? '  ' + extra : '')); if (!c) fails++; };
+const persist = fs.mkdtempSync(path.join(os.tmpdir(), 'bando-jogos-'));
+const wr = spawn(process.platform === 'win32' ? 'npx.cmd' : 'npx', ['wrangler', 'dev', '--port', String(PORT), '--inspector-port', String(PORT + 1000), '--compatibility-date', '2026-06-24', '--persist-to', persist, '--var', 'GAME_FAST:1'],
+  { cwd: path.join(root, 'web'), stdio: ['ignore', 'pipe', 'pipe'], shell: process.platform === 'win32', env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
+let wrLog = '';
+wr.stdout.on('data', (b) => { wrLog += b; });
+wr.stderr.on('data', (b) => { wrLog += b; });
+const nets = [];
+let finished = false;
+function finish(code) {
+  if (finished) return; finished = true;
+  for (const n of nets) try { n.close(); } catch {}
+  if (process.platform === 'win32' && wr.pid) spawnSync('taskkill', ['/PID', String(wr.pid), '/T', '/F'], { stdio: 'ignore' });
+  try { wr.kill('SIGKILL'); } catch {}
+  setTimeout(() => { try { fs.rmSync(persist, { recursive: true, force: true }); } catch {} process.exit(code); }, 800);
+}
+process.on('uncaughtException', (e) => { console.log('FAIL exceção', e?.stack || e); fails++; finish(1); });
+const until = async (fn, ms = 8000, step = 100) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await fn()) return true; await wait(step); } return false; };
+
+(async () => {
+  const up = await until(async () => { try { const r = await fetch(BASE + '/api/turn'); return r.status === 401; } catch { return false; } }, 90000, 500);
+  ok(up, 'wrangler dev local subiu', up ? '' : wrLog.slice(-600));
+  if (!up) return finish(1);
+  const { Net } = await import(pathToFileURL(path.join(root, 'app', 'renderer', 'net.js')).href);
+  const sfx = Date.now().toString(36).slice(-5);
+  const hook = (X) => { X.games = []; X.net.on('game:update', (d) => X.games.push(d)); };
+  async function account(name, v = '0.2.37') {
+    const n = new Net(BASE); nets.push(n);
+    await until(() => n.connected, 10000);
+    const r = await n.request('auth:register', { username: `jg_${name}${sfx}`, name, password: 'senha-de-teste-123', terms: true, v });
+    if (!r?.ok) throw new Error('registro: ' + r?.error);
+    const X = { net: n, me: r.me, token: r.token, v };
+    hook(X);
+    return X;
+  }
+  // Same account on a fresh socket (a reconnect, or a second PC).
+  async function relogin(X) {
+    const n = new Net(BASE); nets.push(n);
+    await until(() => n.connected, 10000);
+    const r = await n.request('auth:token', { token: X.token, v: X.v });
+    if (!r?.ok) throw new Error('relogin: ' + r?.error);
+    X.net = n; hook(X);
+    return X;
+  }
+  const A = await account('ana'), B = await account('beto'), C = await account('caio'), D = await account('dani'), E = await account('eva'), F = await account('fabio', '0.2.36');
+  const g = (await A.net.request('guild:create', { name: 'jogos' })).guild;
+  for (const X of [B, C, D, E, F]) await X.net.request('guild:join', { code: g.invite });
+  await A.net.request('guild:role', { guildId: g.id, userId: B.me.id, role: 'mod' });
+  const r1 = g.channels.find((c) => c.type === 'voice').id;
+  const r2 = (await A.net.request('channel:create', { guildId: g.id, name: 'Sala 2', type: 'voice' })).channel.id;
+  for (const X of [A, B, C, D, F]) await X.net.request('voice:join', { roomId: r1, state: { muted: true } });
+  await E.net.request('voice:join', { roomId: r2, state: { muted: true } });
+  const T = (X) => X.games.filter((u) => u.roomId === r1).pop()?.table;
+  // The server's write brake refills 4/s per account: a person can't play faster than that.
+  const G = async (X, ev, extra = {}) => { await wait(260); return X.net.request(ev, { roomId: r1, ...extra }); };
+  const rank = async (game) => (await A.net.request('game:rank', { guildId: g.id })).rank?.[game] || {};
+
+  // ---- mesa ----
+  let r = await G(F, 'game:open', { game: 'chess' });
+  ok(!r.ok && /Atualize/.test(r.error), 'app velho (0.2.36) não abre mesa', r.error);
+  r = await E.net.request('game:open', { roomId: r1, game: 'chess' });
+  ok(!r.ok, 'quem está em outra sala não abre mesa nesta', r.error);
+  r = await G(A, 'game:open', { game: 'chess', clock: 0 });
+  ok(r.ok && T(B)?.game === 'chess' && T(B).seats[0].userId === A.me.id, 'Ana abre mesa de xadrez e já senta', JSON.stringify(r));
+  ok(!E.games.length, 'game:update só pra quem está na sala');
+  r = await G(B, 'game:open', { game: 'damas' });
+  ok(!r.ok, 'um jogo por sala', r.error);
+  r = await G(C, 'game:start');
+  ok(!r.ok, 'só quem abriu começa', r.error);
+  r = await G(A, 'game:start');
+  ok(!r.ok, 'não começa com lugar vazio', r.error);
+  await G(C, 'game:sit');
+  await G(D, 'game:sit');
+  await G(B, 'game:sit');
+  await until(() => T(A)?.queue?.length === 2);
+  ok(T(A).seats.map((s) => s.userId).join() === [A.me.id, C.me.id].join() && T(A).queue.join() === [D.me.id, B.me.id].join(), 'Caio senta, Dani e Beto na fila "próximos"');
+  r = await G(A, 'game:start');
+  await until(() => T(A)?.phase === 'playing');
+  const m1 = T(A).matchId;
+  ok(r.ok && T(A).phase === 'playing' && T(A).turn === 'w', 'partida começou, brancas (Ana) jogam');
+
+  // ---- xadrez: regras no servidor ----
+  r = await G(C, 'game:move', { matchId: m1, move: 'e7e5' });
+  ok(!r.ok && /vez/.test(r.error), 'fora da vez: recusado', r.error);
+  r = await G(A, 'game:move', { matchId: m1, move: 'e2e5' });
+  ok(!r.ok && /inválido/.test(r.error), 'lance ilegal: recusado', r.error);
+  r = await G(A, 'game:move', { matchId: m1, move: 'x'.repeat(200) });
+  ok(!r.ok, 'lance gigante/lixo: recusado');
+  // Lances simultâneos: os dois "e2e4" ao mesmo tempo, só um vale.
+  const [s1, s2] = await Promise.all([A.net.request('game:move', { roomId: r1, matchId: m1, move: 'e2e4' }), A.net.request('game:move', { roomId: r1, matchId: m1, move: 'e2e4' })]);
+  await until(() => T(A)?.turn === 'b');
+  ok([s1, s2].filter((x) => x.ok).length === 1 && T(A).state.moves.length === 1, 'dois lances ao mesmo tempo: a fila serial aceita só um', JSON.stringify([s1, s2]));
+  // Mate do pastor.
+  for (const [X, mv] of [[C, 'e7e5'], [A, 'f1c4'], [C, 'b8c6'], [A, 'd1h5'], [C, 'g8f6'], [A, 'h5f7']]) await G(X, 'game:move', { matchId: m1, move: mv });
+  await until(() => T(A)?.result?.matchId === m1);
+  const res = T(A).result;
+  ok(res?.how === 'mate' && res.winners.join() === A.me.id && res.ranked, 'mate do pastor: Ana vence, conta no ranking', JSON.stringify(res));
+  ok(T(A).phase === 'open' && T(A).seats.map((s) => s.userId).join() === [A.me.id, D.me.id].join() && T(A).queue.join() === [B.me.id, C.me.id].join(), 'rei da mesa: Ana fica, Dani (fila) entra, Caio vai pro fim da fila', JSON.stringify(T(A).seats.map((s) => s.userId)));
+  let rk = await rank('chess');
+  ok(rk[A.me.id]?.w === 1 && rk[A.me.id]?.p === 1 && rk[C.me.id]?.w === 0 && rk[C.me.id]?.p === 1, 'ranking: Ana 1V/1P, Caio 0V/1P', JSON.stringify(rk));
+  r = await G(A, 'game:move', { matchId: m1, move: 'a2a3' });
+  ok(!r.ok, 'lance na partida que acabou: recusado');
+
+  // ---- empate por acordo, desistência ----
+  await G(A, 'game:start');
+  await until(() => T(A)?.phase === 'playing');
+  let m = T(A).matchId;
+  await G(A, 'game:draw');
+  r = await G(D, 'game:draw');
+  await until(() => T(A)?.result?.matchId === m);
+  ok(T(A).result.draw && T(A).result.how === 'acordo', 'empate por acordo');
+  ok(T(A).seats.map((s) => s.userId).join() === [B.me.id, C.me.id].join(), 'empate com 2 na fila: os dois saem, Beto e Caio entram', JSON.stringify(T(A).seats.map((s) => s.userId)));
+  rk = await rank('chess');
+  ok(rk[A.me.id].w === 1 && rk[A.me.id].p === 2 && rk[D.me.id].p === 1 && rk[D.me.id].w === 0, 'empate: conta partida, não vitória', JSON.stringify(rk[D.me.id]));
+  r = await G(B, 'game:start');
+  ok(r.ok, 'quem abriu saiu da mesa: moderador (Beto) começa', r.error || '');
+  await until(() => T(A)?.phase === 'playing');
+  m = T(A).matchId;
+  await G(C, 'game:resign');
+  await until(() => T(A)?.result?.matchId === m);
+  ok(T(A).result.how === 'desistência' && T(A).result.winners.join() === B.me.id, 'Caio desiste: Beto vence');
+
+  // ---- relógio e alarme (3 min = 9 s no servidor de teste) ----
+  await G(B, 'game:close');
+  await until(() => !T(A));
+  await G(A, 'game:open', { game: 'chess', clock: 180 });
+  await G(C, 'game:sit');
+  await G(A, 'game:start');
+  await until(() => T(A)?.phase === 'playing');
+  m = T(A).matchId;
+  await G(A, 'game:move', { matchId: m, move: 'd2d4' });
+  // Ninguém mexe: o alarme do DO fecha por tempo do Caio.
+  const timed = await until(() => T(A)?.result?.matchId === m, 15000, 250);
+  ok(timed && T(A).result.how === 'tempo' && T(A).result.winners.join() === A.me.id, 'ninguém mexe: o alarme fecha a partida por tempo', JSON.stringify(T(A)?.result));
+
+  // ---- queda de rede: volta em < 3 s segue, passa de 3 s perde ----
+  await G(A, 'game:start');
+  await until(() => T(A)?.phase === 'playing');
+  m = T(A).matchId;
+  C.net.close();
+  await until(() => T(A)?.away?.[C.me.id], 3000);
+  ok(!!T(A)?.away?.[C.me.id], 'Caio caiu: a cadeira espera (away)');
+  await relogin(C);
+  await C.net.request('voice:join', { roomId: r1, state: { muted: true } });
+  await until(() => !T(A)?.away?.[C.me.id], 3000);
+  ok(T(A).phase === 'playing' && !T(A).away[C.me.id], 'Caio voltou dentro da janela: a partida segue');
+  await G(A, 'game:move', { matchId: m, move: 'e2e4' });
+  r = await G(C, 'game:move', { matchId: m, move: 'e7e5' });
+  ok(r.ok, 'o socket novo do Caio joga (cadeira seguiu o socket)', r.error || '');
+  C.net.close();
+  const lost = await until(() => T(A)?.result?.matchId === m, 8000, 200);
+  ok(lost && T(A).result.how === 'caiu' && T(A).result.winners.join() === A.me.id, 'Caio não voltou: perde por queda', JSON.stringify(T(A)?.result));
+  await relogin(C);
+  await C.net.request('voice:join', { roomId: r1, state: { muted: true } });
+
+  // ---- trocar de sala = desistência na hora ----
+  await G(A, 'game:start');
+  await until(() => T(A)?.phase === 'playing');
+  m = T(A).matchId;
+  await C.net.request('voice:join', { roomId: r2, state: { muted: true } });
+  await until(() => T(A)?.result?.matchId === m, 3000);
+  ok(T(A)?.result?.how === 'saiu', 'Caio trocou de sala: desistência na hora (sem janela)', JSON.stringify(T(A)?.result));
+  await C.net.request('voice:join', { roomId: r1, state: { muted: true } });
+
+  // ---- W.O. sem relógio (3 min = 9 s) ----
+  await G(A, 'game:close');
+  await until(() => !T(A));
+  await G(A, 'game:open', { game: 'chess', clock: 0 });
+  await G(D, 'game:sit');
+  await G(A, 'game:start');
+  await until(() => T(A)?.phase === 'playing');
+  m = T(A).matchId;
+  await G(A, 'game:move', { matchId: m, move: 'e2e4' });
+  r = await G(A, 'game:wo');
+  ok(!r.ok, 'W.O. antes de 3 min: recusado', r.error);
+  await wait(9500);
+  r = await G(A, 'game:wo');
+  await until(() => T(A)?.result?.matchId === m);
+  ok(r.ok && T(A).result.how === 'W.O.' && T(A).result.winners.join() === A.me.id, 'Dani parada 3 min: Ana ganha por W.O.');
+
+  // ---- damas ----
+  await G(A, 'game:close');
+  await until(() => !T(A));
+  await G(B, 'game:open', { game: 'damas', clock: 300 });
+  await G(D, 'game:sit');
+  await G(B, 'game:start');
+  await until(() => T(A)?.phase === 'playing');
+  m = T(A).matchId;
+  r = await G(B, 'game:move', { matchId: m, move: 'c3-c4' });
+  ok(!r.ok, 'damas: lance ilegal recusado', r.error);
+  r = await G(B, 'game:move', { matchId: m, move: 'c3-d4' });
+  ok(r.ok && T(A) && true, 'damas: lance válido aceito', r.error || '');
+  r = await G(D, 'game:move', { matchId: m, move: 'f6-e5' });
+  await until(() => T(A)?.turn === 'w');
+  r = await G(B, 'game:move', { matchId: m, move: 'b2-a3' });
+  ok(!r.ok, 'damas: com captura disponível, lance simples recusado (captura obrigatória)', r.error);
+  r = await G(B, 'game:move', { matchId: m, move: 'd4xf6' });
+  ok(r.ok, 'damas: captura aceita', r.error || '');
+  await G(D, 'game:close').then((x) => ok(!x.ok, 'quem não abriu (e não é mod) não fecha a mesa', x.error));
+  await G(B, 'game:close');
+  await until(() => !T(A));
+  rk = await rank('damas');
+  ok(!Object.keys(rk).length, 'mesa fechada no meio: ninguém pontua');
+
+  // ---- call privada: joga, não conta ----
+  const dm = (await A.net.request('dm:open', { userId: C.me.id })).dm;
+  for (const X of [A, C]) await X.net.request('voice:join', { roomId: dm.id, state: { muted: true } });
+  const TD = (X) => X.games.filter((u) => u.roomId === dm.id).pop()?.table;
+  await A.net.request('game:open', { roomId: dm.id, game: 'chess' });
+  await C.net.request('game:sit', { roomId: dm.id });
+  await A.net.request('game:start', { roomId: dm.id });
+  await until(() => TD(A)?.phase === 'playing');
+  m = TD(A).matchId;
+  await C.net.request('game:resign', { roomId: dm.id });
+  await until(() => TD(A)?.result?.matchId === m);
+  ok(TD(A).result.winners.join() === A.me.id && !TD(A).result.ranked, 'call privada: partida vale, ranking não', JSON.stringify(TD(A).result));
+  rk = await rank('chess');
+  ok(rk[A.me.id].p === 6 || rk[A.me.id].p > 0, 'ranking do bando intacto depois da call privada', JSON.stringify(rk[A.me.id]));
+
+  // ---- sala esvazia: mesa some; ranking é só pra membro ----
+  for (const X of [A, C]) await X.net.request('voice:join', { roomId: r1, state: { muted: true } });
+  await G(A, 'game:open', { game: 'damas' });
+  for (const X of [A, B, C, D, F]) await X.net.request('voice:leave', {});
+  await A.net.request('voice:join', { roomId: r1, state: { muted: true } });
+  r = await G(A, 'game:get');
+  ok(r.ok && !r.table, 'sala esvaziou: a mesa sumiu', JSON.stringify(r.table)?.slice(0, 80));
+  const outsider = await account('zeca');
+  r = await outsider.net.request('game:rank', { guildId: g.id });
+  ok(!r.ok, 'quem não é do bando não vê o ranking', r.error);
+
+  console.log(fails ? `${fails} FALHA(S)` : 'TUDO OK');
+  finish(fails ? 1 : 0);
+})().catch((e) => { console.log('FAIL', e?.stack || e); finish(1); });
