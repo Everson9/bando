@@ -2170,6 +2170,18 @@ export class Hub extends DurableObject {
           return { ok: true };
         });
       }),
+      // "Encerrar": ends the current video and drops every queued one the caller could remove itself
+      // (a regular user's stop never deletes someone else's queued video; that one plays next).
+      'watch:stop': H(function ({ att, me, d }) {
+        if (att.voice?.roomId !== d.roomId) return { ok: false, error: 'Só quem está na call' };
+        return this.withMusic(d.roomId, async () => {
+          const st = this.watchGet(d.roomId);
+          if (!this.watchControl(me, d.roomId, st.current)) return { ok: false, error: 'Só quem pôs o vídeo ou um moderador' };
+          st.queue = st.queue.filter((x) => !this.watchControl(me, d.roomId, x));
+          await this.watchNext(d.roomId, st);
+          return { ok: true };
+        });
+      }),
       'watch:remove': H(function ({ att, me, d }) {
         if (att.voice?.roomId !== d.roomId) return { ok: false, error: 'Só quem está na call' };
         return this.withMusic(d.roomId, () => {

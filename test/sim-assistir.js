@@ -133,11 +133,30 @@ async function main() {
   b = await poll(beto, (s) => s.cur?.duration > 0, 10000);
   ok(b.cur?.duration > 0, 'o player mandou a duração (meta) e o servidor repassou', String(b.cur?.duration));
   ok(a.pauseBtn && !b.pauseBtn, 'só a Ana (quem pôs) tem os controles; o Beto não', JSON.stringify({ ana: a.pauseBtn, beto: b.pauseBtn }));
-  if (process.env.SHOTS) { await wait(1500); fs.mkdirSync(process.env.SHOTS, { recursive: true }); fs.writeFileSync(path.join(process.env.SHOTS, 'assistir-ana.png'), (await ana.webContents.capturePage()).toPNG()); }
+  if (process.env.SHOTS) { await wait(1500); fs.mkdirSync(process.env.SHOTS, { recursive: true }); fs.writeFileSync(path.join(process.env.SHOTS, 'assistir-ana.png'), (await ana.webContents.capturePage()).toPNG()); await wait(5000); fs.writeFileSync(path.join(process.env.SHOTS, 'assistir-5s.png'), (await ana.webContents.capturePage()).toPNG()); }
+
+  // The bar's buttons never overlap each other or the title, even in a narrow window (they wrap).
+  const LAYOUT = `const bar = document.querySelector('.tile[data-key="watch"] .watch-bar'); if (!bar) return 'sem barra';
+    const br = bar.getBoundingClientRect(), els = [...bar.querySelectorAll('button, .watch-info')].map((e) => e.getBoundingClientRect()).filter((r) => r.width);
+    const out = els.filter((r) => r.left < br.left - 1 || r.right > br.right + 1 || r.bottom > br.bottom + 1).length;
+    let over = 0; for (let i = 0; i < els.length; i++) for (let j = i + 1; j < els.length; j++) { const p = els[i], q = els[j]; if (p.left < q.right - 1 && q.left < p.right - 1 && p.top < q.bottom - 1 && q.top < p.bottom - 1) over++; }
+    const st = document.querySelector('.tile[data-key="watch"] [data-act="wstop"]'), fs = document.querySelector('.tile[data-key="watch"] [data-act="wfs"]');
+    return { out, over, stop: !!st, fs: !!fs, w: Math.round(br.width) };`;
+  const wide = await js(ana, LAYOUT);
+  ok(wide.out === 0 && wide.over === 0 && wide.stop && wide.fs, 'barra larga: nada sobreposto, tem Encerrar e Tela cheia', JSON.stringify(wide));
+  const [ow, oh] = ana.getSize();
+  ana.setSize(760, 620); await wait(900);
+  const narrow = await js(ana, LAYOUT);
+  ok(narrow.out === 0 && narrow.over === 0, 'janela estreita: botões quebram de linha, nada sobreposto', JSON.stringify(narrow));
+  if (process.env.SHOTS) fs.writeFileSync(path.join(process.env.SHOTS, 'assistir-estreito.png'), (await ana.webContents.capturePage()).toPNG());
+  ana.setSize(ow, oh); await wait(600);
+  const bStop = await js(beto, `return !!document.querySelector('.tile[data-key="watch"] [data-act="wstop"]')`);
+  ok(!bStop, 'Beto (sem controle) não vê o Encerrar');
 
   await js(ana, `document.querySelector('.tile[data-key="watch"] [data-act="wpause"]').click(); return 1`);
   b = await poll(beto, (s) => s.cur?.paused && s.yt === 2, 8000);
   ok(b.cur?.paused && b.yt === 2, 'Ana pausou: o player do Beto pausou', JSON.stringify(b));
+  if (process.env.SHOTS) { await wait(800); fs.writeFileSync(path.join(process.env.SHOTS, 'assistir-pausado.png'), (await beto.webContents.capturePage()).toPNG()); }
   await js(ana, `await window.__bandoNet.request('watch:seek', { roomId: ${JSON.stringify(room)}, at: 10 }); await window.__bandoNet.request('watch:pause', { roomId: ${JSON.stringify(room)}, on: false }); return 1`);
   b = await poll(beto, (s) => !s.cur?.paused && s.yt === 1 && s.t >= 9 && s.t <= 14, 12000);
   ok(!b.cur?.paused && b.t >= 9 && b.t <= 14, 'Ana foi pra 0:10 e despausou: o Beto está em ~0:10', String(b.t));
@@ -152,7 +171,7 @@ async function main() {
   const exp = await js(ana, `return window.__bando.watch.t`);
   ok(b.tile && b.yt === 1 && Math.abs(b.t - exp) < 4, 'Beto voltou pro vídeo já sincronizado', `beto ${b.t} ana ${exp}`);
 
-  await js(ana, `document.querySelector('.tile[data-key="watch"] [data-act="wskip"]').click(); return 1`);
+  await js(ana, `document.querySelector('.tile[data-key="watch"] [data-act="wstop"]').click(); return 1`);
   a = await poll(ana, (s) => !s.cur && !s.tile, 8000);
   b = await poll(beto, (s) => !s.cur && !s.tile, 8000);
   ok(!a.tile && !b.tile, 'Ana encerrou: o quadrado sumiu dos dois');

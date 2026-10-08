@@ -3,10 +3,21 @@
 <head>
   <meta charset="utf-8" />
   <title>Bando player</title>
-  <style>html, body { margin: 0; background: #000; overflow: hidden; } #p { width: 100vw; height: 100vh; }</style>
+  <style>
+    html, body { margin: 0; background: #000; overflow: hidden; }
+    #p { position: fixed; inset: 0; width: 100vw; height: 100vh; }
+    /* The app has its own controls: this sheet sits over the embed so the mouse never reaches it, and
+       YouTube's hover chrome (title, share, "Mais vídeos") stays hidden while the video plays. */
+    #shield { position: fixed; inset: 0; z-index: 2; }
+    /* Paused: YouTube paints its title, share and "Mais vídeos" over the frame; this frosts it out. */
+    #paused { position: fixed; inset: 0; z-index: 3; display: none; place-items: center; background: rgba(8, 9, 11, 0.72); backdrop-filter: blur(18px); color: #F2F3F5; font: 700 18px system-ui, sans-serif; letter-spacing: 0.5px; }
+    body.paused #paused { display: grid; }
+  </style>
 </head>
 <body>
   <div id="p"></div>
+  <div id="shield"></div>
+  <div id="paused">PAUSADO</div>
   <script>
     // Hosted YouTube player for the Bando app (the app runs from file://, which the YouTube embed
     // rejects). The app drives it with postMessage: {cmd:'load', id, start, playing}, {cmd:'pause'},
@@ -23,12 +34,15 @@
     window.onYouTubeIframeAPIReady = () => {
       player = new YT.Player('p', {
         width: '100%', height: '100%',
-        playerVars: { autoplay: 1, controls: 0, disablekb: 1, modestbranding: 1, rel: 0, playsinline: 1 },
+        playerVars: { autoplay: 1, controls: 0, disablekb: 1, modestbranding: 1, rel: 0, playsinline: 1, iv_load_policy: 3, fs: 0, cc_load_policy: 0 },
         events: {
           onReady: () => { ready = true; say({ ev: 'ready' }); if (pending) run(pending); pending = null; },
           onStateChange: (e) => {
             if (e.data === YT.PlayerState.ENDED) say({ ev: 'ended', id: current });
             say({ ev: 'state', id: current, state: e.data });
+            // Auto captions (YouTube turns them on for some languages) would cover the picture.
+            if (e.data === YT.PlayerState.PLAYING) { try { player.unloadModule('captions'); player.unloadModule('cc'); } catch {} }
+            document.body.classList.toggle('paused', e.data === YT.PlayerState.PAUSED && !!current);
             if (e.data === YT.PlayerState.PLAYING && current && metaSent !== current) {
               metaSent = current;
               const vd = player.getVideoData ? player.getVideoData() : {};
@@ -51,9 +65,16 @@
       else if (m.cmd === 'play') { if (m.at != null) player.seekTo(m.at, true); player.playVideo(); }
       else if (m.cmd === 'seek') player.seekTo(m.at, true);
       else if (m.cmd === 'volume') player.setVolume(Math.round(m.v));
-      else if (m.cmd === 'stop') { current = null; player.stopVideo(); }
+      else if (m.cmd === 'stop') { current = null; document.body.classList.remove('paused'); player.stopVideo(); }
       else if (m.cmd === 'golive') { player.seekTo(player.getDuration() || 0, true); player.playVideo(); }
     }
+    // The frame changes size a lot (tile to fullscreen and back, focus row): YouTube's player can
+    // keep the old layout and draw the video off to one side, so it gets the new size explicitly.
+    let resizeT = 0;
+    window.addEventListener('resize', () => {
+      clearTimeout(resizeT);
+      resizeT = setTimeout(() => { if (ready) player.setSize(innerWidth, innerHeight); }, 120);
+    });
     window.addEventListener('message', (e) => { if (e.data && e.data.bando) run(e.data); });
     setInterval(() => { if (ready && current) say({ ev: 'time', id: current, t: player.getCurrentTime() || 0, d: player.getDuration() || 0 }); }, 1000);
   </script>

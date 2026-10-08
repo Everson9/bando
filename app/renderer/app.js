@@ -2959,7 +2959,7 @@ function renderStage() {
     const acts = [];
     if (!t.isMe && t.kind === 'screen') acts.push(['svol', 'volume', 'Volume da live'], ['unwatch', 'eyeOff', 'Parar de assistir']);
     if (!t.isMe && (t.kind === 'avatar' || t.kind === 'cam')) acts.push(['uvol', 'volume', `Volume de ${t.u.name}`]);
-    if (t.kind === 'screen' || t.kind === 'cam' || t.kind === 'watch') acts.push(['fs', 'max', 'Tela cheia']);
+    if (t.kind === 'screen' || t.kind === 'cam') acts.push(['fs', 'max', 'Tela cheia']); // the video has it in its own bar
     const actsHTML = acts.map(([a, i, title]) => `<button data-act="${a}" title="${esc(title)}">${icon(i)}</button>`).join('');
     const actsBox = $('.tile-actions', el);
     if (actsBox.dataset.sig !== actsHTML) { actsBox.innerHTML = actsHTML; actsBox.dataset.sig = actsHTML; }
@@ -3283,13 +3283,17 @@ function renderWatchTile(el, body, t) {
   }
   $('.watch-sync', body).hidden = !watch.syncing;
   const can = canControlWatch(c), paused = c.pausedAt != null, q = watch.state.queue || [];
-  const bar = `${brand('yt', 'YouTube')}<b class="watch-title" title="${esc(c.title)}">${esc(c.title)}</b><small class="muted">por ${esc(c.by)}</small><span class="watch-time" data-wtime></span>
-    ${can ? `<button data-act="${paused ? 'wplay' : 'wpause'}" title="${paused ? 'Tocar' : 'Pausar'}">${icon(paused ? 'play' : 'pause')}</button>
+  // Two groups: what's on (title, who, time) and the buttons. A narrow tile wraps the buttons onto
+  // their own line instead of squeezing them over the title.
+  const bar = `<div class="watch-info">${brand('yt', 'YouTube')}<b class="watch-title" title="${esc(c.title)}">${esc(c.title)}</b><small class="muted">por ${esc(c.by)}</small><span class="watch-time" data-wtime></span></div>
+    <div class="watch-ctl">${can ? `<button data-act="${paused ? 'wplay' : 'wpause'}" title="${paused ? 'Tocar' : 'Pausar'}">${icon(paused ? 'play' : 'pause')}</button>
     ${c.live ? '' : `<button data-act="wback" title="Voltar 10 s">−10</button><button data-act="wfwd" title="Avançar 10 s">+10</button>`}
-    <button data-act="wskip" title="${q.length ? 'Próximo vídeo' : 'Encerrar o vídeo'}">${icon('skip')}</button>` : ''}
+    ${q.length ? `<button data-act="wskip" title="Próximo vídeo da fila">${icon('skip')}</button>` : ''}` : ''}
     ${q.length ? `<button data-act="wqueue" title="Fila">+${q.length}</button>` : ''}
     <button data-act="wvol" title="Volume do vídeo">${icon('volume')}</button>
-    <button data-act="wleave" title="Sair do vídeo (só pra você)">${icon('eyeOff')}</button>`;
+    <button data-act="wleave" title="Sair do vídeo (só pra você)">${icon('eyeOff')}</button>
+    <button data-act="wfs" title="Tela cheia">${icon('max')}</button>
+    ${can ? `<button class="watch-stop" data-act="wstop" title="Encerrar o vídeo pra todo mundo">${icon('stop')}Encerrar</button>` : ''}</div>`;
   const barEl = $('.watch-bar', body);
   if (barEl.dataset.sig !== bar) { barEl.innerHTML = bar; barEl.dataset.sig = bar; }
   updateWatchTime();
@@ -3305,6 +3309,8 @@ function watchAction(act, e) {
   if (act === 'wback') return req('watch:seek', { at: watchPos(c) - 10 });
   if (act === 'wfwd') return req('watch:seek', { at: watchPos(c) + 10 });
   if (act === 'wskip') return req('watch:skip');
+  if (act === 'wstop') return req('watch:stop');
+  if (act === 'wfs') return (document.fullscreenElement ? document.exitFullscreen() : tileEls.get('watch')?.requestFullscreen())?.catch?.(() => {});
   if (act === 'wqueue') return watchQueueMenu(e.clientX - 160, e.clientY - 20);
   if (act === 'wvol') return menu(e.clientX - 120, e.clientY - 70, [{ label: 'Volume do vídeo (só pra você)', value: LS.get('watchVolume', 80), max: 100, range: (v) => { LS.set('watchVolume', v); watchVolume(); } }]);
 }

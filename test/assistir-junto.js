@@ -154,6 +154,23 @@ const until = async (fn, ms = 8000, step = 100) => { const t0 = Date.now(); whil
   await W(B, 'watch:skip');
   await until(() => !last(A)?.current, 3000);
 
+  // "Encerrar" (watch:stop): ends the video and drops the queued ones the caller could remove.
+  await W(D, 'watch:add', { url: 'https://youtu.be/jNQXAC9IVRw' });
+  await until(() => last(A)?.current);
+  await W(D, 'watch:add', { url: 'https://www.youtube.com/shorts/jNQXAC9IVRw' });
+  await W(Cn, 'watch:add', { url: 'https://youtu.be/jNQXAC9IVRw' });
+  await until(() => last(A)?.queue?.length === 2, 3000);
+  r = await W(Cn, 'watch:stop');
+  ok(!r.ok, 'quem não controla não encerra', r.error);
+  r = await W(D, 'watch:stop');
+  await until(() => last(A)?.current?.byUserId === Cn.me.id, 3000);
+  ok(r.ok && last(A)?.current?.byUserId === Cn.me.id && !last(A).queue.length, 'Dani encerra: os dela saem, o do Caio (dele) toca em seguida', JSON.stringify(last(A)?.queue));
+  await W(D, 'watch:add', { url: 'https://youtu.be/jNQXAC9IVRw' });
+  await until(() => last(A)?.queue?.length === 1, 3000);
+  r = await W(B, 'watch:stop');
+  await until(() => !last(A)?.current, 3000);
+  ok(r.ok && !last(A)?.current && !last(A).queue.length, 'moderador encerra: vídeo e fila inteira saem');
+
   // Everyone leaves: the room's watch state goes.
   await W(B, 'watch:add', { url: 'https://youtu.be/jNQXAC9IVRw' });
   for (const X of [A, B, C, D]) await X.net.request('voice:leave', {});
