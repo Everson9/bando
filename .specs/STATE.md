@@ -1,5 +1,23 @@
 # STATE
 
+## 0.2.35 PUBLISHED — Windows (2026-10-08 ~19:04, 3 online notified) + server fba23adf
+- **Mover de call** (plan mover-call.md):
+  - moderator and up, drag in the sidebar or right-click › "Mover pra <sala>";
+  - server `voice:move` with ack from the moved person's app (10 s), newest moveId wins, old app = notice.
+- **Assistir junto** (plan youtube-junto.md):
+  - "TV" button in the call; video/Shorts/YouTube live; collective tile featured, synced to the server clock;
+  - controls: who put it on + mods (anyone if that person left); the Rádio pauses/resumes on its own;
+  - "Sair do vídeo" per person;
+  - YouTube/Spotify icons in the Rádio.
+- **Codex r9 (fixed):** duration only from a controller or 2 people agreeing; the Rádio doesn't play over a video; room switch clears the video.
+- **Tests:**
+  - mover-call 16/16, sim-mod-mute 25/25;
+  - assistir-junto 30/30, sim-assistir 13/13 (real YouTube);
+  - e2e 34/0, freio-relatorio 72/72, invisivel 30/30;
+  - call-restart 12/12, sim-mic 21/21.
+- Mac still on 0.2.32 (Actions without minutes). Mini-games: pending (plan-first).
+
+
 ## 0.2.34 PUBLISHED — Windows (2026-10-08 ~18:03, 5 online notified)
 - "Gravar e ouvir (5 s)" in Settings › Voz: the mic through the real chain + a local WebRTC loop (call Opus munge, 64 kbps), recorded and played back. "Testar" only draws the level bar.
 - Built locally (Actions without minutes; the tag's CI fails without a runner). Mac stays on 0.2.32.
