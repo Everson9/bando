@@ -2757,6 +2757,14 @@ async function reportProblem() {
 }
 engine.addEventListener('sfufail', (e) => sendCallReport('sfu-fallback', { reason: e.detail?.reason }));
 engine.addEventListener('linkfail', (e) => sendCallReport('link-fail', { uid: e.detail?.userId, state: e.detail?.state, rebuild: e.detail?.rebuild }));
+// Past 98% of the month's free tier the server stops handing out relay (TURN): a friend behind some
+// networks then never connects. Say why, once per app run, instead of a link that silently fails.
+let relayCutSaid = false;
+engine.addEventListener('linkfail', () => {
+  if (relayCutSaid || engine.relay !== false || engine.sfuBrake !== 'off') return;
+  relayCutSaid = true;
+  toast('O limite do mês do servidor de conexão acabou: alguns amigos podem não conectar até o dia 1.', true);
+});
 // My mic hears a voice but what goes out never lights the ring (engine #checkMicDead).
 // The engine says it once per call: a report that can't go right now (another one going out, the
 // 2 min gap) is retried a few times instead of lost.
