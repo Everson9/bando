@@ -1,5 +1,14 @@
 # STATE
 
+## Assistir junto fixes — COMMITTED cc39161, NOT DEPLOYED/PUBLISHED (2026-10-08 night, owner away in /loop)
+- Owner's prints: tile drawn off to one side after leaving fullscreen; bar buttons overlapping (and the tile's fullscreen button over the bar); no "close video" button; YouTube chrome (title, share, "Mais vídeos") all over the video.
+- **Server/player (web/public/player.html, served — fixes reach 0.2.35 users on deploy):** a sheet over the embed so hover never reaches YouTube (its chrome fades while playing); paused = frosted cover "PAUSADO"; `setSize` on every resize (the fullscreen glitch); iv_load_policy 3, captions module unloaded.
+- **Server:** `watch:stop` ("Encerrar"): ends the video + drops the queued ones the caller could remove (a mod clears all).
+- **App (needs a release):** bar = info group + buttons group that wraps to its own line when narrow; "Encerrar" (red, controllers only); skip only when there's a queue; fullscreen moved into the bar.
+- Tests: assistir-junto 33/33, sim-assistir 16/16 (layout wide + 760px window, frosted pause shot).
+- **Deploy pending:** `cd web && npx wrangler deploy --var "SFU_TESTERS:zzsfu_*" --var "SFU_ENABLED:1"` ONLY with `node scripts/admin.js calls` at 0 (19:30 there were 2 in call). App 0.2.36 release: owner decides (batch rule).
+- Also committed a6a909b (admin `calls` + panel tiles from another session, it was working).
+
 ## 0.2.35 PUBLISHED — Windows (2026-10-08 ~19:04, 3 online notified) + server fba23adf
 - **Mover de call** (plan mover-call.md):
   - moderator and up, drag in the sidebar or right-click › "Mover pra <sala>";
