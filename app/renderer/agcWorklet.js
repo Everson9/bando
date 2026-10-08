@@ -11,8 +11,10 @@ const UP_DB_S = 6;      // slow up: no pumping on a single loud word
 const DOWN_DB_S = 30;   // fast down: a shout gets tamed quickly (the limiter catches the first peaks)
 const SPEECH_OVER_FLOOR_DB = 10;
 const SPEECH_MIN_DB = -65;
-// Leftover noise in the pauses is never lifted above this: it stays under the noise gate (default
-// -50 open / -56 close) instead of opening it between words. A noisy mic gets less lift, by design.
+// The AGC never lifts leftover noise in the pauses above this, so it stays under the noise gate
+// (default -50 open / -56 close) instead of opening it between words. A noisy mic gets less lift, by
+// design. A floor above -56 dBFS is already over the gate before any gain: the AGC still cuts at most
+// MIN_GAIN_DB there (cutting more would bury the speech with it).
 const NOISE_CEIL_DB = -62;
 const CHUNK_BLOCKS = 37; // ~100 ms of 128-sample blocks at 48 kHz
 

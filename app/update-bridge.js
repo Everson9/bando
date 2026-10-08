@@ -27,7 +27,19 @@ function start() {
     fs.writeFileSync(file, '﻿' + SCRIPT);
     fs.writeFileSync(launcher, LAUNCHER);
     fs.writeFileSync(WAIT, String(Date.now()));
-    spawn('wscript.exe', ['//B', '//Nologo', launcher, file, WAIT], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+    // Windows Script Host missing or disabled by policy: the old way (cmd 'start' -> powershell)
+    // still shows the card, with a console flash. Without the 'error' listener a missing wscript
+    // would throw in the main process right as the installer starts.
+    const legacy = () => {
+      try {
+        spawn('cmd.exe', ['/d', '/c', 'start', '""', 'powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', file, '-Wait', WAIT],
+          { detached: true, stdio: 'ignore', windowsHide: true }).on('error', () => {}).unref();
+      } catch {}
+    };
+    const ws = spawn('wscript.exe', ['//B', '//Nologo', launcher, file, WAIT], { detached: true, stdio: 'ignore', windowsHide: true });
+    ws.on('error', legacy);
+    ws.on('exit', (code) => { if (code) legacy(); });
+    ws.unref();
   } catch {}
 }
 
