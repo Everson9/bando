@@ -605,7 +605,7 @@ export class Hub extends DurableObject {
     }
     // A reading pushed from the owner's PC (scripts/painel.js) or the hourly cron.
     if (d.op === 'usage:put' && d.usage?.values) {
-      this.sql.exec('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', 'usage:last', JSON.stringify({ at: String(d.usage.at || new Date().toISOString()), values: d.usage.values, detail: d.usage.detail || {}, from: String(d.from || 'pc').slice(0, 10), ...this.estSnap() }));
+      this.sql.exec('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', 'usage:last', JSON.stringify({ at: new Date(Math.min(Date.parse(d.usage.at) || Date.now(), Date.now())).toISOString(), values: d.usage.values, detail: d.usage.detail || {}, from: String(d.from || 'pc').slice(0, 10), ...this.estSnap() }));
       // reset: true = the owner says this reading is right even if lower than the month's maximum.
       return json({ ok: true, brake: this.brakeCheck(true, d.reset === true) });
     }
@@ -620,7 +620,12 @@ export class Hub extends DurableObject {
         const u = await cloudUsage(this.env.CF_API_TOKEN, this.env.CF_ACCOUNT_ID);
         this.sql.exec('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', 'usage:last', JSON.stringify({ ...u, from: 'servidor', ...this.estSnap() }));
         return json({ ok: true, usage: u, brake: this.brakeCheck(true) });
-      } catch (e) { return json({ ok: false, error: String(e.message || e).slice(0, 200) }); }
+      } catch (e) {
+        // A broken token / GraphQL error used to go unnoticed (the cron drops the answer): log it and
+        // still re-decide the brake (the reading ages into 'stale' and the decision must follow).
+        console.error('usage:refresh failed', String(e?.message || e).slice(0, 200));
+        return json({ ok: false, error: String(e.message || e).slice(0, 200), brake: this.brakeCheck(true) });
+      }
     }
     // Usage brake as the server sees it right now (level, %, which source decided).
     if (d.op === 'brake') return json({ ok: true, brake: this.brakeCheck(true) });
