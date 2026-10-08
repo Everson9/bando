@@ -103,6 +103,7 @@ const BROWSER = {
   cookie: 'CONSENT=YES+1; SOCS=CAI',
 };
 const MUSIC_QUEUE = 100;
+const WATCH_QUEUE = 30; // "Assistir junto" (plan youtube-junto.md): videos waiting in a room
 // Token cost of the events that write to storage (see the write brake in webSocketMessage).
 const WRITE_COST = { 'msg:send': 1, 'msg:edit': 1, 'msg:react': 1, 'guild:create': 5, 'channel:create': 2, 'channel:rename': 1 };
 
@@ -808,6 +809,49 @@ export class Hub extends DurableObject {
     }
     if (had) this.broadcastVoice(roomId); // members' sidebars drop the participants
     this.sql.exec('DELETE FROM kv WHERE k = ?', 'music:' + roomId);
+    this.sql.exec('DELETE FROM kv WHERE k = ?', 'watch:' + roomId);
+  }
+
+  // ---------- "Assistir junto" (plan .specs/planos/youtube-junto.md) ----------
+  // A YouTube video everyone in a voice room watches in sync, separate from the Rádio. Like the Rádio,
+  // each client plays the official embed itself against the server clock; nothing is re-streamed.
+  // Only the people IN the room get the state (never the whole bando). Same lock as the Rádio
+  // (withMusic): the watch pauses/resumes the room's Rádio and both states change one at a time.
+  watchGet(roomId) {
+    const row = [...this.sql.exec('SELECT v FROM kv WHERE k = ?', 'watch:' + roomId)][0];
+    const st = row ? JSON.parse(row.v) : { queue: [], current: null, radioPause: null };
+    // After a hibernation the room may be empty: what's left there is stale.
+    if (row && !this.voiceList(roomId).length) { this.sql.exec('DELETE FROM kv WHERE k = ?', 'watch:' + roomId); return { queue: [], current: null, radioPause: null }; }
+    return st;
+  }
+  watchSet(roomId, st) {
+    if (!st.current && !st.queue.length) this.sql.exec('DELETE FROM kv WHERE k = ?', 'watch:' + roomId);
+    else this.sql.exec('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', 'watch:' + roomId, JSON.stringify(st));
+    const out = { roomId, state: { queue: st.queue, current: st.current }, now: Date.now() };
+    for (const p of this.voiceList(roomId)) this.toSid(p.socketId, 'watch:update', out);
+  }
+  // Next video, or none: then the Rádio comes back if the watch paused it and nobody touched it since.
+  watchNext(roomId, st) {
+    const next = st.queue.shift();
+    st.current = next ? { ...next, startedAt: Date.now() + 1500 - (next.start || 0) * 1000, pausedAt: null, duration: null } : null;
+    if (!st.current && st.radioPause) {
+      const m = this.musicGet(roomId);
+      if (m.current && m.current.key === st.radioPause.key && m.current.pausedAt === st.radioPause.pausedAt) {
+        m.current.startedAt = Date.now() - m.current.pausedAt; m.current.pausedAt = null;
+        this.musicSet(roomId, m);
+      }
+      st.radioPause = null;
+    }
+    this.watchSet(roomId, st);
+  }
+  // Who may pause/seek/skip/end the current video: who put it on, a moderator and up of the bando,
+  // or anyone in the room once that person left it.
+  watchControl(me, roomId, cur) {
+    if (!cur) return false;
+    if (cur.byUserId === me.id) return true;
+    const g = this.access(me.id, roomId)?.guild;
+    if (g && this.rank(g, me.id) >= 1) return true;
+    return !this.voiceList(roomId).some((p) => p.userId === cur.byUserId);
   }
 
   // ---------- music ("Rádio do bando") ----------
@@ -1219,6 +1263,7 @@ export class Hub extends DurableObject {
   leftVoice(sid, roomId, reason = 'drop') {
     this.broadcastVoice(roomId);
     if (!this.voiceList(roomId).length && this.musicGet(roomId).current) this.musicSet(roomId, { queue: [], current: null });
+    if (!this.voiceList(roomId).length) this.sql.exec('DELETE FROM kv WHERE k = ?', 'watch:' + roomId);
     for (const p of this.voiceList(roomId)) this.toSid(p.socketId, 'voice:peer-left', { socketId: sid, reason });
   }
 
@@ -2039,6 +2084,120 @@ export class Hub extends DurableObject {
           if (items.length === 1) return { ok: true, title: label, count: 1 };
           const left = items.length - add.length;
           return { ok: true, title: `${label} · ${add.length} músicas${left ? ` (fila cheia: ${left} ficaram de fora)` : ''}`, count: add.length };
+        });
+      }),
+
+      // ----- "Assistir junto" -----
+      'watch:get': H(function ({ att, d }) {
+        if (att.voice?.roomId !== d.roomId) return { ok: false, error: 'Só quem está na call' };
+        const st = this.watchGet(d.roomId);
+        return { ok: true, state: { queue: st.queue, current: st.current }, now: Date.now() };
+      }),
+      'watch:add': H(async function ({ ws, att, me, d }) {
+        if (att.voice?.roomId !== d.roomId) return { ok: false, error: 'Entre na call pra assistir junto' };
+        const url = String(d.url || '').trim().slice(0, 500);
+        const m = /(?:youtu\.be\/|youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/|live\/|embed\/))([\w-]{11})/.exec(url);
+        if (!m) return { ok: false, error: 'Cola um link de vídeo do YouTube' };
+        const id = m[1];
+        // ?t=90, t=1m30s, start=90: where the video starts.
+        const tm = /[?&#](?:t|start)=(?:(\d+)h)?(?:(\d+)m)?(\d+)?s?/.exec(url);
+        const start = tm ? Math.min(86400, (+tm[1] || 0) * 3600 + (+tm[2] || 0) * 60 + (+tm[3] || 0)) : 0;
+        let title = 'Vídeo do YouTube', author = '';
+        try {
+          const r = await fetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent('https://www.youtube.com/watch?v=' + id)}`, { signal: AbortSignal.timeout(8000) });
+          if (r.ok) { const j = await r.json(); title = String(j.title || title).slice(0, 120); author = String(j.author_name || '').slice(0, 60); }
+          else if (r.status === 401 || r.status === 403) return { ok: false, error: 'Esse vídeo não pode tocar fora do YouTube' };
+          else if (r.status === 404 || r.status === 400) return { ok: false, error: 'Vídeo não encontrado' };
+        } catch {}
+        return this.withMusic(d.roomId, () => {
+          if (this.att(ws).voice?.roomId !== d.roomId) return { ok: false, error: 'Entre na call pra assistir junto' };
+          const st = this.watchGet(d.roomId);
+          if (st.queue.length >= WATCH_QUEUE) return { ok: false, error: `Fila cheia (${WATCH_QUEUE})` };
+          const was = !!st.current;
+          st.queue.push({ key: newId(), id, title, author, start, live: /\/live\//.test(url), src: 'yt', byUserId: me.id, by: me.name });
+          if (!st.current) {
+            // First video: the room's Rádio pauses (and only comes back if still as the watch left it).
+            const mu = this.musicGet(d.roomId);
+            if (mu.current && mu.current.pausedAt == null) {
+              mu.current.pausedAt = Math.max(0, Date.now() - mu.current.startedAt);
+              this.musicSet(d.roomId, mu);
+              st.radioPause = { key: mu.current.key, pausedAt: mu.current.pausedAt };
+            }
+            this.watchNext(d.roomId, st);
+          } else this.watchSet(d.roomId, st);
+          return { ok: true, title, queued: was ? st.queue.length : 0 };
+        });
+      }),
+      'watch:pause': H(function ({ att, me, d }) {
+        if (att.voice?.roomId !== d.roomId) return { ok: false, error: 'Só quem está na call' };
+        return this.withMusic(d.roomId, () => {
+          const st = this.watchGet(d.roomId);
+          if (!this.watchControl(me, d.roomId, st.current)) return { ok: false, error: 'Só quem pôs o vídeo ou um moderador' };
+          const c = st.current;
+          if (d.on && c.pausedAt == null) c.pausedAt = Math.max(0, Date.now() - c.startedAt);
+          // A live resumes at "now" (the client goes to the live edge); a video where it stopped.
+          if (!d.on && c.pausedAt != null) { c.startedAt = Date.now() - c.pausedAt; c.pausedAt = null; }
+          this.watchSet(d.roomId, st);
+          return { ok: true };
+        });
+      }),
+      'watch:seek': H(function ({ att, me, d }) {
+        if (att.voice?.roomId !== d.roomId) return { ok: false, error: 'Só quem está na call' };
+        return this.withMusic(d.roomId, () => {
+          const st = this.watchGet(d.roomId);
+          if (!this.watchControl(me, d.roomId, st.current)) return { ok: false, error: 'Só quem pôs o vídeo ou um moderador' };
+          const c = st.current;
+          if (c.live) return { ok: false, error: 'Live não dá pra avançar' };
+          let at = Math.max(0, +d.at || 0);
+          if (c.duration) at = Math.min(at, Math.max(0, c.duration - 1));
+          if (c.pausedAt != null) c.pausedAt = at * 1000; else c.startedAt = Date.now() - at * 1000;
+          this.watchSet(d.roomId, st);
+          return { ok: true };
+        });
+      }),
+      'watch:skip': H(function ({ att, me, d }) {
+        if (att.voice?.roomId !== d.roomId) return { ok: false, error: 'Só quem está na call' };
+        return this.withMusic(d.roomId, () => {
+          const st = this.watchGet(d.roomId);
+          if (!this.watchControl(me, d.roomId, st.current)) return { ok: false, error: 'Só quem pôs o vídeo ou um moderador' };
+          this.watchNext(d.roomId, st);
+          return { ok: true };
+        });
+      }),
+      'watch:remove': H(function ({ att, me, d }) {
+        if (att.voice?.roomId !== d.roomId) return { ok: false, error: 'Só quem está na call' };
+        return this.withMusic(d.roomId, () => {
+          const st = this.watchGet(d.roomId);
+          const i = st.queue.findIndex((x) => x.key === d.key);
+          if (i < 0) return { ok: false, error: 'Não está mais na fila' };
+          if (!this.watchControl(me, d.roomId, st.queue[i])) return { ok: false, error: 'Só quem pôs o vídeo ou um moderador' };
+          st.queue.splice(i, 1);
+          this.watchSet(d.roomId, st);
+          return { ok: true };
+        });
+      }),
+      // The player says the video is over. From someone who controls it, or when the server's own
+      // clock agrees (position >= duration - 5 s): anyone else's "ended" would skip it for everyone.
+      'watch:ended': H(function ({ att, me, d }) {
+        if (att.voice?.roomId !== d.roomId) return;
+        return this.withMusic(d.roomId, () => {
+          const st = this.watchGet(d.roomId);
+          const c = st.current;
+          if (!c || c.key !== d.key || c.pausedAt != null) return;
+          const pos = (Date.now() - c.startedAt) / 1000;
+          if (this.watchControl(me, d.roomId, c) || (c.duration && !c.live && pos >= c.duration - 5)) this.watchNext(d.roomId, st);
+        });
+      }),
+      // First player to load says the length and whether it is a live (YouTube knows, not the URL).
+      'watch:meta': H(function ({ att, d }) {
+        if (att.voice?.roomId !== d.roomId) return;
+        return this.withMusic(d.roomId, () => {
+          const st = this.watchGet(d.roomId);
+          const c = st.current;
+          if (!c || c.key !== d.key || c.duration != null) return;
+          c.live = !!d.live;
+          c.duration = c.live ? 0 : Math.max(1, Math.min(86400, +d.duration || 0)) || null;
+          this.watchSet(d.roomId, st);
         });
       }),
 
