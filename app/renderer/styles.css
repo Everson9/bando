@@ -734,3 +734,11 @@ svg.i { width: 20px; height: 20px; flex: none; stroke: currentColor; fill: none;
 .rank-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rank-w { font-weight: 700; }
 .rank-empty { padding: 16px 4px; }
+.game-box.golf { padding: 0; gap: 0; }
+.golf-host { flex: 1; min-width: 0; height: 100%; position: relative; background: #151922; cursor: crosshair; }
+.golf-host canvas { display: block; }
+.game-box.golf .game-side { flex: 0 0 210px; padding: 10px; }
+.gplayer .gstrokes { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
+.gplayer .gstrokes + .gclock { margin-left: 10px; }
+.gplayer.gone { opacity: 0.5; }
+@container (max-width: 560px) { .game-box.golf .game-side { flex-basis: 160px; } }

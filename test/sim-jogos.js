@@ -170,6 +170,43 @@ async function main() {
   // The board is never stretched: the board stays square.
   const sqr = await js(ana, `const r = document.querySelector('.tile[data-key="game"] .gboard').getBoundingClientRect(); return Math.abs(r.width - r.height)`);
   ok(sqr < 2, 'tabuleiro continua quadrado', String(sqr));
+
+  // Minigolfe 3D: abre pelo modal (3 buracos), Beto senta, Ana taca arrastando no canvas.
+  await js(ana, `return await window.__bandoNet.request('watch:stop', { roomId: ${JSON.stringify(room)} })`);
+  await btn(ana, 'gclose'); await wait(300);
+  await js(ana, `document.querySelector('.modal [data-y]').click(); return 1`);
+  await poll(ana, (s) => !s, 4000);
+  await js(ana, `document.querySelector('.stage-controls [data-a="game"]').click(); return 1`);
+  await wait(400);
+  await js(ana, `document.querySelector('.modal [data-k="game"] [data-v="golf"]').click(); document.querySelector('.modal [data-k="holes"] [data-v="3"]').click(); document.querySelector('.modal [data-go]').click(); return 1`);
+  const GT = (w) => js(w, `const t = window.__bando.game.table; return t && { game: t.game, phase: t.phase, holes: t.holes, seats: t.seats.length, turn: t.turn, st: t.state && { hole: t.state.hole, seq: t.state.shotSeq, balls: t.state.balls }, canvas: !!document.querySelector('.tile[data-key="game"] .golf-host canvas') }`);
+  const gpoll = async (w, f, ms = 10000) => { const t0 = Date.now(); let s; while (Date.now() - t0 < ms) { s = await GT(w); if (s && f(s)) return s; await wait(250); } return s; };
+  let ga = await gpoll(ana, (s) => s.game === 'golf' && s.canvas);
+  ok(ga?.game === 'golf' && ga.holes === 3 && ga.canvas, 'minigolfe: mesa de 3 buracos aberta, canvas 3D no quadrado', JSON.stringify(ga));
+  await btn(beto, 'gsit'); await gpoll(ana, (s) => s.seats === 2);
+  await wait(400);
+  await btn(ana, 'gstart');
+  ga = await gpoll(ana, (s) => s.phase === 'playing' && s.canvas);
+  const gb = await gpoll(beto, (s) => s.phase === 'playing' && s.canvas);
+  ok(ga.phase === 'playing' && gb?.canvas, 'minigolfe começou, os dois veem o 3D');
+  await wait(1500);
+  await shot(ana, 'golfe-inicio');
+  // Arrastar pra trás (pra baixo na tela, rumo à câmera) e soltar: a tacada vai pra frente.
+  const rect = await js(ana, `const r = document.querySelector('.tile[data-key="game"] .golf-host canvas').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height * 0.55), h: Math.round(r.height) }`);
+  ana.webContents.sendInputEvent({ type: 'mouseDown', x: rect.x, y: rect.y, button: 'left', clickCount: 1 });
+  for (let k = 1; k <= 6; k++) { ana.webContents.sendInputEvent({ type: 'mouseMove', x: rect.x, y: rect.y + k * 15, button: 'left' }); await wait(30); }
+  await shot(ana, 'golfe-mira');
+  ana.webContents.sendInputEvent({ type: 'mouseUp', x: rect.x, y: rect.y + 90, button: 'left', clickCount: 1 });
+  ga = await gpoll(ana, (s) => s.st?.seq === 1, 6000);
+  ok(ga?.st?.seq === 1, 'arrastar e soltar no canvas deu uma tacada', JSON.stringify(ga?.st?.balls));
+  await wait(700);
+  await shot(beto, 'golfe-tacada-beto');
+  const moved = await js(beto, `const v = window.__bando.game.golf; const m = v && [...v.balls.values()][0]; return m ? [m.position.x, m.position.z] : null`);
+  ok(moved && moved[1] > 1.05, 'no PC do Beto a bola da Ana anda pela trajetória', JSON.stringify(moved));
+  await gpoll(ana, (s) => s.turn !== ga.turn, 15000);
+  await shot(ana, 'golfe-depois');
+  const fps = await js(ana, `const t0 = performance.now(); let n = 0; await new Promise((res) => { const f = () => { n++; if (performance.now() - t0 < 1000) requestAnimationFrame(f); else res(); }; requestAnimationFrame(f); }); return n`);
+  ok(fps > 20, 'janela segue fluida com o golfe aberto', fps + ' quadros/s');
 }
 
 const hardStop = setTimeout(() => { console.log('FAIL tempo esgotado'); stopServer(); app.exit(1); }, 170000);

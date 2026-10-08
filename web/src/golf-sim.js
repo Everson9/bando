@@ -6,7 +6,7 @@
 import { heightAt, spinnerAngle, BALL_R, CUP_R, MAX_SPEED } from '../../app/renderer/games/golf-course.js';
 
 const DT = 1 / 120, MAX_STEPS = 120 * 15, SAMPLE = 4; // 30 Hz samples
-const G = 9.8, ROLL = 0.9, WALL_E = 0.7, POST_E = 0.85, CUP_CATCH = 3.2;
+const G = 9.8, ROLL = 0.9, WALL_E = 0.7, POST_E = 0.85, CUP_CATCH = 2.2;
 
 // Pushes the ball out of a segment and reflects its velocity (moving segment: relative velocity).
 function hitSegment(b, ax, az, bx, bz, e, svx = 0, svz = 0) {
