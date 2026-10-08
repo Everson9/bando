@@ -646,11 +646,12 @@ export class VoiceEngine extends EventTarget {
         };
         nodes.push(await this.#denoiser(ctx, s.noise === 'rnnoise' || this.dfnSlow ? 'rnnoise' : 'dfn', swap));
       }
-      // Gate right after the denoiser, on the real level (before any gain lifts the leftover hiss).
-      if (s.gate) {
+      const gate = () => {
+        if (!s.gate) return;
         this.gateNode = new NoiseGateWorkletNode(ctx, { openThreshold: s.gateDb, closeThreshold: s.gateDb - 6, holdMs: 220, maxChannels: 1 });
         nodes.push(this.gateNode);
-      }
+      };
+      if (!ai) gate();
       if (ai) {
         // Level control (replaces the browser AGC turned off above). No extra gain node: Chromium's
         // compressor already applies its own makeup gain (~0.6 x the full-scale reduction, here
@@ -663,7 +664,11 @@ export class VoiceEngine extends EventTarget {
         const lim = ctx.createDynamicsCompressor();
         lim.threshold.value = -3; lim.knee.value = 0; lim.ratio.value = 20;
         lim.attack.value = 0.001; lim.release.value = 0.05;
-        nodes.push(comp, lim);
+        // Order: denoiser -> compressor -> gate -> limiter. The gate sees the levelled signal, so a
+        // quiet mic the compressor lifts still opens it (a gate before the lift would cut it off).
+        nodes.push(comp);
+        gate();
+        nodes.push(lim);
       }
       // The worklets only fill channel 0. Copy it to both sides, otherwise friends hear us only
       // in the left ear (Opus is negotiated stereo for screen-share audio).

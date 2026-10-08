@@ -2012,7 +2012,8 @@ const tooBig = (f, name) => { if (f.size > MAX_UPLOAD) throw new Error(`${name |
 async function uploadSealed(file, dmId, pub) {
   // Compressed BEFORE sealing: once encrypted nothing can be shrunk.
   const f = await shrinkImage(file, { max: IMAGE_SIZES.attachment });
-  tooBig(f, file.name);
+  // AES-GCM adds a 16-byte tag (+ framing): leave room so the sealed file still fits the limit.
+  if (f.size > MAX_UPLOAD - 64) throw new Error(`${file.name || 'O arquivo'} passa de ${MB_LIMIT}`);
   const { iv, data } = await e2e.sealFile(dmId, pub, await f.arrayBuffer());
   const res = await uploadFile(new File([data], 'protegido.bin', { type: 'application/octet-stream' }), false);
   return { ...res, name: f.name || file.name || 'arquivo', type: f.type || 'application/octet-stream', size: f.size, iv };
