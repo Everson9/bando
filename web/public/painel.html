@@ -101,6 +101,13 @@
     .tag.t-crit { color: var(--critical); }
     .tag.t-info { color: var(--accent); }
     .rep-sum { margin: 6px 0 0; }
+    .rep-audio { margin: 10px 0 0; display: grid; gap: 6px; }
+    .rep-audio .ra { display: grid; grid-template-columns: 120px 1fr; gap: 4px 12px; align-items: baseline; }
+    .rep-audio .ra > .label { margin: 0; }
+    .rep-audio .ra-val { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-variant-numeric: tabular-nums; }
+    .rep-audio .ra-val + .ra-val { grid-column: 2; }
+    .rep-audio b { font-weight: 700; }
+    @media (max-width: 520px) { .rep-audio .ra { grid-template-columns: 1fr; } .rep-audio .ra-val + .ra-val { grid-column: 1; } }
     .rep details { margin-top: 8px; padding: 0; border: 0; background: none; }
     .rep summary { font-size: 15px; color: var(--muted); }
     .rep summary:hover { color: var(--text); }
@@ -306,6 +313,31 @@
       else { const s = pick('audio', null, null); main = join('reportou problema', s && s.lossPct ? `pior áudio: ${name(s.uid) || 'alguém'}, ${loss(s)}` : '', rtt(s)); }
       return `${who}: ${main}`;
     }
+    // The mic numbers in plain words (app 0.2.29+): this PC's AGC and how loud each friend arrives.
+    // Flags: gain at the +24 dB ceiling = the mic itself is quiet; floor above -60 = noisy room;
+    // a received voice under -40 dBFS = quiet for whoever listens; >5% concealed = choppy/robotic.
+    const dB = (x) => (typeof x === 'number' ? `${x > 0 ? '+' : ''}${fmt(x)} dB` : '—');
+    const flag = (t) => `<span class="tag t-warn">${esc(t)}</span>`;
+    function audioBlock(r) {
+      const d = r.data || {}, rows = [];
+      const a = d.micAgc && typeof d.micAgc === 'object' ? d.micAgc : null;
+      if (a) {
+        const f = [];
+        if (a.gainDb >= 23) f.push(flag('mic baixo: ganho no máximo'));
+        if (typeof a.floorDb === 'number' && a.floorDb > -60) f.push(flag('ruído alto'));
+        rows.push(`<div class="ra"><span class="label">Mic de ${esc(r.user.name || '?')}</span><span class="ra-val">ganho <b>${dB(a.gainDb)}</b> · fala <b>${dB(a.speechDb)}</b> · ruído <b>${dB(a.floorDb)}</b> · falando <b>${fmt(a.speechPct)}%</b> do tempo ${f.join('')}</span></div>`);
+      }
+      const ins = (Array.isArray(d.peers) ? d.peers : []).filter((p) => p && typeof p === 'object')
+        .flatMap((p) => (Array.isArray(p.in) ? p.in : []).filter((s) => s && typeof s === 'object' && s.kind === 'audio' && (s.what === 'mic' || !s.what)).map((s) => ({ ...s, uid: s.uid || p.uid })));
+      const lines = ins.filter((s) => typeof s.level === 'number' || typeof s.concealPct === 'number').slice(0, 8).map((s) => {
+        const f = [];
+        if (typeof s.level === 'number' && s.level < -40) f.push(flag('baixa'));
+        if (typeof s.concealPct === 'number' && s.concealPct > 5) f.push(flag('picotando'));
+        return `<span class="ra-val"><b>${esc(r.names?.[s.uid] || 'alguém')}</b> ${dB(s.level)} · perda ${fmt(s.lossPct || 0, 1)}% · inventado ${fmt(s.concealPct || 0, 1)}% ${f.join('')}</span>`;
+      });
+      if (lines.length) rows.push(`<div class="ra"><span class="label">Voz que chega</span>${lines.join('')}</div>`);
+      return rows.length ? `<div class="rep-audio">${rows.join('')}</div>` : '';
+    }
     function reports(list) {
       $('repFilter').innerHTML = [['', 'Todos'], ...Object.entries(TRIG).map(([k, v]) => [k, v[0]])].map(([k, l]) => `<button class="chip" data-trig="${k}" aria-pressed="${repTrig === k}">${l}</button>`).join('');
       for (const b of $('repFilter').querySelectorAll('[data-trig]')) b.onclick = () => { repTrig = b.dataset.trig; loadReports(); };
@@ -320,6 +352,7 @@
             <span class="tag ${tc}">${TICON[ti] || ''}${esc(tl)}</span>
             ${d.mode ? `<span class="tag">${MODE[d.mode] || esc(d.mode)}</span>` : ''}${d.n ? `<span class="tag">${fmt(d.n)} na call</span>` : ''}${d.ver ? `<span class="tag" style="text-transform:none">v${esc(d.ver)}</span>` : ''}</div>
           <p class="rep-sum">${esc((() => { try { return summary(r); } catch { return '?'; } })())}</p>
+          ${(() => { try { return audioBlock(r); } catch { return ''; } })()}
           <details data-rep="${esc(r.id)}"${openReps.has(r.id) ? ' open' : ''}><summary>Ver os números</summary><pre>${esc(JSON.stringify(d, null, 2))}</pre></details>
         </article>`;
       }).join('');
