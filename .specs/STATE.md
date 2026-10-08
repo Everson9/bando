@@ -1,5 +1,23 @@
 # STATE
 
+## BATCH READY, NOT PUBLISHED (2026-10-08 afternoon): server deploy + 0.2.33
+**Order:** (1) `wrangler deploy` WITH `--var "SFU_TESTERS:zzsfu_*" --var "SFU_ENABLED:1"`, with nobody in a call; (2) bump 0.2.33 + tag + CI + publicar.js.
+
+- **Automatic reports** (b5302ef):
+  - `mic-dead`: the raw mic hears a voice (> -26 dBFS for 4 s within 30 s) and the processed mic never lights the ring. Once per call, with a retry.
+  - `voice-bad`: a friend's voice > 8% concealed in 20 s. Once per friend per 5 min; restarts on SFU↔P2P.
+  - The server accepts both triggers; the panel shows "Mic mudo" / "Voz picotando".
+  - The app needs the new server: with the old one the report is refused and just doesn't go out.
+- **Review by 3 agents (6 findings, all fixed):**
+  - malformed report blanked the panel / invalid JSON broke the export (558d9cd);
+  - the AGC never stopped (one processor left per mic rebuild) + gate below -62 stayed open in the pauses (e64556e);
+  - installer `taskkill /T` could kill itself + double click on "Atualizar agora" = second installer without force-run (03d5c1b).
+- **Tests:**
+  - freio-relatorio 65/65;
+  - unit tests freio 32, sfu-mode 28, invisivel 17, hotkeys ok, native-audio 45/45;
+  - manual CI build (run 37823447917) compiled the NSIS with the changes.
+- **Codex r7** (reports) fixed before b5302ef.
+
 ## 0.2.32 PUBLISHED (Win + Mac, 2026-10-08 ~14h52, 2 online notified)
 - **Blank icon after updating to 0.2.31 (my fault):**
   - the old uninstaller (0.2.30) refreshed the icons with Bando.exe moved away;
