@@ -143,7 +143,7 @@ export const gameMethods = {
         if (t.queue.length < QUEUE_MAX && !t.queue.includes(seats[i].userId)) t.queue.push(seats[i].userId);
         seats[i] = { userId: nxt, sid: sock.socketId };
       }
-      Object.assign(t, { phase: 'open', seats, state: null, turn: null, clocks: null, turnAt: null, drawOffer: null, away: {}, moveAt: Date.now() });
+      Object.assign(t, { phase: 'open', seats, lastState: t.state, state: null, turn: null, clocks: null, turnAt: null, drawOffer: null, away: {}, moveAt: Date.now() });
       t.rev = (t.rev || 0) + 1;
       this.sql.exec('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', 'game:' + roomId, JSON.stringify(t));
     });

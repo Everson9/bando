@@ -1,0 +1,181 @@
+// Joguinhos in the real app (plan .specs/planos/joguinhos.md): Ana and Beto in a call on a local
+// wrangler. Ana opens a chess table from the control bar, Beto sits, Scholar's mate played by
+// clicking squares (Beto's board flipped), ranking from the bando column, a damas table with the
+// forced capture and the clock, and the video sharing the stage with the board.
+// Owns a local "wrangler dev" on :8806 (inspector :9306).
+// Run: env -u ELECTRON_RUN_AS_NODE npx electron test/sim-jogos.js
+const { app, BrowserWindow, session, ipcMain } = require('electron');
+const { quiet, quietShow } = require('./_quiet');
+const path = require('path');
+const fs = require('fs');
+const { spawn, spawnSync, execSync } = require('child_process');
+app.commandLine.appendSwitch('use-fake-device-for-media-stream');
+app.commandLine.appendSwitch('use-fake-ui-for-media-stream');
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+app.commandLine.appendSwitch('mute-audio');
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
+app.commandLine.appendSwitch('disable-background-timer-throttling');
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+for (const ch of ['update:state', 'update:check']) ipcMain.handle(ch, () => ({ status: 'manual' }));
+ipcMain.handle('audio:excludable', () => false);
+ipcMain.handle('audio:native:supported', () => false); // simulated capture: no real PC-sound capture
+ipcMain.handle('hotkeys:status', () => ({}));
+ipcMain.handle('asset:read', async (_, name) => { const b = fs.readFileSync(path.join(__dirname, '..', 'app', 'renderer', 'vendor', 'noise', name)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); });
+for (const ch of ['app:badge', 'perf:boost', 'app:attention', 'hotkeys:set', 'overlay:state']) ipcMain.on(ch, () => {});
+
+const PORT = +process.env.SIM_PORT || 8806, INSPECTOR = PORT + 500;
+const SERVER = 'http://localhost:' + PORT;
+const PERSIST = path.join(process.env.TEMP || require('os').tmpdir(), 'bando-sim-jogos-' + Date.now().toString(36));
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+let fails = 0;
+const ok = (c, label, extra = '') => { console.log((c ? 'PASS ' : 'FAIL ') + label + (extra ? '  ' + extra : '')); if (!c) fails++; };
+
+const WIN = process.platform === 'win32';
+let srv = null;
+async function startServer() {
+  srv = spawn('npx', ['wrangler', 'dev', '--port', String(PORT), '--inspector-port', String(INSPECTOR), '--compatibility-date', '2026-06-24', '--persist-to', PERSIST],
+    { cwd: path.join(__dirname, '..', 'web'), shell: true, stdio: 'ignore', detached: !WIN, env: (({ ELECTRON_RUN_AS_NODE, ...e }) => e)(process.env) });
+  for (let i = 0; i < 90; i++) { await wait(1000); try { if ((await fetch(SERVER + '/')).ok) return; } catch {} }
+  throw new Error('server did not start');
+}
+function stopServer() {
+  if (srv?.pid) {
+    if (WIN) spawnSync('taskkill', ['/PID', String(srv.pid), '/T', '/F'], { stdio: 'ignore' });
+    else try { process.kill(-srv.pid, 'SIGKILL'); } catch {}
+  }
+  srv = null;
+  if (WIN) {
+    try {
+      const ps = `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'w[r]angler.*dev --port ${PORT}' -and $_.ProcessId -ne $PID } | ForEach-Object { $_.ProcessId }`;
+      for (const p of execSync(`powershell -NoProfile -Command "${ps}"`).toString().split(/\s+/).filter(Boolean)) {
+        try { execSync(`taskkill /PID ${p} /T /F`, { stdio: 'ignore' }); } catch {}
+      }
+    } catch {}
+  } else try { execSync(`pkill -9 -f 'wrangler.*dev --port ${PORT}'`, { stdio: 'ignore' }); } catch {}
+  try { fs.rmSync(PERSIST, { recursive: true, force: true }); } catch {}
+}
+
+function mk(name, x) {
+  const ses = session.fromPartition('simjogos-' + name + Date.now());
+  ses.setPermissionRequestHandler((_, __, cb) => cb(true));
+  const w = quietShow(new BrowserWindow(quiet({ x, y: 20, width: 900, height: 640, show: true, backgroundColor: '#0E0F12',
+    webPreferences: { session: ses, preload: path.join(__dirname, '..', 'app', 'preload.js'), contextIsolation: true, sandbox: true, backgroundThrottling: false, additionalArguments: ['--versao=' + require('../package.json').version] } })));
+  w.webContents.on('console-message', (e) => { const level = { debug: 0, info: 1, warning: 2, error: 3 }[e.level] ?? 0, msg = e.message; if (level >= (process.env.VERBOSE ? 2 : 3)) console.log(`[${name}]`, msg.slice(0, 200)); });
+  return w;
+}
+const js = (w, code) => w.webContents.executeJavaScript(`(async () => { ${code} })()`);
+const type = (sel, val) => `{ const el = document.querySelector(${JSON.stringify(sel)}); el.value = ${JSON.stringify(val)}; el.dispatchEvent(new Event('input', { bubbles: true })); }`;
+
+async function main() {
+  stopServer();
+  await startServer();
+  const sfx = Date.now().toString(36).slice(-5);
+  const W = [mk('Ana', 0), mk('Beto', 460)];
+  for (const w of W) {
+    await w.loadFile(path.join(__dirname, '..', 'app', 'renderer', 'index.html'));
+    await js(w, `localStorage.setItem('bando.server', JSON.stringify(${JSON.stringify(SERVER)})); location.reload();`).catch(() => {});
+  }
+  await wait(3000);
+  const names = ['Ana', 'Beto'];
+  for (let i = 0; i < 2; i++) {
+    await js(W[i], `${type('[name=name]', names[i])} ${type('[name=username]', names[i].toLowerCase() + '_' + sfx)} ${type('[name=password]', 'senha-teste-1')} { const t = document.querySelector('[name=terms]'); if (t) t.checked = true; } document.querySelector('#auth-form').requestSubmit();`);
+  }
+  await wait(4000);
+  const [ana, beto] = W;
+  const g = await js(ana, `const g = (await window.__bandoNet.request('guild:create', { name: 'jogos' })).guild; window.__bando.S.guilds.set(g.id, g); return g`);
+  await js(beto, `const r = await window.__bandoNet.request('guild:join', { code: ${JSON.stringify(g.invite)} }); r.users.forEach((u) => window.__bando.S.users.set(u.id, u)); window.__bando.S.guilds.set(r.guild.id, r.guild); return 1`);
+  await wait(800);
+  const room = g.channels.find((c) => c.type === 'voice').id;
+  for (const w of W) { await js(w, `window.__bando.engine.settings.noise = 'off'; await window.__bandoJoinVoice(${JSON.stringify(room)}); return 1`); await wait(1500); }
+  for (const w of W) await js(w, `window.__bandoGo ? window.__bandoGo(${JSON.stringify(g.id)}, ${JSON.stringify(room)}) : document.querySelector('[data-v="${room}"]')?.click(); return 1`);
+  await wait(1500);
+  const shot = async (w, name) => { if (!process.env.SHOTS) return; fs.mkdirSync(process.env.SHOTS, { recursive: true }); await wait(400); fs.writeFileSync(path.join(process.env.SHOTS, name + '.png'), (await w.webContents.capturePage()).toPNG()); };
+  const T = (w) => js(w, `const t = window.__bando.game.table; return t ? { phase: t.phase, game: t.game, seats: t.seats.map((s) => s.userId), turn: t.turn, moves: t.state?.moves?.length, result: t.result, tile: !!document.querySelector('.tile[data-key="game"] .gboard') } : null`);
+  const poll = async (w, f, ms = 8000) => { const t0 = Date.now(); let s; while (Date.now() - t0 < ms) { s = await T(w); if (f(s)) return s; await wait(200); } return s; };
+  // Click a square on the real board (the move goes through the UI, not the net directly).
+  const sq = (w, s) => js(w, `const b = document.querySelector('.tile[data-key="game"] [data-sq="${s}"]'); if (!b) return false; b.click(); return true`);
+  const btn = (w, act) => js(w, `const b = document.querySelector('.tile[data-key="game"] [data-act="${act}"]'); if (!b) return false; b.click(); return true`);
+
+  // Ana opens a chess table through the control bar and the modal.
+  await js(ana, `document.querySelector('.stage-controls [data-a="game"]').click(); return 1`);
+  await wait(400);
+  await js(ana, `document.querySelector('.modal [data-go]').click(); return 1`);
+  let a = await poll(ana, (s) => s?.tile);
+  let b = await poll(beto, (s) => s?.tile);
+  ok(a?.game === 'chess' && b?.tile, 'Ana abriu mesa de xadrez pelo botão; o quadrado aparece nos dois', JSON.stringify(b));
+  await btn(beto, 'gsit');
+  a = await poll(ana, (s) => s?.seats.length === 2);
+  ok(a.seats.length === 2, 'Beto sentou pelo botão');
+  await shot(ana, 'jogos-mesa');
+  await btn(ana, 'gstart');
+  a = await poll(ana, (s) => s?.phase === 'playing');
+  ok(a.phase === 'playing', 'Ana começou a partida');
+  const flipped = await js(beto, `return document.querySelector('.tile[data-key="game"] .gboard button')?.dataset.sq`);
+  ok(flipped === 'h1', 'tabuleiro do Beto (pretas) vem virado', flipped);
+  // Mate do pastor clicando nas casas.
+  const plays = [[ana, 'e2', 'e4'], [beto, 'e7', 'e5'], [ana, 'f1', 'c4'], [beto, 'b8', 'c6'], [ana, 'd1', 'h5'], [beto, 'g8', 'f6']];
+  for (const [w, from, to] of plays) {
+    const before = (await T(ana)).moves || 0;
+    await sq(w, from); await wait(150); await sq(w, to);
+    await poll(ana, (s) => (s?.moves || 0) > before, 4000);
+  }
+  a = await T(ana);
+  ok(a.moves === 6, 'seis lances feitos clicando no tabuleiro', String(a.moves));
+  await sq(ana, 'h5');
+  await wait(300);
+  const hints = await js(ana, `return document.querySelectorAll('.tile[data-key="game"] .gsq.to, .tile[data-key="game"] .gsq.hit').length`);
+  ok(hints > 0, 'peça selecionada mostra pra onde pode ir', String(hints));
+  await shot(ana, 'jogos-xadrez');
+  await sq(ana, 'f7');
+  a = await poll(ana, (s) => s?.result, 5000);
+  b = await poll(beto, (s) => s?.result, 5000);
+  ok(a.result?.how === 'mate' && b.result?.how === 'mate', 'xeque-mate: os dois veem o resultado', JSON.stringify(a.result));
+  await shot(beto, 'jogos-mate');
+
+  // Ranking pela coluna do bando.
+  await js(ana, `document.querySelector('[data-rank]').click(); return 1`);
+  await wait(800);
+  const rows = await js(ana, `return [...document.querySelectorAll('.modal .rank-row')].map((r) => r.textContent)`);
+  ok(rows.length === 2 && /Ana/.test(rows[0]) && /1 vitória/.test(rows[0]), 'ranking: Ana em 1º com 1 vitória', JSON.stringify(rows));
+  await shot(ana, 'jogos-ranking');
+  await js(ana, `document.querySelector('.modal [data-x]').click(); return 1`);
+
+  // Damas: fecha a mesa, abre de damas, uma captura.
+  await btn(ana, 'gclose'); await wait(300);
+  await js(ana, `document.querySelector('.modal [data-y]').click(); return 1`);
+  await poll(ana, (s) => !s, 4000);
+  await js(ana, `return await window.__bandoNet.request('game:open', { roomId: ${JSON.stringify(room)}, game: 'damas', clock: 300 })`);
+  await poll(beto, (s) => s?.game === 'damas');
+  await btn(beto, 'gsit'); await poll(ana, (s) => s?.seats.length === 2);
+  await wait(400); // the tile redraws on the next frame
+  await btn(ana, 'gstart'); await poll(ana, (s) => s?.phase === 'playing');
+  for (const [w, from, to] of [[ana, 'c3', 'd4'], [beto, 'f6', 'e5']]) { await sq(w, from); await wait(150); await sq(w, to); await wait(700); }
+  // Captura obrigatória: só a pedra de d4 pode mexer.
+  const can = await js(ana, `return [...document.querySelectorAll('.tile[data-key="game"] .gsq.can')].map((b) => b.dataset.sq)`);
+  ok(can.length === 1 && can[0] === 'd4', 'damas: com captura, só a pedra que captura fica marcada', JSON.stringify(can));
+  await sq(ana, 'd4'); await wait(150); await sq(ana, 'f6'); await wait(800);
+  const dm = await js(ana, `const st = window.__bando.game.table.state; return { e5: st.board.e5 || null, f6: st.board.f6 || null }`);
+  ok(dm.e5 === null && dm.f6 === 'w', 'damas: a captura tirou a pedra preta de e5', JSON.stringify(dm));
+  const clock = await js(ana, `return document.querySelector('.tile[data-key="game"] [data-gclock]')?.textContent`);
+  ok(/^[45]:\d\d$/.test(clock || ''), 'relógio de 5 min correndo no quadrado', clock);
+  await shot(ana, 'jogos-damas');
+  await shot(beto, 'jogos-damas-beto');
+
+  // Vídeo e jogo juntos no palco.
+  await js(ana, `return await window.__bandoNet.request('watch:add', { roomId: ${JSON.stringify(room)}, url: 'https://youtu.be/jNQXAC9IVRw' })`);
+  await wait(2500);
+  const both = await js(ana, `return { v: !!document.querySelector('.tile[data-key="watch"]'), g: !!document.querySelector('.tile[data-key="game"]') }`);
+  ok(both.v && both.g, 'vídeo e jogo dividem o palco', JSON.stringify(both));
+  await shot(ana, 'jogos-com-video');
+  // The board is never stretched: the board stays square.
+  const sqr = await js(ana, `const r = document.querySelector('.tile[data-key="game"] .gboard').getBoundingClientRect(); return Math.abs(r.width - r.height)`);
+  ok(sqr < 2, 'tabuleiro continua quadrado', String(sqr));
+}
+
+const hardStop = setTimeout(() => { console.log('FAIL tempo esgotado'); stopServer(); app.exit(1); }, 170000);
+app.whenReady().then(main).then(() => {
+  clearTimeout(hardStop);
+  stopServer();
+  console.log(fails ? `\nFALHOU ${fails}` : '\nTUDO OK');
+  app.exit(fails ? 1 : 0);
+}).catch((e) => { console.error(e); clearTimeout(hardStop); stopServer(); app.exit(1); });

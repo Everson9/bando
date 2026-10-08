@@ -21,6 +21,8 @@ Uso longo, noturno, tela cheia → tema escuro único. Identidade: grafite quase
 | `--online` | `#3DDC84` | presença |
 | `--live` | `#FF4D4D` | selo AO VIVO |
 | `--leak` | `#7A8291` | anel fino: mic deixando passar som que não é fala (chiado, teclado, vídeo) |
+| `--sq-light` / `--sq-dark` | `#6E7686` / `#3C4250` | casas do tabuleiro (joguinhos): contraste baixo de propósito, as peças é que brilham |
+| `--pc-white` / `--pc-black` | `#F4F5F7` / `#101114` | pedras das damas (as peças do xadrez são o conjunto Chessnut em SVG, Apache 2.0: glifo de fonte saía borrado e com franja colorida no Windows) |
 | `--warning` | `#FAB219` | status "atenção" (só no painel do dono, /painel; sempre com ícone + texto) |
 
 ## Composição (decidida em 2026-10-06, pra não ser cópia do Discord)
@@ -54,6 +56,7 @@ Espaço base 4: 4 · 8 · 12 · 16 · 24 · 32.
 - Rádio: música nova na fila desliza 12px + brilho verde 1.2s; "tocando agora" troca com `scale(.97→1)` 280ms; confirmação ✓ desenha o traço em 300ms e some em 2.6s.
 - Soundboard: botão do som aperta `scale(.94)` e pisca verde; balão "🔊 nome" sobe sobre o quadrado de quem tocou (2.2s).
 - Hover de lista, troca de canal, mensagem nova: **não anima** (ação de 100+ vezes/dia).
+- Joguinhos: peça **não anima** ao mover (lance chega do servidor, o tabuleiro redesenha). Seleção = anel `--accent` 3px por dentro; destino = bolinha `--accent` 75%; último lance = casa com `--accent` 16%; xeque = brilho `--danger` no rei.
 - `prefers-reduced-motion`: corta todas.
 
 ## Estados

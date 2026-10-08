@@ -2,6 +2,8 @@ import { Net } from './net.js';
 import { VoiceEngine, SCREEN_PRESETS, parseRtc } from './rtc.js';
 import * as e2e from './e2e.js';
 import { toWebp, IMAGE_SIZES, encodeSound, peaks, SOUND_MAX } from './media.js';
+import { chessHTML, chessTargets, damasHTML, damasTargets, damasMovable } from './games/boards.js';
+import * as Damas from './games/damas.js';
 
 const DEFAULT_SERVER = 'https://bando.ej061222.workers.dev';
 const QUICK_REACTIONS = ['👍', '❤️', '😂', '🔥', '😮', '😢'];
@@ -93,6 +95,8 @@ const P = {
   grid: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
 };
 P.tv = '<rect x="2" y="4" width="20" height="14" rx="2"/><path d="m10 8.5 4.5 2.5-4.5 2.5z"/><path d="M8 21h8"/>';
+P.game = '<rect x="2" y="7" width="20" height="11" rx="5"/><path d="M7 10.5v4M5 12.5h4M15.5 11.5h.01M18 13.5h.01"/>';
+P.trophy = '<path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3"/>';
 const icon = (n) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${P[n]}</svg>`;
 // Where a song/video came from (owner, 08/10): the platform's own colours, only as an indicator.
 const BRAND = {
@@ -527,7 +531,7 @@ function applyBootstrap(res) {
   $('#app').hidden = false;
   S.booted = true;
   mark('rail', 'sidebar', 'voicepanel', 'user', 'main', 'members');
-  if (engine.roomId) engine.resume().then((ok) => { if (ok === false) return; loadMusic(engine.roomId); loadWatch(engine.roomId); mark('main', 'sidebar', 'voicepanel', 'stage'); }).catch((e) => toast(e.message, true));
+  if (engine.roomId) engine.resume().then((ok) => { if (ok === false) return; loadMusic(engine.roomId); loadWatch(engine.roomId); loadGame(engine.roomId); mark('main', 'sidebar', 'voicepanel', 'stage'); }).catch((e) => toast(e.message, true));
 }
 
 // ---------- server events ----------
@@ -1110,7 +1114,8 @@ function renderSidebar() {
     <div class="cat"><span class="label">Salas</span>${owner ? `<button class="icon-btn" data-addc="voice" title="Criar sala de voz">${icon('plus')}</button>` : ''}</div>
     <div class="rooms">${voice.map(roomCard).join('')}</div>
     <div class="cat"><span class="label">Canais</span>${owner ? `<button class="icon-btn" data-addc="text" title="Criar canal de texto">${icon('plus')}</button>` : ''}</div>
-    ${text.map((c) => `<button class="chan ${S.view.c === c.id ? 'on' : ''} ${S.unread.get(c.id) ? 'unread' : ''} ${isSilenced(c.id) ? 'silenced' : ''}" data-c="${c.id}">${icon('hash')}<span class="name">${esc(c.name)}</span>${isSilenced(c.id) ? `<span class="silenced-ic" title="Silenciado">${icon('bellOff')}</span>` : ''}</button>`).join('')}`;
+    ${text.map((c) => `<button class="chan ${S.view.c === c.id ? 'on' : ''} ${S.unread.get(c.id) ? 'unread' : ''} ${isSilenced(c.id) ? 'silenced' : ''}" data-c="${c.id}">${icon('hash')}<span class="name">${esc(c.name)}</span>${isSilenced(c.id) ? `<span class="silenced-ic" title="Silenciado">${icon('bellOff')}</span>` : ''}</button>`).join('')}
+    <button class="chan rank-entry" data-rank>${icon('trophy')}<span class="name">Ranking</span></button>`;
   $$('[data-c]', body).forEach((b) => {
     b.onclick = () => go(g.id, b.dataset.c);
     b.oncontextmenu = (e) => { e.preventDefault(); channelMenu(g, b.dataset.c, e); };
@@ -1120,6 +1125,7 @@ function renderSidebar() {
     if (owner) b.oncontextmenu = (e) => { e.preventDefault(); channelMenu(g, b.dataset.v, e); };
   });
   $$('[data-addc]', body).forEach((b) => (b.onclick = () => openCreateChannel(g, b.dataset.addc)));
+  $('[data-rank]', body).onclick = () => openRanking(g);
   $$('.vu', body).forEach((el) => (el.oncontextmenu = (e) => { e.preventDefault(); memberMenu(el.dataset.user, e.clientX, e.clientY); }));
   // Moderators drag someone from one room card onto another (plan mover-call.md). Only people they
   // outrank are draggable; the sidebar holds its re-renders while a drag is on (see renderSidebar).
@@ -1265,7 +1271,7 @@ function releaseModMute() {
 // Resolves true once in the room (or already there), false if the join failed.
 async function joinVoice(roomId, { quiet } = {}) {
   if (engine.roomId === roomId) return true;
-  if (engine.roomId) { stopMusic(); resetWatch(); mark('stage'); } // switching rooms: the old room's radio and video must not follow
+  if (engine.roomId) { stopMusic(); resetWatch(); resetGame(); mark('stage'); } // switching rooms: the old room's radio and video must not follow
   // A moderator mute belongs to the old room; if the new room still has it, voice:update re-sets it.
   releaseModMute();
   S.serverMuted = false;
@@ -1275,6 +1281,7 @@ async function joinVoice(roomId, { quiet } = {}) {
     if (!quiet) sound.join();
     loadMusic(roomId);
     loadWatch(roomId);
+    loadGame(roomId);
     S.focusKey = null;
     return true;
   } catch (e) {
@@ -1313,6 +1320,7 @@ async function leaveVoice() {
   S.focusKey = null;
   stopMusic();
   resetWatch();
+  resetGame();
   mark('main', 'sidebar', 'voicepanel', 'rail', 'user');
 }
 function cameraError(e) {
@@ -2656,6 +2664,7 @@ function stageTiles() {
   // small card to come back.
   const wcur = watch.state?.current;
   if (wcur) tiles.push(watch.leftKey === wcur.key ? { key: 'watch-off', kind: 'watch-off' } : { key: 'watch', kind: 'watch' });
+  if (game.table) tiles.push({ key: 'game', kind: 'game' }); // the room's game table (joguinhos.md)
   for (const p of list) {
     const isMe = p.socketId === net.id;
     const u = isMe ? S.me : user(p.userId);
@@ -2676,6 +2685,7 @@ function stageTiles() {
 
 function tileAction(act, t, e) {
   if (act.startsWith('w') && act !== 'watch') return watchAction(act, e);
+  if (act.startsWith('g')) return gameAction(act, e);
   if (act === 'fs') return (tileEls.get(t.key)?.querySelector('video') || tileEls.get(t.key))?.requestFullscreen?.();
   if (act === 'watch' || act === 'unwatch') {
     const on = act === 'watch';
@@ -2971,6 +2981,10 @@ function renderStage() {
       renderWatchTile(el, body, t);
       return;
     }
+    if (t.kind === 'game') {
+      renderGameTile(el, body);
+      return;
+    }
     if (t.kind === 'avatar') {
       if (body.dataset.kind !== 'avatar' || body.dataset.u !== t.u.id + (t.u.avatar || '') + t.u.color) {
         body.innerHTML = avatar(t.u, { sid: t.isMe ? 'me' : t.sid });
@@ -3030,9 +3044,10 @@ function renderStage() {
     <button class="ctl ${engine.screen ? 'live' : ''}" data-a="screen" title="${engine.screen ? 'Sua transmissão (trocar tela, qualidade, parar)' : 'Transmitir tela'}">${icon('screen')}</button>
     <button class="ctl ${S.musicOpen ? 'on' : ''} ${music.state?.current ? 'playing' : ''}" data-a="music" title="Rádio do bando">${icon('music')}</button>
     <button class="ctl ${watch.state?.current ? 'playing' : ''}" data-a="watch" title="Assistir junto (vídeo do YouTube)">${icon('tv')}</button>
+    <button class="ctl ${game.table ? 'playing' : ''}" data-a="game" title="Jogos (xadrez, damas)">${icon('game')}</button>
     ${guildOfChannel(engine.roomId) ? `<button class="ctl" data-a="board" title="Sons do bando">${icon('board')}</button>` : ''}
     <button class="ctl leave" data-a="leave" title="Sair da call">${icon('hang')}</button>`;
-  const acts = { mute: toggleMute, deaf: toggleDeafen, cam: toggleCamera, screen: toggleScreen, leave: leaveVoice, music: () => { S.musicOpen = !S.musicOpen; renderStage(); }, board: () => openSoundboard($('[data-a="board"]')), watch: openWatchAdd };
+  const acts = { mute: toggleMute, deaf: toggleDeafen, cam: toggleCamera, screen: toggleScreen, leave: leaveVoice, music: () => { S.musicOpen = !S.musicOpen; renderStage(); }, board: () => openSoundboard($('[data-a="board"]')), watch: openWatchAdd, game: openGameAdd };
   $$('[data-a]', ctl).forEach((b) => (b.onclick = acts[b.dataset.a]));
   renderMusicPanel(stage);
   layoutStage();
@@ -3343,6 +3358,202 @@ function openWatchAdd() {
     m.close();
     if (r.queued) toast(`Na fila (${r.queued}): ${r.title}`);
   };
+}
+
+// ---------- Joguinhos (plan .specs/planos/joguinhos.md) ----------
+// One table per voice room, held by the server (rules, clocks, ranking). The tile sits on the stage
+// next to the video; a click on the board sends the move, the server answers with game:update.
+const game = { roomId: null, table: null, offset: 0, sel: null };
+const GAME_NAMES = { chess: 'Xadrez', damas: 'Damas' };
+const GAME_COLORS = ['w', 'b'];
+const GAME_HOW = { mate: 'xeque-mate', tempo: 'acabou o tempo', 'desistência': 'desistência', 'W.O.': 'W.O.', caiu: 'caiu e não voltou', saiu: 'saiu da sala', 'sem lances': 'ficou sem lances', acordo: 'empate combinado', afogamento: 'afogamento', 'repetição': 'repetição', material: 'material insuficiente', '50 lances': '50 lances', '20 lances de dama': '20 lances só de dama', fechada: 'mesa fechada', 'todos caíram': 'todo mundo caiu', parada: 'parada demais', 'sala apagada': 'sala apagada' };
+const howText = (h) => GAME_HOW[h] || h;
+async function loadGame(roomId) {
+  game.roomId = roomId; game.table = null; game.sel = null;
+  const r = await net.request('game:get', { roomId }).catch(() => null);
+  if (!r?.ok || engine.roomId !== roomId) return;
+  game.offset = r.now - Date.now();
+  game.table = r.table;
+  mark('stage');
+}
+function resetGame() { Object.assign(game, { roomId: null, table: null, sel: null }); if (S.focusKey === 'game') S.focusKey = null; }
+net.on('game:update', ({ roomId, table, now }) => {
+  if (roomId !== engine.roomId) return;
+  game.offset = now - Date.now();
+  const before = game.table;
+  game.table = table;
+  if (!table) { game.sel = null; if (S.focusKey === 'game') S.focusKey = null; mark('stage'); return; }
+  if (!before && table.by !== S.me.id) toast(`${user(table.by).name} abriu uma mesa de ${GAME_NAMES[table.game]}`);
+  // A match starting takes the stage; a new turn drops a half-made selection.
+  if (table.phase === 'playing' && before?.phase !== 'playing') S.focusKey = 'game';
+  if (table.turn !== before?.turn || table.matchId !== before?.matchId) game.sel = null;
+  const res = table.result;
+  if (res && res.matchId !== before?.result?.matchId) {
+    toast(res.draw ? `Empate · ${howText(res.how)}` : res.winners.length ? `${res.winners.map((w) => user(w).name).join(' e ')} venceu · ${howText(res.how)}` : `Partida encerrada sem resultado · ${howText(res.how)}`);
+  }
+  mark('stage');
+});
+const gameSeatOf = (t, uid) => t.seats.findIndex((s) => s.userId === uid);
+// Milliseconds left on a player's clock right now (null: no clock).
+function gameClockLeft(t, i) {
+  if (!t.clocks) return null;
+  const base = t.clocks[i];
+  return t.phase === 'playing' && GAME_COLORS[i] === t.turn ? base - (Date.now() + game.offset - t.turnAt) : base;
+}
+const fmtGameClock = (ms) => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+function canManageGame(t) {
+  if (t.by === S.me.id) return true;
+  const g = guildOfChannel(engine.roomId);
+  return !!g && rank(g, S.me.id) >= 1;
+}
+const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+function renderGameTile(el, body) {
+  const tb = game.table;
+  el.className = `tile game-tile ${el.classList.contains('enter') ? 'enter' : ''}`;
+  el.dataset.sid = '';
+  $('.tag', el).hidden = true;
+  if (!tb) return;
+  const me = gameSeatOf(tb, S.me.id), myColor = me >= 0 ? GAME_COLORS[me] : null;
+  const playing = tb.phase === 'playing';
+  const myTurn = playing && myColor === tb.turn;
+  const st = playing ? tb.state : tb.lastState || (tb.game === 'chess' ? { fen: START_FEN } : Damas.newGame());
+  const flip = myColor === 'b';
+  const sel = myTurn ? game.sel : null;
+  const board = tb.game === 'chess'
+    ? chessHTML(st, { flip, sel, targets: sel ? chessTargets(st.fen, sel) : [], mine: myTurn ? myColor : null })
+    : damasHTML(st, { flip, sel, targets: sel ? Object.keys(damasTargets(st, sel)) : [], mine: myTurn ? myColor : null });
+  const players = [0, 1].map((i) => {
+    const s = tb.seats[i];
+    if (!s) return `<div class="gplayer empty"><span class="gdot ${GAME_COLORS[i]}"></span><span class="muted">Lugar vago</span></div>`;
+    const u = user(s.userId), away = tb.away?.[s.userId];
+    const left = gameClockLeft(tb, i);
+    return `<div class="gplayer ${playing && tb.turn === GAME_COLORS[i] ? 'turn' : ''}"><span class="gdot ${GAME_COLORS[i]}"></span><span class="gname">${esc(u.name)}${s.userId === S.me.id ? ' <small class="muted">(você)</small>' : ''}</span>${away ? '<small class="gaway">caiu, esperando voltar</small>' : ''}${left != null ? `<span class="gclock ${left < 30000 ? 'low' : ''}" data-gclock="${i}">${fmtGameClock(left)}</span>` : ''}</div>`;
+  }).join('');
+  const res = tb.result;
+  let status;
+  if (playing) {
+    const who = user(tb.seats[GAME_COLORS.indexOf(tb.turn)].userId).name;
+    status = myTurn ? `<b class="gturn">Sua vez${tb.state?.check ? ' · xeque!' : ''}</b>` : `Vez de ${esc(who)}${tb.state?.check ? ' · xeque' : ''}`;
+    if (tb.drawOffer) status += `<br>${tb.drawOffer === S.me.id ? 'Você propôs empate' : `${esc(user(tb.drawOffer).name)} propôs empate`}`;
+  } else if (res) status = `<b class="gresult">${res.draw ? 'Empate' : res.winners.length ? `${esc(res.winners.map((w) => user(w).name).join(' e '))} venceu` : 'Sem resultado'}</b> · ${esc(howText(res.how))}${res.ranked ? '' : ' · não conta no ranking'}`;
+  else status = tb.seats.length < 2 ? 'Esperando alguém sentar' : 'Mesa cheia, esperando começar';
+  const inQueue = tb.queue.includes(S.me.id);
+  const btns = [];
+  if (me < 0 && !inQueue) btns.push(!playing && tb.seats.length < 2 ? ['gsit', 'Sentar', 'primary'] : ['gsit', 'Entrar na fila', 'primary']);
+  if (inQueue) btns.push(['gstand', 'Sair da fila']);
+  if (me >= 0 && !playing) btns.push(['gstand', 'Levantar']);
+  if (!playing && tb.seats.length === 2 && canManageGame(tb)) btns.push(['gstart', 'Começar', 'primary']);
+  if (me >= 0 && playing) {
+    btns.push(['gdraw', tb.drawOffer && tb.drawOffer !== S.me.id ? 'Aceitar empate' : 'Propor empate']);
+    if (!tb.clock && !myTurn) btns.push(['gwo', 'Ganhar por W.O.']);
+    btns.push(['gresign', 'Desistir', 'danger']);
+  }
+  if (canManageGame(tb)) btns.push(['gclose', 'Fechar mesa', 'ghost']);
+  const inRoom = new Set((S.voice[engine.roomId] || []).map((p) => p.userId));
+  const seated = new Set([...tb.seats.map((s) => s.userId), ...tb.queue]);
+  const watching = [...inRoom].filter((u) => !seated.has(u));
+  const html = `<div class="game-box">
+    <div class="game-board-wrap ${playing || tb.lastState ? "" : "idle"}">${board}</div>
+    <div class="game-side">
+      <div class="gtitle">${GAME_NAMES[tb.game]} <small class="muted">· ${tb.clock ? tb.clock / 60 + ' min' : 'sem tempo'}</small></div>
+      ${players}
+      <div class="gstatus">${status}</div>
+      <div class="gbtns">${btns.map(([a, l, k]) => `<button class="btn ${k || ''}" data-act="${a}"${a === 'gwo' ? ' data-gwo disabled' : ''}>${l}</button>`).join('')}</div>
+      ${tb.queue.length ? `<div class="glist">Próximos: ${tb.queue.map((q, i) => `<b>${i + 1}. ${esc(user(q).name)}</b>`).join(' ')}</div>` : ''}
+      ${watching.length ? `<div class="glist">Assistindo: ${watching.map((w) => esc(user(w).name)).join(', ')}</div>` : ''}
+    </div></div>`;
+  if (body.dataset.sig !== html) { body.innerHTML = html; body.dataset.sig = html; body.dataset.kind = 'game'; }
+  updateGameClocks();
+}
+// Clocks and the W.O. countdown tick here, without redrawing the board.
+function updateGameClocks() {
+  const tb = game.table;
+  if (!tb) return;
+  for (const el of $$('[data-gclock]')) { const left = gameClockLeft(tb, +el.dataset.gclock); el.textContent = fmtGameClock(left); el.classList.toggle('low', left < 30000); }
+  const wo = $('[data-gwo]');
+  if (wo && tb.phase === 'playing') {
+    const wait = 180000 - (Date.now() + game.offset - tb.turnAt);
+    wo.disabled = wait > 0;
+    wo.textContent = wait > 0 ? `W.O. em ${fmtGameClock(wait)}` : 'Ganhar por W.O.';
+  }
+}
+setInterval(updateGameClocks, 500);
+function gameAction(act, e) {
+  const tb = game.table, roomId = engine.roomId;
+  if (!tb) return;
+  const req = (ev, extra) => net.request(ev, { roomId, ...extra }).then((r) => { if (!r?.ok) toast(r?.error === 'evento desconhecido' ? 'O servidor ainda não tem essa função' : r?.error || 'Não deu', true); return r; });
+  if (act === 'gsq') {
+    const sq = e.target.closest('[data-sq]')?.dataset.sq;
+    const me = gameSeatOf(tb, S.me.id);
+    if (!sq || tb.phase !== 'playing' || GAME_COLORS[me] !== tb.turn) return;
+    const st = tb.state;
+    if (tb.game === 'chess') {
+      if (game.sel && chessTargets(st.fen, game.sel).includes(sq)) { const from = game.sel; game.sel = null; mark('stage'); return req('game:move', { matchId: tb.matchId, move: from + sq }); }
+      game.sel = sq !== game.sel && chessTargets(st.fen, sq).length ? sq : null;
+    } else {
+      const tg = game.sel ? damasTargets(st, game.sel) : {};
+      if (tg[sq]) { game.sel = null; mark('stage'); return req('game:move', { matchId: tb.matchId, move: tg[sq] }); }
+      game.sel = sq !== game.sel && damasMovable(st).has(sq) ? sq : null;
+    }
+    return mark('stage');
+  }
+  if (act === 'gsit') return req('game:sit');
+  if (act === 'gstand') return req('game:stand');
+  if (act === 'gstart') return req('game:start');
+  if (act === 'gdraw') return req('game:draw');
+  if (act === 'gwo') return req('game:wo');
+  if (act === 'gresign') return confirmAction('Desistir da partida?', 'Conta como derrota no ranking.', 'Desistir').then((y) => y && req('game:resign'));
+  if (act === 'gclose') return confirmAction('Fechar a mesa?', tb.phase === 'playing' ? 'A partida acaba sem resultado pra ninguém.' : 'A mesa e a fila somem.', 'Fechar').then((y) => y && req('game:close'));
+}
+// Small yes/no modal for the actions that can't be undone.
+function confirmAction(title, text, yes) {
+  return new Promise((resolve) => {
+    let done = false;
+    const m = modal(`<div class="modal-head"><h2>${esc(title)}</h2><p>${esc(text)}</p></div><div class="modal-foot"><button class="btn ghost" data-x>Cancelar</button><button class="btn danger" data-y>${esc(yes)}</button></div>`, { onClose: () => { if (!done) resolve(false); } });
+    $('[data-x]', m.el).onclick = () => m.close();
+    $('[data-y]', m.el).onclick = () => { done = true; resolve(true); m.close(); };
+  });
+}
+function openGameAdd() {
+  if (!engine.roomId) return toast('Entre numa call pra jogar');
+  if (game.table) { S.focusKey = 'game'; return renderStage(); }
+  const pick = { game: 'chess', clock: 0 };
+  const m = modal(`
+    <div class="modal-head"><h2>Abrir mesa</h2><p>Quem está na call senta ou entra na fila; o resto assiste no quadrado.</p></div>
+    <div class="modal-body">
+      <div class="field"><span>Jogo</span><div class="seg" data-k="game"><button class="on" data-v="chess">Xadrez</button><button data-v="damas">Damas</button></div></div>
+      <div class="field"><span>Tempo de cada jogador</span><div class="seg" data-k="clock"><button class="on" data-v="0">Sem tempo</button><button data-v="180">3 min</button><button data-v="300">5 min</button><button data-v="600">10 min</button></div></div>
+      <p class="form-error"></p>
+    </div>
+    <div class="modal-foot"><button type="button" class="btn ghost" data-x>Cancelar</button><button class="btn primary" data-go>Abrir mesa</button></div>`);
+  $$('.seg', m.el).forEach((seg) => $$('button', seg).forEach((b) => (b.onclick = () => {
+    $$('button', seg).forEach((x) => x.classList.toggle('on', x === b));
+    pick[seg.dataset.k] = seg.dataset.k === 'clock' ? +b.dataset.v : b.dataset.v;
+  })));
+  $('[data-x]', m.el).onclick = () => m.close();
+  $('[data-go]', m.el).onclick = async () => {
+    const r = await net.request('game:open', { roomId: engine.roomId, ...pick });
+    if (!r?.ok) return ($('.form-error', m.el).textContent = r?.error === 'evento desconhecido' ? 'O servidor ainda não tem essa função' : r?.error || 'Não deu');
+    m.close();
+    S.focusKey = 'game';
+    mark('stage');
+  };
+}
+async function openRanking(g) {
+  const r = await net.request('game:rank', { guildId: g.id }).catch(() => null);
+  if (!r?.ok) return toast(r?.error === 'evento desconhecido' ? 'O servidor ainda não tem essa função' : r?.error || 'Não deu', true);
+  let tab = LS.get('rankTab', 'chess');
+  const m = modal(`<div class="modal-head"><h2>Ranking · ${esc(g.name)}</h2><p>Vitórias nas mesas das salas do bando. Empate conta partida, não vitória.</p></div>
+    <div class="modal-body"><div class="seg rank-tabs">${Object.entries(GAME_NAMES).map(([k, n]) => `<button data-t="${k}">${n}</button>`).join('')}</div><div class="rank-list"></div></div>
+    <div class="modal-foot"><button class="btn ghost" data-x>Fechar</button></div>`);
+  const draw = () => {
+    $$('.rank-tabs button', m.el).forEach((b) => b.classList.toggle('on', b.dataset.t === tab));
+    const rows = Object.entries(r.rank[tab] || {}).filter(([uid]) => g.members.includes(uid)).sort((a, b) => b[1].w - a[1].w || a[1].p - b[1].p);
+    $('.rank-list', m.el).innerHTML = rows.length ? rows.map(([uid, x], i) => { const u = user(uid); return `<div class="rank-row ${uid === S.me.id ? 'me' : ''}"><span class="rank-pos">${i + 1}</span>${avatar(u)}<span class="rank-name">${esc(u.name)}</span><span class="rank-w">${x.w} ${x.w === 1 ? 'vitória' : 'vitórias'}</span><small class="muted">${x.p} ${x.p === 1 ? 'partida' : 'partidas'} · ${x.p ? Math.round((x.w / x.p) * 100) : 0}%</small></div>`; }).join('') : `<p class="muted rank-empty">Ninguém jogou ${GAME_NAMES[tab]} ainda. Abre uma mesa na call.</p>`;
+  };
+  $$('.rank-tabs button', m.el).forEach((b) => (b.onclick = () => { tab = b.dataset.t; LS.set('rankTab', tab); draw(); }));
+  $('[data-x]', m.el).onclick = () => m.close();
+  draw();
 }
 
 // ---------- Rádio do bando ----------
@@ -4496,7 +4707,7 @@ function tabPerf(body) {
   return () => { clearInterval(t); t = null; det.removeEventListener('toggle', run); };
 }
 
-window.__bando = { engine, S, get music() { return music; }, get watch() { return watch; }, get sealedObs() { return sealedObs; } };
+window.__bando = { engine, S, get music() { return music; }, get watch() { return watch; }, get game() { return game; }, get sealedObs() { return sealedObs; } };
 window.__bandoNet = net;
 window.__bandoUpload = uploadFile; // tests
 window.__bandoMediaForm = openMediaForm; // tests: the emote/sticker/sound form with a given File
