@@ -102,6 +102,23 @@ window.capture = async (sourceId, how) => {
   const at = r.stream.getAudioTracks()[0];
   return { audioMode: r.audioMode, fellBack: r.fellBack, tried: r.tried, settings: at ? at.getSettings() : null, state: at?.readyState || null, native: !!at?.nativeLoopback };
 };
+// A device change during the native live, through the product's watcher (live-audio.js): the
+// event is synthetic (Windows can't be made to restart its audio service from a test), the restart
+// it triggers is the real one in main. Resolves with the outcome once the restart answered.
+window.deviceChange = async () => {
+  const { watchNativeDevices } = await liveAudio;
+  const at = window.cur?.getAudioTracks()[0];
+  if (!at?.nativeRestart) return { error: 'no native track' };
+  return new Promise((resolve) => {
+    let calls = 0;
+    const done = (r) => { unwatch(); resolve({ ...r, calls, sameTrack: window.cur?.getAudioTracks()[0] === at, state: at.readyState }); };
+    const unwatch = watchNativeDevices({ mediaDevices: navigator.mediaDevices, isNative: () => true, debounceMs: 300,
+      restart: () => { calls++; return at.nativeRestart().then(() => done({ ok: true }), (e) => { done({ ok: false, error: String(e.message) }); throw e; }); },
+      onFail: () => {} });
+    for (let i = 0; i < 3; i++) navigator.mediaDevices.dispatchEvent(new Event('devicechange'));
+    setTimeout(() => done({ ok: false, error: 'timeout' }), 8000);
+  });
+};
 window.nativeStats = () => window.cur?.getAudioTracks()[0]?.nativeStats?.() || null;
 // Peak of each tone above the spectrum's median, in dB, over ms milliseconds.
 window.measure = async (ms, freqs) => {
@@ -185,6 +202,8 @@ app.whenReady().then(async () => {
     const run = async (label, how) => {
       const r = await sharer.webContents.executeJavaScript(`capture(${JSON.stringify(src.id)}, ${JSON.stringify(how)})`);
       await sleep(700);
+      const dc = how.deviceChange ? await sharer.webContents.executeJavaScript('deviceChange()') : null;
+      if (dc) { console.log(`${label}: devicechange -> ${JSON.stringify(dc)}`); await sleep(500); }
       const c0 = cpuOf(), t0 = Date.now();
       const m = await sharer.webContents.executeJavaScript(`measure(3000, ${JSON.stringify(FREQS)})`);
       const c1 = cpuOf(), secs = (Date.now() - t0) / 1000;
@@ -195,7 +214,7 @@ app.whenReady().then(async () => {
       await sleep(400);
       console.log(`${label}: mode=${r.audioMode} fellBack=${r.fellBack} track=${r.state} deviceId=${r.settings?.deviceId} restrictOwnAudio=${r.settings?.restrictOwnAudio} tried=${JSON.stringify(r.tried)}`);
       console.log(`${label}: ${fmt(m)} | cpu main ${cpu.main}% sharer ${cpu.rend}%${stats ? ` | worklet ${JSON.stringify(stats)}` : ''}`);
-      return { r, m, cpu, stats, capturesLive, capturesAfter: nativeAudio.activeNativeAudio() };
+      return { r, m, cpu, stats, dc, capturesLive, capturesAfter: nativeAudio.activeNativeAudio() };
     };
 
     const ctl = await run('control (forced loopback)', { forceMode: 'loopback' });
@@ -241,6 +260,13 @@ app.whenReady().then(async () => {
       noEcho('native', nat);
       check(!!nat.stats && nat.stats.chunks > 50, `native: PCM chunks reach the worklet (${nat.stats?.chunks})`);
       check(nat.capturesLive === 1 && nat.capturesAfter === 0, `native: one capture in main while live, none after the track stops (${nat.capturesLive} -> ${nat.capturesAfter})`);
+      // Audio devices change mid-live (Windows audio service restart, default output change): the
+      // capture is restarted under the same track and the live keeps the game, still without Bando.
+      const dcr = await run('native + devicechange', { forceMode: 'native', native: 'preload', deviceChange: true });
+      check(!!dcr.dc?.ok && dcr.dc.calls === 1 && dcr.dc.sameTrack && dcr.dc.state === 'live', `devicechange: one restart, same live track (${JSON.stringify(dcr.dc)})`);
+      check(!!dcr.stats && dcr.stats.restarts === 1 && dcr.stats.chunks > 50, `devicechange: the worklet reset once and chunks flow after the restart (${dcr.stats?.restarts} restarts, ${dcr.stats?.chunks} chunks)`);
+      noEcho('native after restart', dcr);
+      check(dcr.capturesLive === 1 && dcr.capturesAfter === 0, `devicechange: still one capture in main, none after the live (${dcr.capturesLive} -> ${dcr.capturesAfter})`);
       // Chromium's mode failing (or turned into the full mix) -> native, no echo warning.
       const fb = await run('Chromium fails -> native', { excludable: true, native: 'preload', chromiumFails: excludable });
       check(fb.r.audioMode === 'native' && fb.r.fellBack === false, `Chromium's no-echo failing falls to the native capture, not flagged as echo (mode=${fb.r.audioMode})`);

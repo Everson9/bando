@@ -134,19 +134,124 @@ check(jitLate.underruns <= 10 && jitLate.underruns < jit.chunks / 100, `jitter: 
   check(ring.process([], [out]) === false, 'stop: the processor ends');
 }
 
-// Main-side gate.
-const os = require('os');
-const Module = require('module');
-const origLoad = Module._load;
-Module._load = function (req, ...rest) { return req === 'electron' ? { MessageChannelMain: class {} } : origLoad.call(this, req, ...rest); };
-const na = require('../app/native-audio');
-Module._load = origLoad;
-check(na.nativeAudioSupported('win32', '10.0.19045', 'x64') === (process.platform === 'win32' && process.arch === 'x64'), 'gate: Windows 10 22H2 x64 supported (where the addon loads)');
-check(na.nativeAudioSupported('win32', '10.0.18363', 'x64') === false, 'gate: Windows 10 1909 not supported');
-check(na.nativeAudioSupported('win32', '10.0.26100', 'arm64') === false, 'gate: arm64 not supported (no prebuilt)');
-check(na.nativeAudioSupported('darwin', '24.0.0', 'arm64') === false, 'gate: macOS untouched');
-console.log(`os ${os.release()}`);
+// Restart in the worklet: { restart } on the node port goes to main as 'restart'; main's
+// { restarted } empties the ring and is forwarded; { restartFailed } is forwarded.
+{
+  const ring = loadRing();
+  const toNode = [], toMain = [];
+  ring.port.postMessage = (m) => toNode.push(m);
+  const src = { postMessage: (m) => toMain.push(m), close: () => {}, onmessage: null };
+  ring.port.onmessage({ data: { port: src } });
+  const next = chunker(); const out = [new Float32Array(128), new Float32Array(128)];
+  for (let i = 0; i < 6; i++) src.onmessage({ data: next(480) });
+  ring.process([], [out]);
+  ring.port.onmessage({ data: { restart: true } });
+  check(toMain.length === 1 && toMain[0] === 'restart', 'worklet: a restart request goes to main on the capture port');
+  src.onmessage({ data: { restarted: true } });
+  check(ring.fill === 0 && !ring.playing && ring.target === 1920 && ring.stats.restarts === 1, 'worklet: restarted -> jitter buffer reset (empty, 40 ms target)');
+  check(toNode.some((m) => m.restarted), 'worklet: restarted forwarded to the page');
+  src.onmessage({ data: { restartFailed: 'boom' } });
+  check(toNode.some((m) => m.restartFailed === 'boom'), 'worklet: restartFailed forwarded to the page');
+  for (let i = 0; i < 4; i++) src.onmessage({ data: next(480) });
+  ring.process([], [out]);
+  check(ring.playing && out[0].some((x) => x !== 0), 'worklet: chunks after the restart play again');
+}
 
-const bad = results.filter((r) => !r).length;
-console.log(`\n${results.length - bad}/${results.length} ok`);
-process.exit(bad ? 1 : 0);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+(async () => {
+  // Renderer: devicechange -> one debounced restart while the live's audio is native.
+  const liveSrc = fs.readFileSync(path.join(__dirname, '..', 'app', 'renderer', 'live-audio.js'), 'utf8');
+  const { watchNativeDevices } = await import('data:text/javascript;base64,' + Buffer.from(liveSrc).toString('base64'));
+  const md = new EventTarget();
+  const fire = () => md.dispatchEvent(new Event('devicechange'));
+  let native = true, restarts = 0, failNext = false;
+  const fails = [];
+  const restart = async () => { restarts++; await sleep(5); if (failNext) throw new Error('restart refused'); };
+  const unwatch = watchNativeDevices({ mediaDevices: md, isNative: () => native, restart, onFail: (e) => fails.push(e), debounceMs: 60 });
+  fire(); await sleep(20); fire(); await sleep(20); fire();
+  await sleep(30);
+  check(restarts === 0, 'devicechange: nothing before the debounce settles');
+  await sleep(80);
+  check(restarts === 1 && fails.length === 0, `devicechange burst: one restart (${restarts})`);
+  native = false; fire(); await sleep(120);
+  check(restarts === 1, 'devicechange while the live audio is not native: no restart');
+  native = true; failNext = true; fire(); await sleep(120);
+  check(restarts === 2 && fails.length === 1 && /refused/.test(fails[0].message), 'restart failure: the fallback signal fires once');
+  unwatch(); failNext = false; fire(); await sleep(120);
+  check(restarts === 2, 'after the live stops watching: no restart');
+  check(watchNativeDevices({ mediaDevices: null, isNative: () => true, restart, onFail: () => {} })() === undefined, 'no mediaDevices: harmless no-op');
+
+  // Main: the capture module with a fake addon and a fake MessageChannelMain.
+  const os = require('os');
+  const Module = require('module');
+  const { EventEmitter } = require('events');
+  class FakePort extends EventEmitter {
+    constructor() { super(); this.sent = []; this.closed = false; }
+    postMessage(m) { if (!this.closed) this.sent.push(m); }
+    start() {}
+    close() { if (this.closed) return; this.closed = true; this.emit('close'); }
+  }
+  const channels = [];
+  class FakeChannel { constructor() { this.port1 = new FakePort(); this.port2 = new FakePort(); channels.push(this); } }
+  const origLoad = Module._load;
+  Module._load = function (req, ...rest) { return req === 'electron' ? { MessageChannelMain: FakeChannel } : origLoad.call(this, req, ...rest); };
+  const na = require('../app/native-audio');
+  Module._load = origLoad;
+  check(na.nativeAudioSupported('win32', '10.0.19045', 'x64') === (process.platform === 'win32' && process.arch === 'x64'), 'gate: Windows 10 22H2 x64 supported (where the addon loads)');
+  check(na.nativeAudioSupported('win32', '10.0.18363', 'x64') === false, 'gate: Windows 10 1909 not supported');
+  check(na.nativeAudioSupported('win32', '10.0.26100', 'arm64') === false, 'gate: arm64 not supported (no prebuilt)');
+  check(na.nativeAudioSupported('darwin', '24.0.0', 'arm64') === false, 'gate: macOS untouched');
+
+  const caps = [];
+  const lib = { fail: false, LoopbackCapture: class {
+    constructor() { this.stopped = 0; caps.push(this); }
+    start(pid, include, cb) { if (lib.fail) throw new Error('activation failed'); this.pid = pid; this.include = include; this.cb = cb; }
+    stop() { this.stopped++; }
+  } };
+  const chunk = (c) => c.cb(new Uint8Array(1920));
+  const h = na.startNativeAudio({ pid: 4242, lib });
+  const port1 = channels[channels.length - 1].port1;
+  check(caps.length === 1 && caps[0].pid === 4242 && caps[0].include === false && na.activeNativeAudio() === 1, 'main: capture starts excluding the given process tree');
+  chunk(caps[0]);
+  check(port1.sent.length === 1, 'main: chunks reach the port');
+  port1.emit('message', { data: 'restart' });
+  port1.emit('message', { data: 'restart' }); // a second request during the first: runs once more after it
+  await sleep(450);
+  check(caps.length === 2 && caps[0].stopped === 1 && caps[1].pid === 4242 && caps[1].include === false, 'main: restart = old capture stopped, new one on the same excluded tree');
+  await sleep(400);
+  check(caps.length === 3 && caps[1].stopped === 1, 'main: a restart asked during one runs once after it (not dropped, not doubled)');
+  check(port1.sent.filter((m) => m && m.restarted).length === 2, 'main: { restarted } sent after each restart');
+  const before = port1.sent.length;
+  chunk(caps[0]); chunk(caps[1]);
+  check(port1.sent.length === before, 'main: chunks from the old captures are ignored');
+  chunk(caps[2]);
+  check(port1.sent.length === before + 1, 'main: chunks from the new capture flow on the same port');
+  lib.fail = true;
+  const ok = await h.restart();
+  check(ok === false && port1.sent.some((m) => m && m.restartFailed === 'activation failed') && caps[2].stopped === 1, 'main: restart failure -> { restartFailed } on the port (renderer falls back)');
+  lib.fail = false;
+
+  // Sleep/wake: powerMonitor 'resume' restarts the active capture; nothing when none is active.
+  const pm = new EventEmitter();
+  const unwatchPm = na.watchPowerResume(pm);
+  const n0 = caps.length;
+  pm.emit('resume');
+  await sleep(450);
+  check(caps.length === n0 + 1 && h.stats.restarts === 3, `resume: the active native capture is restarted (${h.stats.restarts} restarts)`);
+  h.stop();
+  await sleep(350);
+  check(na.activeNativeAudio() === 0 && caps[caps.length - 1].stopped === 1 && port1.closed, 'stop: capture halted, port closed, none active');
+  pm.emit('resume');
+  await sleep(450);
+  check(caps.length === n0 + 1, 'resume with no live: nothing restarted');
+  unwatchPm();
+  lib.fail = true;
+  let threw = false; try { na.startNativeAudio({ lib }); } catch { threw = true; }
+  check(threw && na.activeNativeAudio() === 0, 'start failure still throws (renderer tries the next mode)');
+  console.log(`os ${os.release()}`);
+
+  const bad = results.filter((r) => !r).length;
+  console.log(`\n${results.length - bad}/${results.length} ok`);
+  process.exit(bad ? 1 : 0);
+})().catch((e) => { console.log('FAIL exception', e); process.exit(1); });

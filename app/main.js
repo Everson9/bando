@@ -1,6 +1,6 @@
 // Electron main process. Kept deliberately small: one window, no extra helper windows,
 // talks to the hosted Bando server (Cloudflare), see web/.
-const { app, BrowserWindow, ipcMain, desktopCapturer, session, shell, Notification, clipboard, Tray, Menu, nativeImage, globalShortcut, systemPreferences, screen } = require('electron');
+const { app, BrowserWindow, ipcMain, desktopCapturer, session, shell, Notification, clipboard, Tray, Menu, nativeImage, globalShortcut, systemPreferences, screen, powerMonitor } = require('electron');
 const path = require('path');
 const updateBridge = require('./update-bridge');
 
@@ -26,6 +26,7 @@ ipcMain.handle('audio:excludable', () => ownAudioExcludable());
 const nativeAudio = require('./native-audio');
 nativeAudio.registerNativeAudioIpc(ipcMain);
 app.on('will-quit', () => nativeAudio.stopAllNativeAudio());
+app.whenReady().then(() => nativeAudio.watchPowerResume(powerMonitor)); // sleep/wake: restart a live's capture
 let pendingSource = null; // { id, audio, audioMode } chosen in our own picker before getDisplayMedia()
 
 // Our own windows (main + overlay) must never be offered for sharing, whatever their title

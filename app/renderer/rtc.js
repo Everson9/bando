@@ -5,7 +5,7 @@
 
 import { RnnoiseWorkletNode, NoiseGateWorkletNode } from './vendor/noise/index.js';
 import { SfuClient } from './sfu.js';
-import { captureScreen, preloadNativeOpener } from './live-audio.js';
+import { captureScreen, preloadNativeOpener, watchNativeDevices } from './live-audio.js';
 
 // The 'ai' denoiser is DeepFilterNet3 (vendor/noise/deepFilterWorklet.js), RNNoise its fallback.
 // Measured in Electron on the real chain, 60 s (test/dfn3-measure.js): ~1 ms per 10 ms frame, p99
@@ -1532,6 +1532,7 @@ export class VoiceEngine extends EventTarget {
     const out = this.pipe ? new MediaStream([this.pipe.track, ...stream.getAudioTracks()]) : stream;
     out.source = stream; // original capture, stopped together
     this.screen = out;
+    this.#watchNative();
     for (const p of this.peers.values()) this.#addStream(p, out, 'screen');
     window.bando.boost?.(true);
     this.#pushState();
@@ -1554,10 +1555,39 @@ export class VoiceEngine extends EventTarget {
     return this.nativeP;
   }
 
+  // Native PC sound (Windows 10): the capture dies silently when the Windows audio service restarts
+  // or the default output changes. On 'devicechange' it is restarted under the same track
+  // (live-audio.js watchNativeDevices; main restarts it itself after sleep/wake); a restart that
+  // fails moves the live to the full mix through the switch path, with the echo warning.
+  #watchNative() {
+    this.nativeUnwatch?.(); this.nativeUnwatch = null;
+    const live = this.screen;
+    const track = live?.getAudioTracks()[0];
+    if (!live || this.screenAudioMode !== 'native' || !track?.nativeRestart) return;
+    const isNative = () => this.screen === live && this.screenAudioMode === 'native' && live.getAudioTracks()[0] === track && track.readyState === 'live';
+    const fail = (err) => { if (isNative()) this.#nativeFallback(live, err); };
+    const onFailed = (e) => fail(e.error);
+    track.addEventListener('nativefailed', onFailed);
+    const unwatch = watchNativeDevices({ mediaDevices: navigator.mediaDevices, isNative, restart: () => track.nativeRestart(), onFail: fail });
+    this.nativeUnwatch = () => { unwatch(); track.removeEventListener('nativefailed', onFailed); };
+  }
+
+  async #nativeFallback(live, err) {
+    console.warn('live audio: native capture restart failed, full mix for the rest of the live:', String(err?.message || err));
+    this.nativeUnwatch?.(); this.nativeUnwatch = null;
+    this.screenAudioMode = 'loopback'; // the switch below captures it (forceMode) and replaces the audio track
+    try { await this.switchScreen(this.screenSourceId, true); } catch (e) { console.warn('live audio: full-mix fallback failed:', e); }
+    if (this.screen !== live) return;
+    const a = live.getAudioTracks()[0];
+    if (a && !a.nativeLoopback && a.readyState === 'live') this.#emit('liveaudioecho');
+    else this.#emit('error', 'O som do PC parou na live e não deu pra religar.');
+  }
+
   stopScreen(silent) {
     if (!this.screen) return;
     const stream = this.screen;
     this.screen = null;
+    this.nativeUnwatch?.(); this.nativeUnwatch = null;
     clearInterval(this.liveTimer); this.liveTimer = null;
     // Camera lightening only lasts for the live that needed it.
     if (this.camLight) { this.camLight = false; for (const p of this.peers.values()) this.#tune(p); }

@@ -11,6 +11,10 @@
 // (below it), linearly interpolated: a 0.8% speed change with no click (dropping or repeating a
 // raw frame would put a discontinuity, i.e. noise, in every corrected block). A burst far above
 // the band (main thread stalled, then caught up) is cut back at once.
+// Restart (audio service restarted / default device changed / sleep-wake, app/native-audio.js):
+// { restart: true } from the node's port is passed to main as 'restart'; main answers on the
+// capture port with { restarted } (the ring starts over, as at the start of the live) or
+// { restartFailed }; both are forwarded to the node's port for app/renderer/live-audio.js.
 const RATE = 48000;
 const PREBUFFER = Math.round(RATE * 0.04); // 40 ms, the starting target
 const MAX_TARGET = Math.round(RATE * 0.1);
@@ -34,15 +38,31 @@ class PcmRing extends AudioWorkletProcessor {
     this.avg = PREBUFFER;
     this.underrunAt = -1; // context time of the last underrun, until the next chunk arrives
     this.calm = 0; // blocks since the target last grew or shrank
-    this.stats = { chunks: 0, underruns: 0, late: 0, faster: 0, slower: 0, cut: 0 };
+    this.stats = { chunks: 0, underruns: 0, late: 0, faster: 0, slower: 0, cut: 0, restarts: 0 };
     this.src = null;
     this.alive = true;
     this.port.onmessage = (e) => {
       const d = e.data || {};
-      if (d.port) { this.src = d.port; this.src.onmessage = (m) => this.push(m.data); }
+      if (d.port) { this.src = d.port; this.src.onmessage = (m) => this.fromMain(m.data); }
+      if (d.restart) { try { this.src?.postMessage('restart'); } catch {} }
       if (d.stop) this.close();
       if (d.stats) this.port.postMessage({ stats: { ...this.stats, fill: this.fill, avg: Math.round(this.avg), targetMs: Math.round((this.target / RATE) * 1000) } });
     };
+  }
+
+  fromMain(data) {
+    if (data && data.byteLength !== undefined) { this.push(data); return; }
+    if (!this.alive || !data) return;
+    if (data.restarted) { this.reset(); this.stats.restarts++; this.port.postMessage({ restarted: true }); }
+    else if (data.restartFailed) this.port.postMessage({ restartFailed: String(data.restartFailed) });
+  }
+
+  // Back to the state at the start of the live: empty ring, starting prebuffer target.
+  reset() {
+    this.read = 0; this.fill = 0; this.frac = 0;
+    this.playing = false;
+    this.target = PREBUFFER; this.avg = PREBUFFER;
+    this.underrunAt = -1; this.calm = 0;
   }
 
   close() {

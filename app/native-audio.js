@@ -40,46 +40,94 @@ function nativeAudioSupported(platform = process.platform, release = os.release(
 
 const active = new Set();
 
-// Starts capturing the PC sound minus `pid`'s process tree. Returns { port, stop }; port is the
-// renderer's end. Throws if Windows refuses the capture (the renderer then tries the next mode).
-function startNativeAudio({ pid = process.pid, owner = null } = {}) {
-  const lib = load();
+// Starts capturing the PC sound minus `pid`'s process tree. Returns { port, stop, restart }; port is
+// the renderer's end. Throws if Windows refuses the capture (the renderer then tries the next mode).
+// `lib` replaces the addon (tests).
+//
+// Restart: when the Windows audio service restarts or the default output device changes, the capture
+// dies without a word (no error, and it sends nothing during silence anyway). The renderer asks for
+// a restart on 'devicechange' by sending 'restart' on the port; main does it on its own after
+// sleep/wake (watchPowerResume). Same port, same excluded process tree: the old capture is stopped,
+// a new one started, and the port gets { restarted: true } (the worklet drops its buffer) or
+// { restartFailed: message } (the renderer falls back to the full mix).
+function startNativeAudio({ pid = process.pid, owner = null, lib = load() } = {}) {
   if (!lib) throw new Error('native audio addon unavailable' + (loadError ? `: ${loadError.message}` : ''));
-  const cap = new lib.LoopbackCapture();
   const { port1, port2 } = new MessageChannelMain();
   let stopped = false;
-  const startedAt = Date.now();
-  const entry = { stop: null, chunks: 0, bytes: 0 };
+  let cap = null, startedAt = 0, gen = 0;
+  let restarting = false, again = false;
+  const entry = { stop: null, restart: null, chunks: 0, bytes: 0, restarts: 0 };
+  // The addon only stops a capture that already started (stop() between start() and the MF work
+  // item that starts the client would be ignored and leave it running): give it a moment.
+  const settle = () => Math.max(0, startedAt + 300 - Date.now());
+  const halt = (c) => { try { c?.stop(); } catch (e) { console.warn('native audio: stop failed:', e.message); } };
+  const begin = () => {
+    const c = new lib.LoopbackCapture();
+    const g = ++gen;
+    // false = PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE. Throws when activation fails.
+    c.start(pid, false, (buf) => {
+      if (stopped || g !== gen) return;
+      entry.chunks++; entry.bytes += buf.length;
+      // A view over a bigger (pooled) ArrayBuffer would clone all of it: send exactly the chunk.
+      port1.postMessage(buf.byteOffset === 0 && buf.buffer.byteLength === buf.length ? buf : Uint8Array.prototype.slice.call(buf));
+    });
+    cap = c; startedAt = Date.now();
+  };
   const stop = () => {
     if (stopped) return;
     stopped = true;
+    gen++;
     active.delete(entry);
     try { port1.close(); } catch {}
     if (owner && !owner.isDestroyed()) { owner.off('destroyed', stop); owner.off('render-process-gone', stop); }
-    // The addon only stops a capture that already started (stop() between start() and the MF
-    // work item that starts the client would be ignored and leave it running): give it a moment.
-    const wait = Math.max(0, startedAt + 300 - Date.now());
-    const halt = () => { try { cap.stop(); } catch (e) { console.warn('native audio: stop failed:', e.message); } };
-    if (wait) setTimeout(halt, wait); else halt();
+    const c = cap; cap = null;
+    const wait = settle();
+    if (!c) return;
+    if (wait) setTimeout(() => halt(c), wait); else halt(c);
   };
-  entry.stop = stop;
-  // false = PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE. Throws when activation fails.
-  cap.start(pid, false, (buf) => {
-    if (stopped) return;
-    entry.chunks++; entry.bytes += buf.length;
-    // A view over a bigger (pooled) ArrayBuffer would clone all of it: send exactly the chunk.
-    port1.postMessage(buf.byteOffset === 0 && buf.buffer.byteLength === buf.length ? buf : Uint8Array.prototype.slice.call(buf));
+  // One restart at a time; a request during one runs once more after it. Resolves true/false.
+  const restart = () => new Promise((resolve) => {
+    if (stopped) { resolve(false); return; }
+    if (restarting) { again = true; resolve(true); return; }
+    restarting = true;
+    const run = () => {
+      if (stopped) { restarting = false; resolve(false); return; }
+      const old = cap; cap = null; gen++;
+      halt(old);
+      let ok = true;
+      try { begin(); entry.restarts++; try { port1.postMessage({ restarted: true }); } catch {} } catch (e) {
+        ok = false;
+        console.warn('native audio: restart failed:', e.message);
+        try { port1.postMessage({ restartFailed: String(e?.message || e) }); } catch {}
+      }
+      if (ok && again && !stopped) { again = false; setTimeout(run, settle()); return; }
+      again = false; restarting = false;
+      resolve(ok);
+    };
+    setTimeout(run, settle());
   });
-  port1.on('message', (e) => { if (e.data === 'stop') stop(); });
+  entry.stop = stop;
+  entry.restart = restart;
+  try { begin(); } catch (e) { try { port1.close(); port2.close(); } catch {} throw e; }
+  port1.on('message', (e) => { if (e.data === 'stop') stop(); else if (e.data === 'restart') restart(); });
   port1.on('close', stop);
   port1.start();
   if (owner) { owner.once('destroyed', stop); owner.once('render-process-gone', stop); }
   active.add(entry);
-  return { port: port2, stop, stats: entry };
+  return { port: port2, stop, restart, stats: entry };
 }
 
 function stopAllNativeAudio() { [...active].forEach((e) => e.stop()); }
 function activeNativeAudio() { return active.size; }
+function restartAllNativeAudio() { return Promise.all([...active].map((e) => e.restart())); }
+
+// Sleep/wake drops the audio endpoints under a running capture: restart every active one on resume
+// (an event, no timer). Call after app ready (powerMonitor needs it).
+function watchPowerResume(powerMonitor) {
+  const on = () => { if (active.size) restartAllNativeAudio(); };
+  powerMonitor.on('resume', on);
+  return () => powerMonitor.off('resume', on);
+}
 
 // ipcMain wiring shared by app/main.js and the tests. The renderer sends 'audio:native:start'
 // with a request id; the answer comes back on 'audio:native:port' as { id, ok, error } plus the
@@ -98,4 +146,4 @@ function registerNativeAudioIpc(ipcMain) {
   });
 }
 
-module.exports = { nativeAudioSupported, startNativeAudio, stopAllNativeAudio, activeNativeAudio, registerNativeAudioIpc, MIN_BUILD };
+module.exports = { nativeAudioSupported, startNativeAudio, stopAllNativeAudio, activeNativeAudio, restartAllNativeAudio, watchPowerResume, registerNativeAudioIpc, MIN_BUILD };

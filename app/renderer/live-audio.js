@@ -62,6 +62,10 @@ export function preloadNativeOpener(timeoutMs = 5000) {
 // Audio track playing the PCM chunks that arrive on the MessagePort `open()` resolves to.
 // Stopping the track (track.stop(), as every live teardown does) stops the capture in the main
 // process and closes the AudioContext. track.nativeStats() asks the worklet for its counters.
+// track.nativeRestart() restarts the main capture under the same track (peers keep it): resolves
+// when the new capture runs, rejects when it can't start (or main doesn't answer in 5 s). Any
+// failed restart, including the ones main does on its own after sleep/wake, also fires
+// 'nativefailed' on the track: the live then falls back to the full mix (rtc.js).
 export async function nativeAudioTrack(open) {
   const port = await open();
   let ctx = null;
@@ -88,12 +92,26 @@ export async function nativeAudioTrack(open) {
     track.stop = () => { stopTrack(); cleanup(); };
     track.addEventListener('ended', cleanup, { once: true });
     track.nativeLoopback = true;
+    const waiters = new Set();
+    node.port.addEventListener('message', (e) => {
+      const d = e.data || {};
+      if (!d.restarted && !d.restartFailed) return;
+      for (const w of [...waiters]) w(d);
+      if (d.restartFailed && !done) track.dispatchEvent(Object.assign(new Event('nativefailed'), { error: d.restartFailed }));
+    });
+    node.port.start();
+    track.nativeRestart = () => new Promise((resolve, reject) => {
+      if (done) { reject(new Error('native capture stopped')); return; }
+      const w = (d) => { clearTimeout(t); waiters.delete(w); if (d.restarted) resolve(); else reject(new Error(d.restartFailed || 'native restart failed')); };
+      const t = setTimeout(() => w({ restartFailed: 'native restart: no answer' }), 5000);
+      waiters.add(w);
+      node.port.postMessage({ restart: true });
+    });
     track.nativeStats = () => new Promise((resolve) => {
       if (done) { resolve(null); return; }
       const on = (e) => { if (e.data?.stats) { clearTimeout(t); node.port.removeEventListener('message', on); resolve(e.data.stats); } };
       const t = setTimeout(() => { node.port.removeEventListener('message', on); resolve(null); }, 500);
       node.port.addEventListener('message', on);
-      node.port.start();
       node.port.postMessage({ stats: true });
     });
     return track;
@@ -102,6 +120,34 @@ export async function nativeAudioTrack(open) {
     ctx?.close().catch(() => {});
     throw e;
   }
+}
+
+// While a live's PC sound is the native capture: restart it when the audio devices change (the
+// Windows audio service restarting or the default output changing kills it silently). Debounced:
+// one restart per burst of 'devicechange' events. Event driven, no timer runs between events.
+// No silence heuristic on purpose: the capture sends nothing while the PC is quiet, so "no chunk
+// for a while" can't tell a dead capture from a quiet game.
+// opts: { mediaDevices, isNative: () => bool, restart: () => Promise, onFail: (err) => void, debounceMs? }
+// Returns the function that stops watching.
+export function watchNativeDevices({ mediaDevices, isNative, restart, onFail, debounceMs = 1000 }) {
+  if (!mediaDevices?.addEventListener) return () => {};
+  let timer = null, busy = false, again = false, off = false;
+  const run = async () => {
+    timer = null;
+    if (off || !isNative()) return;
+    if (busy) { again = true; return; }
+    busy = true;
+    try { await restart(); } catch (e) { if (!off && isNative()) onFail(e); again = false; }
+    busy = false;
+    if (again && !off) { again = false; run(); }
+  };
+  const on = () => {
+    if (off || !isNative()) return;
+    clearTimeout(timer);
+    timer = setTimeout(run, debounceMs);
+  };
+  mediaDevices.addEventListener('devicechange', on);
+  return () => { off = true; clearTimeout(timer); timer = null; mediaDevices.removeEventListener('devicechange', on); };
 }
 
 // opts: { sourceId, video (constraints), audio (bool), excludable (bool), native?: () => Promise<MessagePort>,
