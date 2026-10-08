@@ -1,5 +1,20 @@
 # STATE
 
+## 0.2.27 PUBLISHED (2026-10-08 ~00h09, 3 people online notified)
+- **The 0.2.26 robotic voice was my bug**: the mic compressor stacked +6.8 dB on top of Chromium's automatic makeup gain (~+16 dB on quiet speech, peaks over 0 dBFS). Fixed:
+  - chain is now denoiser → compressor (threshold -24, ratio 2.5) → gate → limiter (-3 dB);
+  - quiet speech +8.6 dB, peaks ≤ -2.5 dBFS (measured offline).
+  - The Codex review (r4) caught the gate sitting before the compressor (it cut quiet mics) and the sealed DM file running past 15 MB; both fixed.
+- **What's in it:**
+  - DeepFilterNet3 as the default denoiser (RNNoise fallback, too-slow-PC fallback);
+  - SFU mic Opus at 96 kbps + FEC;
+  - 10 s sound cut editor;
+  - WebP tuning, 15 MB limit, old-installer cleanup, cron orphan sweep;
+  - Win10 native live audio that restarts on device change / wake;
+  - e2e.js on GitHub Windows (`e2e-windows.yml`, 34/34).
+- **Server 3237eceb:** SFU on for everyone (`--var SFU_TESTERS:zzsfu_* --var SFU_ENABLED:1`), **CF_API_TOKEN + CF_ACCOUNT_ID set** (a full read token, the owner chose it; expires per the panel/CF), cron every 10 min, at most 1 Cloudflare read per minute.
+- **If the SFU robotizes again:** deploy without `SFU_ENABLED` (calls go P2P). There's no telemetry for robotic audio yet: add a `call-end` report + concealment/flap triggers (diagnosis in the 08/10 conversation).
+
 ## 0.2.26 PUBLISHED (2026-10-07 ~20h47, owner authorized with 2 people in a call)
 - **Server 89625843:** deployed with `--var "SFU_TESTERS:zzsfu_*" --var "SFU_ENABLED:1"`. **SFU on for EVERYONE.** Every future deploy needs those two `--var`s, otherwise the SFU turns off.
 - **What's in it:**
