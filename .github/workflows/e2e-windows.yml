@@ -1,0 +1,57 @@
+name: E2E Windows
+
+# The full two-window flow of test/e2e.js (register, bando, chat, call, global shortcuts and
+# push-to-talk through app/hotkeys.js, the simple settings tabs, overlay, radio, media, camera,
+# live) on a Windows runner against a local "wrangler dev" hub, so it never runs on the owner's PC.
+# Shortcuts go through hotkeys.inject (a fake system listener), so no real key is sent anywhere.
+# Each check prints PASS/FAIL/WARN; the step fails when a hard check fails, the flow throws or hangs.
+on:
+  workflow_dispatch:
+
+jobs:
+  e2e:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      npm_config_yes: 'true'
+      WRANGLER_SEND_METRICS: 'false'
+      SERVER: http://localhost:8799
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Virtual sound card (VB-Cable)
+        uses: LABSN/sound-ci-helpers@v1
+      - name: Start Windows Audio
+        shell: powershell
+        run: |
+          Set-Service audiosrv -StartupType Automatic
+          Start-Service audiosrv -ErrorAction SilentlyContinue
+          Get-Service audiosrv, AudioEndpointBuilder | Format-Table -AutoSize
+      - name: Local server + e2e flow
+        shell: bash
+        timeout-minutes: 20
+        run: |
+          mkdir -p e2e-out
+          unset ELECTRON_RUN_AS_NODE
+          (cd web && npx wrangler@4.103.0 dev --port 8799 --compatibility-date 2026-06-24 --persist-to ../e2e-out/state > ../e2e-out/wrangler.log 2>&1 &)
+          for i in $(seq 1 90); do curl -sf http://localhost:8799/ > /dev/null && break; sleep 2; done
+          curl -sf http://localhost:8799/ > /dev/null && echo "server up" || { echo "server did not start"; tail -50 e2e-out/wrangler.log; exit 1; }
+          set -o pipefail
+          npx electron test/e2e.js --out=e2e-out/shots 2>&1 | tee e2e-out/e2e.log
+      - name: Checks
+        if: always()
+        shell: bash
+        run: grep -E '^(PASS|FAIL|WARN|E2E RESULT)' e2e-out/e2e.log || true
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-windows
+          path: |
+            e2e-out/e2e.log
+            e2e-out/wrangler.log
+            e2e-out/shots
+          retention-days: 7
