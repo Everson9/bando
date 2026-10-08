@@ -352,6 +352,12 @@ function sfuLivePreset(pr, brake) {
 // ---------- call report (numbers only; app.js decides when and sends it) ----------
 const ms1 = (s) => (typeof s === 'number' ? Math.round(s * 1000) : undefined); // seconds -> ms
 const round1 = (x) => Math.round(x * 10) / 10;
+// Mean level (dBFS) of a received voice over the 1 s between two stats reads; silence pulls it down,
+// so read it while the friend talks. -100 = nothing.
+const audioDb = (p, s) => {
+  const e = (s.totalAudioEnergy || 0) - (p?.totalAudioEnergy || 0), d = (s.totalSamplesDuration || 0) - (p?.totalSamplesDuration || 0);
+  return p && d > 0 ? Math.max(-100, round1(10 * Math.log10(e / d + 1e-10))) : undefined;
+};
 const clean = (o) => { for (const k of Object.keys(o)) if (o[k] === undefined || o[k] === null || o[k] === '') delete o[k]; return o; };
 // One connection's getStats, read twice 1 s apart (a, b) for bitrates. ICE: candidate TYPES and RTT
 // only, never an address or port. label: trackId -> { uid, what } for the streams we know.
@@ -382,6 +388,7 @@ export function statsSummary(c, a, b, label = new Map()) {
         kind: s.kind, what: l.what, uid: l.uid, codec: codec(s.codecId), kbps: kbps(s, 'bytesReceived'),
         packets: got, lost, lossPct: got + lost ? round1((lost * 100) / (got + lost)) : 0, jitter: ms1(s.jitter),
         fps: s.framesPerSecond, decoded: s.framesDecoded, dropped: s.framesDropped, freezes: s.freezeCount, size: size(s),
+        level: s.kind === 'audio' ? audioDb(A.get(s.id), s) : undefined,
         concealPct: s.kind === 'audio' && s.totalSamplesReceived ? round1(((s.concealedSamples || 0) * 100) / s.totalSamplesReceived) : undefined,
       }));
     }
@@ -646,6 +653,7 @@ export class VoiceEngine extends EventTarget {
         };
         nodes.push(await this.#denoiser(ctx, s.noise === 'rnnoise' || this.dfnSlow ? 'rnnoise' : 'dfn', swap));
       }
+      let agcNode = null;
       const gate = () => {
         if (!s.gate) return;
         this.gateNode = new NoiseGateWorkletNode(ctx, { openThreshold: s.gateDb, closeThreshold: s.gateDb - 6, holdMs: 220, maxChannels: 1 });
@@ -664,6 +672,7 @@ export class VoiceEngine extends EventTarget {
         lim.attack.value = 0.001; lim.release.value = 0.05;
         // Order: denoiser -> AGC -> gate -> limiter. The gate sees the levelled signal, so a
         // quiet mic the AGC lifts still opens it (a gate before the lift would cut it off).
+        agcNode = agc;
         nodes.push(agc);
         gate();
         nodes.push(lim);
@@ -681,6 +690,7 @@ export class VoiceEngine extends EventTarget {
       nodes.push(split, merge, dest);
       const out = dest.stream;
       out.rawTrack = rawTrack;
+      out.agc = agcNode; // the call report reads this mic's AGC numbers (micStats)
       out.release = () => {
         release();
         nodes.forEach((n) => { try { n.disconnect(); n.destroy?.(); } catch {} });
@@ -2688,12 +2698,24 @@ export class VoiceEngine extends EventTarget {
     await new Promise((r) => setTimeout(r, 1000));
     const b = await Promise.all(list.map((c) => c.pc.getStats().catch(() => null)));
     const room = this.roomId ? this.#roomNow() : [];
+    const micAgc = await this.micStats();
     return clean({
       v: 1, mode: this.mode, phase: this.sfuPhase, n: room.length, relay: !!this.relay, sfu: !!this.sfuAvailable, brake: this.sfuBrake,
       sfuFail: this.sfuFailReason, muted: !!this.muted, mic: !!this.mic, cam: !!this.cam,
       live: this.screen ? clean({ codec: this.screenCodec, auto: !!this.liveAuto, rung: this.liveAuto ? LIVE_LADDER[this.liveRung] : this.screenPreset?.key, viewers: this.screenAudience || 0 }) : undefined,
-      watching: this.watchSet.size,
+      watching: this.watchSet.size, micAgc, denoiser: this.denoiserKind,
       peers: list.map((c, i) => statsSummary(c, a[i], b[i], label)),
+    });
+  }
+
+  // My mic's AGC numbers (gain, speech level, noise floor), or undefined off the AI chain / old node.
+  micStats() {
+    const n = this.mic?.agc;
+    if (!n) return Promise.resolve(undefined);
+    return new Promise((res) => {
+      const t = setTimeout(() => { n.port.onmessage = null; res(undefined); }, 300);
+      n.port.onmessage = (e) => { clearTimeout(t); n.port.onmessage = null; res(e.data); };
+      n.port.postMessage(0);
     });
   }
 
@@ -2730,7 +2752,9 @@ export class VoiceEngine extends EventTarget {
       if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
       const src = this.ctx.createMediaStreamSource(stream);
       const analyser = this.ctx.createAnalyser();
-      analyser.fftSize = 512;
+      // ~85 ms window at 48 kHz: covers the whole 90 ms tick. 512 (~10 ms) sampled a sliver of each
+      // tick, so the ring missed syllables and flickered while someone talked.
+      analyser.fftSize = 4096;
       src.connect(analyser);
       this.meters.set(key, { src, analyser, buf: new Uint8Array(analyser.fftSize), hold: 0 });
     } catch {}

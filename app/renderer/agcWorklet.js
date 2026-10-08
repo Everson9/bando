@@ -19,6 +19,14 @@ class AgcProcessor extends AudioWorkletProcessor {
     this.levelDb = null;   // smoothed speech level (input side)
     this.floorDb = -70;    // tracked noise floor
     this.g = 10 ** (this.gainDb / 20);
+    this.blocks = 0; this.speechBlocks = 0;
+    // The call report asks for the numbers (rtc.js micStats): what a "your voice is low" complaint needs.
+    this.port.onmessage = () => this.port.postMessage({
+      gainDb: Math.round(this.gainDb * 10) / 10,
+      speechDb: this.levelDb === null ? null : Math.round(this.levelDb * 10) / 10,
+      floorDb: Math.round(this.floorDb * 10) / 10,
+      speechPct: this.blocks ? Math.round((this.speechBlocks * 1000) / this.blocks) / 10 : 0,
+    });
   }
 
   process(inputs, outputs) {
@@ -33,6 +41,7 @@ class AgcProcessor extends AudioWorkletProcessor {
     // Noise floor: follows quiet blocks down fast, creeps up slowly (1 dB/s) so speech doesn't drag it.
     this.floorDb = db < this.floorDb ? this.floorDb + (db - this.floorDb) * 0.2 : Math.min(db, this.floorDb + 1 * dt);
     const speech = db > SPEECH_MIN_DB && db > this.floorDb + SPEECH_OVER_FLOOR_DB;
+    this.blocks++; if (speech) this.speechBlocks++;
     if (speech) {
       // ~0.4 s smoothing of the speech level, in dB.
       this.levelDb = this.levelDb === null ? db : this.levelDb + (db - this.levelDb) * Math.min(1, dt / 0.4);
