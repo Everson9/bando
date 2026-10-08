@@ -136,8 +136,10 @@ if __name__ == '__main__':
     FILES = sorted({r['file'] for r in rows})
 
     agg = {}
+    EXTRA = ('bgvoice', 'lowfan')   # 0.2.33 sets: reported in their own table, kept out of the fan/AC means
     for c in cfgs:
-        rs = [r for r in rows if r['cfg'] == c]
+        ex = [r for r in rows if r['cfg'] == c and r['noise'] in EXTRA]
+        rs = [r for r in rows if r['cfg'] == c and r['noise'] not in EXTRA]
         t = CFG[c]['timing']
         a = dict(desc=CFG[c]['desc'], n=len(rs),
                  silent=sum(1 for r in rs if r.get('silent')),
@@ -156,6 +158,10 @@ if __name__ == '__main__':
         a['by_noise_sig@5'] = {nz: nanmean([r.get('sig') for r in rs if r['snr'] == 5 and r['noise'] == nz])
                                for nz in sorted({r['noise'] for r in rs})}
         a['dnsmos_errors'] = sorted({r['dnsmos_err'] for r in rs if 'dnsmos_err' in r})[:3]
+        for k in ('pesq', 'stoi', 'sig', 'ovrl', 'resid_out_db', 'speech_gain_db'):
+            for snr in (10, 15, 20):
+                a[f'bg_{k}@{snr}'] = nanmean([r.get(k) for r in ex if r['noise'] == 'bgvoice' and r['snr'] == snr])
+            a[f'low_{k}'] = nanmean([r.get(k) for r in ex if r['noise'] == 'lowfan'])
         agg[c] = a
 
     json.dump(dict(cpu=cpu_model, node=node_v, summary=agg, rows=rows, sources=sources),
@@ -184,6 +190,15 @@ if __name__ == '__main__':
     for c, a in agg.items():
         L.append(f"| {c} | {f(a['pesq@0'])} / {f(a['pesq@5'])} / {f(a['pesq@10'])} | {f(a['ovrl@0'])} / {f(a['ovrl@5'])} / {f(a['ovrl@10'])} | "
                  f"{f(a['resid_out_db@0'],1)} / {f(a['resid_out_db@5'],1)} / {f(a['resid_out_db@10'],1)} |")
+    L += ['', '## Background voice (another person 10/15/20 dB under the speaker) and a quiet mic (-20 dB, PC fan SNR 10)', '',
+          "pause dB = the background voice left in the speaker's pauses, relative to the speaker in the output (lower = less leak). "
+          'PESQ/STOI/SIG judge the speaker (higher = the speaker kept intact).', '',
+          '| config | pause dB bg 10/15/20 | PESQ bg 10/15/20 | STOI bg 10/15/20 | SIG bg 10/15/20 | quiet mic: PESQ | STOI | out level dB | pause dB |', '|---|---|---|---|---|---|---|---|---|']
+    for c, a in agg.items():
+        if np.isnan(a.get('bg_pesq@15', float('nan'))) and np.isnan(a.get('low_pesq', float('nan'))): continue
+        L.append(f"| {c} | {f(a['bg_resid_out_db@10'],1)} / {f(a['bg_resid_out_db@15'],1)} / {f(a['bg_resid_out_db@20'],1)} | "
+                 f"{f(a['bg_pesq@10'])} / {f(a['bg_pesq@15'])} / {f(a['bg_pesq@20'])} | {f(a['bg_stoi@10'],3)} / {f(a['bg_stoi@15'],3)} / {f(a['bg_stoi@20'],3)} | "
+                 f"{f(a['bg_sig@10'])} / {f(a['bg_sig@15'])} / {f(a['bg_sig@20'])} | {f(a['low_pesq'])} | {f(a['low_stoi'],3)} | {f(a['low_speech_gain_db'],1)} | {f(a['low_resid_out_db'],1)} |")
     L += ['', '## CPU per stage (runner CPU, one thread)', '', '| config | stage | ms per 10 ms (mean) | p99 128-block ms | worst 128-block ms |', '|---|---|---|---|---|']
     for c, a in agg.items():
         for s in a['timing']:

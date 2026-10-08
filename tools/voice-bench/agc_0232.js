@@ -1,0 +1,84 @@
+// Reference copy of the AGC shipped in 0.2.32 (app/renderer/agcWorklet.js at v0.2.32), for voice-bench
+// comparisons only (config prod_0232). Not loaded by the app.
+// Mic level control that replaces the browser AGC on the AI-denoiser path.
+// The browser AGC raises gain in the pauses (a fan got ~11 dB louder, tools/voice-bench run 37694639134).
+// This one only learns from blocks that look like speech (well above the tracked noise floor), holds
+// its gain in the pauses and never lifts the leftover hiss above NOISE_CEIL_DB.
+// A fixed compressor (0.2.27) gave only ~+8.6 dB: normal speech on a quiet mic stayed around -35 dBFS,
+// friends had to shout to be heard and to light the speaking ring.
+const TARGET_DB = -23;  // block-level speech we aim for (~-20 dBFS RMS out, peaks keep headroom under the -3 dB limiter)
+const MAX_GAIN_DB = 24;
+const MIN_GAIN_DB = -6;
+const UP_DB_S = 6;      // slow up: no pumping on a single loud word
+const DOWN_DB_S = 30;   // fast down: a shout gets tamed quickly (the limiter catches the first peaks)
+const SPEECH_OVER_FLOOR_DB = 10;
+const SPEECH_MIN_DB = -65;
+// The AGC never lifts leftover noise in the pauses above this, so it stays under the noise gate
+// (default -50 open / -56 close) instead of opening it between words. A noisy mic gets less lift, by
+// design. A floor above -56 dBFS is already over the gate before any gain: the AGC still cuts at most
+// MIN_GAIN_DB there (cutting more would bury the speech with it).
+const NOISE_CEIL_DB = -62;
+const CHUNK_BLOCKS = 37; // ~100 ms of 128-sample blocks at 48 kHz
+
+class AgcProcessor extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.gainDb = 6;       // modest start; settles within a couple of seconds of speech
+    this.levelDb = null;   // smoothed speech level (input side)
+    this.floorDb = -70;    // tracked noise floor (until the first chunks are in)
+    this.mins = new Array(30).fill(-70); this.minAt = 0;
+    this.chunkMin = Infinity; this.chunkN = 0;
+    this.g = 10 ** (this.gainDb / 20);
+    this.blocks = 0; this.speechBlocks = 0;
+    // The call report asks for the numbers (rtc.js micStats): what a "your voice is low" complaint needs.
+    this.port.onmessage = (e) => this.port.postMessage({
+      id: e.data,
+      gainDb: Math.round(this.gainDb * 10) / 10,
+      speechDb: this.levelDb === null ? null : Math.round(this.levelDb * 10) / 10,
+      floorDb: Math.round(this.floorDb * 10) / 10,
+      speechPct: this.blocks ? Math.round((this.speechBlocks * 1000) / this.blocks) / 10 : 0,
+    });
+  }
+
+  process(inputs, outputs) {
+    const inp = inputs[0]?.[0];
+    const out = outputs[0]?.[0];
+    if (!out) return true;
+    if (!inp) { out.fill(0); return true; }
+    let e = 0;
+    for (let i = 0; i < inp.length; i++) e += inp[i] * inp[i];
+    const db = 10 * Math.log10(e / inp.length + 1e-12);
+    const dt = inp.length / sampleRate;
+    // Noise floor by minimum statistics: the quietest block of the last ~3 s (30 chunks of ~100 ms).
+    // Real speech has short silences between words, so the floor sits on the noise, not on the speech
+    // troughs, and a fan turning on is learned within ~3 s. Speech is judged against it.
+    if (db < this.chunkMin) this.chunkMin = db;
+    if (++this.chunkN >= CHUNK_BLOCKS) {
+      this.mins[this.minAt] = this.chunkMin; this.minAt = (this.minAt + 1) % this.mins.length;
+      this.chunkMin = Infinity; this.chunkN = 0;
+      this.floorDb = Math.min(...this.mins);
+    }
+    const floor = Math.min(this.floorDb, this.chunkMin);
+    const speech = db > SPEECH_MIN_DB && db > floor + SPEECH_OVER_FLOOR_DB;
+    this.blocks++; if (speech) this.speechBlocks++;
+    // Ceiling from the noise floor (digital silence counts as -100): applies in pauses too, so a
+    // rising floor pulls the gain down.
+    const cap = Math.min(MAX_GAIN_DB, NOISE_CEIL_DB - Math.max(floor, -100));
+    let want = null;
+    if (speech) {
+      // ~0.4 s smoothing of the speech level, in dB.
+      this.levelDb = this.levelDb === null ? db : this.levelDb + (db - this.levelDb) * Math.min(1, dt / 0.4);
+      want = Math.max(MIN_GAIN_DB, Math.min(cap, TARGET_DB - this.levelDb));
+    } else if (this.gainDb > cap) want = Math.max(MIN_GAIN_DB, cap);
+    if (want !== null) {
+      const step = (want > this.gainDb ? UP_DB_S : DOWN_DB_S) * dt;
+      this.gainDb = want > this.gainDb ? Math.min(want, this.gainDb + step) : Math.max(want, this.gainDb - step);
+    }
+    // Ramp the linear gain across the block: no zipper noise.
+    const g1 = 10 ** (this.gainDb / 20), g0 = this.g, n = inp.length;
+    for (let i = 0; i < n; i++) out[i] = inp[i] * (g0 + (g1 - g0) * (i + 1) / n);
+    this.g = g1;
+    return true;
+  }
+}
+registerProcessor('bando-agc', AgcProcessor);

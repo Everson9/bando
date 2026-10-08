@@ -119,6 +119,20 @@ async function makeStage(s) {
       for (let k = 0; k < i.length; k++) { const a = tgt > g ? aAtt : aRel; g = tgt + (g - tgt) * a; o[k] = i[k] * g; }
     } };
   }
+  // Bando's own mic AGC (app/renderer/agcWorklet.js), gate at the default -50 dB:
+  //   bagc                today's file as is
+  //   bagc_n<N>_c<C>      same, NEAR_DB=N and BG_CUT_DB=C (n200 = background cut off)
+  //   agc0232             the AGC shipped in 0.2.32 (agc_0232.js: no background cut, max +24 dB)
+  if (s === 'bagc' || s.startsWith('bagc_') || s === 'agc0232') {
+    let code = fs.readFileSync(s === 'agc0232' ? path.join(HERE, 'agc_0232.js') : path.join(REPO, 'app/renderer/agcWorklet.js'), 'utf8');
+    const m = /^bagc_n(\d+)_c(\d+)$/.exec(s);
+    if (m) {
+      if (!/NEAR_DB = \d+/.test(code) || !/BG_CUT_DB = \d+/.test(code)) throw new Error('bagc patch points not found');
+      code = code.replace(/NEAR_DB = \d+/, `NEAR_DB = ${m[1]}`).replace(/BG_CUT_DB = \d+/, `BG_CUT_DB = ${m[2]}`);
+    }
+    const { proc } = loadWorklet(code, { gateDb: -50 });
+    return { name: s, run: (i, o) => proc.process([[i]], [[o]], {}) };
+  }
   throw new Error('unknown stage ' + s);
 }
 

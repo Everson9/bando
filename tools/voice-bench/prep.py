@@ -119,6 +119,35 @@ for i, (c, a) in enumerate(cleans):
             sf.write(f'{W}/mix/c{i}_{name}_snr{snr}.wav', mix.astype(np.float32), SR, subtype='FLOAT')
             mix.astype('<f4').tofile(f'{W}/stage/noisy/c{i}_{name}_snr{snr}.f32')
 
+# ---- background voice and a quiet mic (0.2.33 AGC background cut)
+# Background voice = a video on a phone, a TV, someone across the room: the OTHER test speaker's
+# utterances end to end with short pauses (p257 behind p232's clips and the other way round), 10, 15
+# and 20 dB under the person's speech. Quiet mic = the person 20 dB lower (raw speech around -46 dBFS,
+# what real call reports showed) with the PC fan at SNR 10.
+bg_src = {}
+with zipfile.ZipFile(zp) as z:
+    for spk in ('p232', 'p257'):
+        parts = []
+        for n in by_spk[spk][:40]:
+            with z.open(n) as f: parts += [sf.read(f)[0], sil(0.25)]
+        bg_src[spk] = np.concatenate(parts)
+for i, (c, a) in enumerate(cleans):
+    sp = np.mean(c[a] ** 2)
+    bgs = bg_src['p257' if i < 3 else 'p232']
+    st = rng.integers(0, max(1, len(bgs) - len(c))); seg = bgs[st:st + len(c)]
+    if len(seg) < len(c): seg = np.pad(seg, (0, len(c) - len(seg)))
+    for snr in (10, 15, 20):
+        g = np.sqrt(sp / (np.mean(seg ** 2) * 10 ** (snr / 10)))
+        mix = c + g * seg
+        sf.write(f'{W}/mix/c{i}_bgvoice_snr{snr}.wav', mix.astype(np.float32), SR, subtype='FLOAT')
+        mix.astype('<f4').tofile(f'{W}/stage/noisy/c{i}_bgvoice_snr{snr}.f32')
+    lc = c * 0.1
+    nz = noise_meta['pc_fan']['_sig']; st = rng.integers(0, len(nz) - len(c)); seg = nz[st:st + len(c)]
+    g = np.sqrt(np.mean(lc[a] ** 2) / (np.mean(seg ** 2) * 10 ** (10 / 10)))
+    mix = lc + g * seg
+    sf.write(f'{W}/mix/c{i}_lowfan_snr10.wav', mix.astype(np.float32), SR, subtype='FLOAT')
+    mix.astype('<f4').tofile(f'{W}/stage/noisy/c{i}_lowfan_snr10.f32')
+
 for m in noise_meta.values(): m.pop('_sig')
 json.dump(dict(speech=dict(source=VCTK, license='CC BY 4.0', clips=clips), noise=noise_meta),
           open(f'{W}/sources.json', 'w'), indent=1)

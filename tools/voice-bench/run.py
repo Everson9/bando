@@ -35,6 +35,15 @@ CONFIGS = {
     'gtcrn_raw':      (None, 'gtcrn', 'GTCRN alone, no Chrome processing'),
     'speex_raw':      (None, 'speex', 'Speex alone, no Chrome processing'),
     'dfn3_lim24_raw': (None, 'dfn3_lim24', 'DeepFilterNet3 lim 24 dB alone, no Chrome processing'),
+    # Bando's chain as shipped (Chrome APM high-pass from echoCancellation, DFN3 lim 24, AGC, gate -50):
+    # 0.2.32 vs 0.2.33 (background cut + up to +32 dB) and the cut's two knobs (near margin / cut depth).
+    'prod_0232':      ('hpf', 'dfn3_lim24,agc0232,hardgate', 'SHIPPED 0.2.32: DFN3 lim 24 -> AGC (no background cut, max +24) -> gate -50'),
+    'prod_0233':      ('hpf', 'dfn3_lim24,bagc,hardgate', '0.2.33: DFN3 lim 24 -> AGC with background cut (near 20 dB, cut 14 dB) -> gate -50'),
+    'bagc_nocut':     ('hpf', 'dfn3_lim24,bagc_n200_c14,hardgate', '0.2.33 AGC with the background cut off (isolates it)'),
+    'bagc_n15_c14':   ('hpf', 'dfn3_lim24,bagc_n15_c14,hardgate', '0.2.33, near margin 15 dB'),
+    'bagc_n25_c14':   ('hpf', 'dfn3_lim24,bagc_n25_c14,hardgate', '0.2.33, near margin 25 dB'),
+    'bagc_n20_c8':    ('hpf', 'dfn3_lim24,bagc_n20_c8,hardgate', '0.2.33, cut 8 dB'),
+    'bagc_n20_c20':   ('hpf', 'dfn3_lim24,bagc_n20_c20,hardgate', '0.2.33, cut 20 dB'),
     # diagnostics: is the WebRTC APM path itself transparent?
     'apm_none':       ('none', None, 'DIAG: WebRTC APM with every block off'),
     'apm_hpf':        ('hpf', None, 'DIAG: WebRTC APM high-pass only'),
