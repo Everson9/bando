@@ -1,5 +1,10 @@
 # STATE
 
+## Próxima sessão (encerrado 09/10)
+- Dono volta com retorno de uso da 0.2.42: joguinhos (fechar pendência se ok) e o microfone novo (corte por voz) — inclusive se o mic volta sozinho ao desconectar/reconectar.
+- Nada em andamento; nenhum script de fundo rodando.
+
+
 ## 0.2.42 PUBLISHED — Windows + Mac (2026-10-09 ~01:50), app only (server = 0.2.41)
 - **Mic: corte por voz** no caminho IA (padrao): app/renderer/noise/vadGateWorklet.js abre quando o RNNoise ouve voz (probabilidade exposta por app/renderer/noise/rnnoiseVadWorklet.js, gerado por scripts/patch-rnnoise.js) E acima da sensibilidade do usuario; rampas suaves, piso -30 dB, hold 300 ms. Leve e fallback seguem no corte por volume.
 - **Numeros:** teclado nas pausas -33.4 -> -45.9 dB no Chromium real (test/vadgate-electron.js), tools/voice-bench: BAK 3.41 -> 3.67, OVRL 2.38 -> 2.45, STOI 0.766 -> 0.770, SIG 2.82 -> 2.78; keyboard.py -24.0 -> -28.8. Fala no mesmo volume.
