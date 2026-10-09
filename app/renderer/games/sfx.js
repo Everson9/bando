@@ -38,6 +38,9 @@ const SOUNDS = {
   turn: (v) => tone(600, 0.14, { type: 'triangle', gain: 0.08 }, v),
   pass: (v) => { tone(440, 0.14, { type: 'triangle', gain: 0.1 }, v); tone(330, 0.2, { type: 'triangle', gain: 0.1, at: 0.11 }, v); },
   move: (v) => noise(0.05, { gain: 0.4, freq: 1800, q: 1.2 }, v),
+  // A table opened in the call: a little fanfare so everyone notices.
+  open: (v) => [523, 784, 659, 1047].forEach((f, i) => tone(f, 0.22, { type: 'triangle', gain: 0.12, at: i * 0.08 }, v)),
+  start: (v) => { tone(392, 0.12, { type: 'square', gain: 0.05 }, v); tone(784, 0.3, { type: 'triangle', gain: 0.13, at: 0.12 }, v); },
   win: (v) => [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.4, { type: 'triangle', gain: 0.13, at: i * 0.12 }, v)),
 };
 // strength 0..1 scales the impact sounds by how hard the ball hit.

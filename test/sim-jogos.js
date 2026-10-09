@@ -195,9 +195,13 @@ async function main() {
   await shot(ana, 'golfe-inicio');
   // Arrastar pra trás (pra baixo na tela, rumo à câmera) e soltar: a tacada vai pra frente.
   const rect = await js(ana, `const r = document.querySelector('.tile[data-key="game"] .golf-host canvas').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height * 0.55), h: Math.round(r.height) }`);
+  const CAM = 'const c = window.__bando.game.golf.camPos; return [c.x, c.y, c.z]';
+  const cam0 = await js(ana, CAM);
   ana.webContents.sendInputEvent({ type: 'mouseDown', x: rect.x, y: rect.y, button: 'left', clickCount: 1 });
   for (let k = 1; k <= 6; k++) { ana.webContents.sendInputEvent({ type: 'mouseMove', x: rect.x, y: rect.y + k * 15, button: 'left' }); await wait(30); }
   await shot(ana, 'golfe-mira');
+  const cam1 = await js(ana, CAM);
+  ok(Math.hypot(cam1[0] - cam0[0], cam1[1] - cam0[1], cam1[2] - cam0[2]) < 0.05, 'mirando, a câmera fica parada (antes girava sem parar)', JSON.stringify([cam0, cam1].map((c) => c.map((x) => +x.toFixed(2)))));
   ana.webContents.sendInputEvent({ type: 'mouseUp', x: rect.x, y: rect.y + 90, button: 'left', clickCount: 1 });
   ga = await gpoll(ana, (s) => s.st?.seq === 1, 6000);
   ok(ga?.st?.seq === 1, 'arrastar e soltar no canvas deu uma tacada', JSON.stringify(ga?.st?.balls));

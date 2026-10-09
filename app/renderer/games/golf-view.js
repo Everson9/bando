@@ -317,7 +317,7 @@ export class GolfView {
     el.addEventListener('pointercancel', () => { this.aim = null; this.arrow.visible = false; this.dirty = true; });
     el.addEventListener('click', (e) => e.stopPropagation()); // a click on the course never toggles the tile focus
     // Mouse wheel: turn the camera around the ball (to look past a wall or around a bend).
-    el.addEventListener('wheel', (e) => { e.preventDefault(); this.camYaw += Math.sign(e.deltaY) * 0.25; this.dirty = true; }, { passive: false });
+    el.addEventListener('wheel', (e) => { e.preventDefault(); if (this.aim) return; this.camYaw += Math.max(-0.12, Math.min(0.12, e.deltaY * 0.0015)); this.dirty = true; }, { passive: false }); // gentle: a touchpad sends many small steps
   }
   #aimAt(e) {
     const st = this.#state(), ball = st?.balls[this.me];
@@ -405,19 +405,20 @@ export class GolfView {
     });
     for (const [uid, m] of this.balls) if (!seen.has(uid)) { this.scene.remove(m); m.geometry.dispose(); m.material.dispose(); this.balls.delete(uid); }
     // Camera: behind the ball in play, looking towards the cup, eased.
-    if (focus) {
+    // While aiming the camera holds still: turning it with the aim changed the aim itself and spun
+    // round and round (owner, 08/10). Only the arrow moves; the camera follows the ball afterwards.
+    if (focus && !this.aim) {
       let dir;
-      if (this.aim && this.aim.power >= 0.05) dir = new THREE.Vector3(Math.sin(this.aim.angle), 0, Math.cos(this.aim.angle));
-      else if (this.anim) { const tr = this.anim.traj, a = tr[0], z = tr[tr.length - 1]; dir = new THREE.Vector3(z[0] - a[0], 0, z[2] - a[2]); }
+      if (this.anim) { const tr = this.anim.traj, a = tr[0], z = tr[tr.length - 1]; dir = new THREE.Vector3(z[0] - a[0], 0, z[2] - a[2]); }
       else dir = new THREE.Vector3(hole.cup[0] - focus.x, 0, hole.cup[1] - focus.z);
       if (dir.lengthSq() < 0.0001) dir.set(0, 0, 1);
-      dir.normalize().applyAxisAngle(new THREE.Vector3(0, 1, 0), this.aim ? 0 : this.camYaw);
+      dir.normalize().applyAxisAngle(new THREE.Vector3(0, 1, 0), this.camYaw);
       const want = new THREE.Vector3(focus.x - dir.x * 2.9, focus.y + 2.7, focus.z - dir.z * 2.9);
       const look = new THREE.Vector3(focus.x + dir.x * 1.2, focus.y, focus.z + dir.z * 1.2);
-      const k = this.anim ? 0.2 : this.aim ? 0.15 : 0.1;
+      const k = this.anim ? 0.2 : 0.1;
       this.camPos.lerp(want, k); this.camLook.lerp(look, k);
       this.camMoving = this.camPos.distanceToSquared(want) > 0.0004;
-    } else this.camMoving = false;
+    } else if (!this.aim) this.camMoving = false;
     this.camera.position.copy(this.camPos); this.camera.lookAt(this.camLook);
     // A wall between the camera and the ball goes see-through.
     if (focus) {

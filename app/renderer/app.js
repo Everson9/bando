@@ -3390,7 +3390,8 @@ net.on('game:update', ({ roomId, table, now }) => {
   if (!table) { game.sel = null; golfDrop(); if (S.focusKey === 'game') S.focusKey = null; mark('stage'); return; }
   if (table.game !== 'golf') golfDrop();
   else game.golf?.update(table, S.me.id);
-  if (!before && table.by !== S.me.id) toast(`${user(table.by).name} abriu uma mesa de ${GAME_NAMES[table.game]}`);
+  if (!before && table.by !== S.me.id) { toast(`${user(table.by).name} abriu uma mesa de ${GAME_NAMES[table.game]}`); sfx('open', gameVolume); }
+  if (table.phase === 'playing' && before && before.phase !== 'playing') sfx('start', gameVolume);
   // A match starting takes the stage; a new turn drops a half-made selection.
   if (table.phase === 'playing' && before?.phase !== 'playing') S.focusKey = 'game';
   if (table.turn !== before?.turn || table.matchId !== before?.matchId) game.sel = null;
