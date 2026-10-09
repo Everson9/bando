@@ -1,5 +1,13 @@
 # STATE
 
+## 0.2.38 PUBLISHED — Windows + Mac (2026-10-08 ~22:40) + server eb52dd61
+- **Mac volta a sair**: Codemagic (codemagic.yaml; app criado via API com deploy key read-only no Everson9/bando; token local em scripts/.codemagic-token, gitignored). Disparo: POST api.codemagic.io/builds {appId 6ac83b065a1fc22d3c314846, workflowId mac, tag vX}. Artefato zip -> dist/Bando-Mac.dmg -> publicar.js --only=mac --version=X.
+- **GitHub**: gh e git agora na conta Everson9; hxdgDES removido do repo (dono pediu). Convite pendente pra MatthewConquer (nao mexi).
+- Golfe depois do teste do dono: camera ia pra proxima bola (travava), quadro nao estoura o tile, sons (WebAudio, dorme apos 3 s), avisos na tela, pontos nos 9 buracos (6 tacadas max; acertou = 7-tacadas), mapas rodam entre partidas (so 1 mapa hoje), foto de perfil nos jogos, aviso de vez no xadrez/damas.
+- Jogos exigem app >= 0.2.38 (app velho nao recebe a mesa). Codex 2 rodadas aprovado no fim.
+- Pendente: dono confirmar os jogos pra fechar a pendencia; voice-bench (pend nova).
+
+
 ## 0.2.37 PUBLISHED — Windows (2026-10-08 ~21:34, 5 online notified) + server 0524f403 (DO GolfSim criado, migration v2)
 - Joguinhos lote 1 (plano .specs/planos/joguinhos.md): xadrez, damas, minigolfe 3D (9 buracos), ranking por bando com aba Geral.
 - Golfe: so a bola da vez aparece; forca cheia ~19 m; moinhos fora de rampa e longe das paredes; visual (grama listrada, ceu, ilha com arvores).
