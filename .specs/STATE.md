@@ -4,6 +4,7 @@
 - Xadrez, damas, minigolfe 3D (9 buracos, three.js 0.160 vendor), ranking por bando. Servidor: web/src/games.js + web/src/golf-sim.js + DO GolfSim (migration v2, binding GOLF).
 - Testes: test/jogos.js (servidor, inclui golfe), test/damas-unit.js 24/24, test/golf-sim.js 12/12 (9 buracos com solucao, 1000 tacadas sem atravessar parede, 6 ms pior tacada), test/sim-jogos.js 19/19 (dois apps reais, arrasta e solta no canvas). Fotos dos buracos: test/golf-fotos.js <dir>.
 - package.json em 0.2.37 (sem tag). Servidor recusa game:* de app < 0.2.37.
+- Codex revisou o codigo (2 rodadas): 3 achados corrigidos (start exige todos na call, 3D se libera fora do palco, animacao por matchId), r2 aprovado.
 - **Proximo:** dono olhar as fotos e dar o ta bom -> deploy (call vazia, --var SFU_TESTERS/SFU_ENABLED, cria o DO GolfSim) -> tag v0.2.37 -> build local -> publicar.js --only=win.
 
 ## 0.2.36 PUBLISHED — Windows (2026-10-08 ~19:39, 4 online notified) + server 3e5a06d8: Assistir junto fixes (2026-10-08 night, owner away in /loop)
