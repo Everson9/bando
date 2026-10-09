@@ -167,8 +167,10 @@ if (LS.get('cfgV', 1) < 2) {
   LS.set('liveCap', cap); LS.del('liveMbps');
   LS.set('cfgV', 2);
 }
-// noise:'browser' shows as "Cortar barulho" on + "Leve": remember the kind so off/on keeps it.
-if (engine.settings.noise === 'browser' && LS.get('noiseKind', null) == null) LS.set('noiseKind', 'browser');
+// "Leve" (noise 'browser') is gone (owner, 09/10): its gate opens on loudness, and a friend on it sent
+// wind and fan through for half the call. Everyone on it moves to RNNoise + the voice gate.
+if (engine.settings.noise === 'browser') { engine.settings.noise = 'ai'; LS.set('voice', engine.settings); }
+LS.del('noiseKind');
 engine.iceProvider = async () => (await fetch(S.server + '/api/turn', { headers: { 'x-token': S.token || '' } })).json();
 engine.sfuApi = async (op, sessionId, body) => (await fetch(S.server + '/api/sfu', {
   method: 'POST',
@@ -2454,6 +2456,10 @@ function openSoundboard(anchor) {
   pickerEl.refresh = draw;
 }
 
+// Decoded soundboard sounds, most recently played last. A decoded 10 s clip is ~3.8 MB, so only the
+// last SOUND_CACHE stay (an app left open for days used to keep every sound ever played). A failed
+// fetch/decode is dropped, so the sound plays on the next try instead of staying broken.
+const SOUND_CACHE = 16;
 const soundCache = new Map();
 net.on('sound:play', async ({ roomId, url, name, emoji, by }) => {
   if (roomId !== engine.roomId || engine.deafened) return;
@@ -2461,8 +2467,13 @@ net.on('sound:play', async ({ roomId, url, name, emoji, by }) => {
   if (vol > 0) {
     try {
       const ctx = audioOut(12000);
-      if (!soundCache.has(url)) soundCache.set(url, fetch(S.server + url).then((r) => r.arrayBuffer()).then((b) => ctx.decodeAudioData(b)));
-      const buf = await soundCache.get(url);
+      let p = soundCache.get(url);
+      if (p) soundCache.delete(url);
+      else p = fetch(S.server + url).then((r) => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }).then((b) => ctx.decodeAudioData(b));
+      soundCache.set(url, p);
+      while (soundCache.size > SOUND_CACHE) soundCache.delete(soundCache.keys().next().value);
+      p.catch(() => { if (soundCache.get(url) === p) soundCache.delete(url); });
+      const buf = await p;
       const src = ctx.createBufferSource(), gain = ctx.createGain();
       gain.gain.value = vol;
       src.buffer = buf;
@@ -2881,14 +2892,14 @@ function checkVoiceBad(u, x, now) {
   }
 }
 // Adaptive buffer per friend: over the last poll (4 s) more than 3% of their voice concealed -> 50 ms
-// more buffer here (up to 150 ms); a calm minute (under 0.5%) -> 50 ms less. Cuts from a shaky Wi-Fi
+// more buffer here (up to 250 ms: 150 sat at the cap with 29% concealed, report 09/10); a calm minute (under 0.5%) -> 50 ms less. Cuts from a shaky Wi-Fi
 // become a little delay instead (engine.setVoiceBuffer).
 function tuneVoiceBuffer(u, x, now) {
   const prev = u.bufPrev;
   u.bufPrev = { c: x.conceal, n: x.total, via: x.via };
   if (!prev || prev.via !== x.via || x.total == null || x.total <= prev.n || x.conceal < prev.c) { engine.setVoiceBuffer(x.userId, u.buf || 0); return; }
   const pct = ((x.conceal - prev.c) * 100) / (x.total - prev.n);
-  if (pct > 3) { u.buf = Math.min(150, (u.buf || 0) + 50); u.calmAt = now; }
+  if (pct > 3) { u.buf = Math.min(250, (u.buf || 0) + 50); u.calmAt = now; }
   else if (pct >= 0.5) u.calmAt = now;
   else if (u.buf && now - (u.calmAt || now) >= 60_000) { u.buf = Math.max(0, u.buf - 50); u.calmAt = now; }
   engine.setVoiceBuffer(x.userId, u.buf || 0);
@@ -3061,7 +3072,7 @@ function renderStage() {
     <button class="ctl ${engine.screen ? 'live' : ''}" data-a="screen" title="${engine.screen ? 'Sua transmissão (trocar tela, qualidade, parar)' : 'Transmitir tela'}">${icon('screen')}</button>
     <button class="ctl ${S.musicOpen ? 'on' : ''} ${music.state?.current ? 'playing' : ''}" data-a="music" title="Rádio do bando">${icon('music')}</button>
     <button class="ctl ${watch.state?.current ? 'playing' : ''}" data-a="watch" title="Assistir junto (vídeo do YouTube)">${icon('tv')}</button>
-    <button class="ctl ${game.table ? 'playing' : ''}" data-a="game" title="Jogos (xadrez, damas, minigolfe)">${icon('game')}</button>
+    <button class="ctl ${game.table ? 'playing' : ''}" data-a="game" title="Jogos (xadrez, damas, minigolfe, sinuca)">${icon('game')}</button>
     ${guildOfChannel(engine.roomId) ? `<button class="ctl" data-a="board" title="Sons do bando">${icon('board')}</button>` : ''}
     <button class="ctl leave" data-a="leave" title="Sair da call">${icon('hang')}</button>`;
   const acts = { mute: toggleMute, deaf: toggleDeafen, cam: toggleCamera, screen: toggleScreen, leave: leaveVoice, music: () => { S.musicOpen = !S.musicOpen; renderStage(); }, board: () => openSoundboard($('[data-a="board"]')), watch: openWatchAdd, game: openGameAdd };
@@ -3381,7 +3392,8 @@ function openWatchAdd() {
 // One table per voice room, held by the server (rules, clocks, ranking). The tile sits on the stage
 // next to the video; a click on the board sends the move, the server answers with game:update.
 const game = { roomId: null, table: null, offset: 0, sel: null, golf: null, golfHost: null };
-const GAME_NAMES = { chess: 'Xadrez', damas: 'Damas', golf: 'Minigolfe' };
+const GAME_NAMES = { chess: 'Xadrez', damas: 'Damas', golf: 'Minigolfe', pool: 'Sinuca' };
+const POOL_MODES = { eight: 'Bola 8', rotation: 'Sinuquinha', killer: 'Mata-mata' };
 const GAME_COLORS = ['w', 'b'];
 const GAME_HOW = { mate: 'xeque-mate', tempo: 'acabou o tempo', 'desistência': 'desistência', 'W.O.': 'W.O.', caiu: 'caiu e não voltou', saiu: 'saiu da sala', 'sem lances': 'ficou sem lances', acordo: 'empate combinado', afogamento: 'afogamento', 'repetição': 'repetição', material: 'material insuficiente', '50 lances': '50 lances', '20 lances de dama': '20 lances só de dama', fechada: 'mesa fechada', 'todos caíram': 'todo mundo caiu', parada: 'parada demais', 'sala apagada': 'sala apagada' };
 const howText = (h) => GAME_HOW[h] || h;
@@ -3402,7 +3414,7 @@ net.on('game:update', ({ roomId, table, now }) => {
   const before = game.table;
   game.table = table;
   if (!table) { game.sel = null; golfDrop(); if (S.focusKey === 'game') S.focusKey = null; mark('stage'); return; }
-  if (table.game !== 'golf') golfDrop();
+  if (table.game !== 'golf' && table.game !== 'pool') golfDrop();
   else game.golf?.update(table, S.me.id);
   // Sounds only for what just happened, once per app session: joining a call where a table is already
   // open (or the stage being rebuilt) used to play them again out of nowhere (owner, 09/10).
@@ -3414,15 +3426,15 @@ net.on('game:update', ({ roomId, table, now }) => {
   // A match starting takes the stage; a new turn drops a half-made selection.
   if (table.phase === 'playing' && before?.phase !== 'playing' && game.hidden !== table.matchId) S.focusKey = 'game';
   if (table.turn !== before?.turn || table.matchId !== before?.matchId) game.sel = null;
-  if (table.game !== 'golf' && table.phase === 'playing') {
+  if (table.game !== 'golf' && table.game !== 'pool' && table.phase === 'playing') {
     if (before?.phase === 'playing' && table.turn !== before.turn) sfx(table.turn && gameSeatOf(table, S.me.id) === GAME_COLORS.indexOf(table.turn) ? 'myTurn' : 'move', gameVolume);
     else if (before && before.phase !== 'playing' && gameSeatOf(table, S.me.id) === 0) sfx('myTurn', gameVolume);
   }
-  if (table.game !== 'golf' && table.phase === 'playing' && (table.turn !== before?.turn || before?.phase !== 'playing')) {
+  if (table.game !== 'golf' && table.game !== 'pool' && table.phase === 'playing' && (table.turn !== before?.turn || before?.phase !== 'playing')) {
     const mine = gameSeatOf(table, S.me.id) === GAME_COLORS.indexOf(table.turn);
     gameBanner(mine ? 'Sua vez!' : `Vez de ${user(table.seats[GAME_COLORS.indexOf(table.turn)]?.userId).name}`, mine);
   }
-  if (table.result && table.result.matchId !== before?.result?.matchId && table.game !== 'golf') sfx(table.result.winners.includes(S.me.id) ? 'win' : 'pass', gameVolume);
+  if (table.result && table.result.matchId !== before?.result?.matchId && table.game !== 'golf' && table.game !== 'pool') sfx(table.result.winners.includes(S.me.id) ? 'win' : 'pass', gameVolume);
   const res = table.result;
   if (res && res.matchId !== before?.result?.matchId) {
     toast(res.draw ? `Empate · ${howText(res.how)}` : res.winners.length ? `${res.winners.map((w) => user(w).name).join(' e ')} venceu · ${howText(res.how)}` : `Partida encerrada sem resultado · ${howText(res.how)}`);
@@ -3465,6 +3477,7 @@ function renderGameTile(el, body) {
   $('.tag', el).hidden = true;
   if (!tb) return;
   if (tb.game === 'golf') return renderGolfTile(body, tb);
+  if (tb.game === 'pool') return renderPoolTile(body, tb);
   const me = gameSeatOf(tb, S.me.id), myColor = me >= 0 ? GAME_COLORS[me] : null;
   const playing = tb.phase === 'playing';
   const myTurn = playing && myColor === tb.turn;
@@ -3590,6 +3603,75 @@ document.addEventListener('wheel', (e) => {
   if (!row || row.scrollWidth <= row.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
   row.scrollLeft += e.deltaY; e.preventDefault();
 }, { passive: false });
+// Sinuca (plan sinuca.md): the 3D table on the left (kept across redraws), the scorecard per mode on the right.
+function renderPoolTile(body, tb) {
+  if (body.dataset.kind !== 'pool') {
+    body.innerHTML = `<div class="game-box golf"><div class="golf-host pool-host"><div class="golf-podium" hidden></div></div><div class="game-side"></div></div>`;
+    body.dataset.kind = 'pool'; body.dataset.sig = '';
+  }
+  const host = $('.golf-host', body);
+  if (game.golfHost !== host) {
+    golfDrop();
+    game.golfHost = host;
+    import('./games/pool-view.js').then(({ PoolView }) => {
+      if (game.golfHost !== host || !host.isConnected) return;
+      game.golf = new PoolView(host, {
+        now: () => Date.now() + game.offset,
+        nameOf: (u) => user(u).name, volume: gameVolume, once: firstTime,
+        onGone: (v) => { if (game.golf === v) { game.golf = null; game.golfHost = null; } },
+        onShot: (angle, power, at, cue) => net.request('game:move', { roomId: engine.roomId, matchId: game.table?.matchId, move: { angle, power, at, cue } }).then((r) => { if (!r?.ok) toast(r?.error || 'Não deu', true); return !!r?.ok; }),
+      });
+      if (game.table) game.golf.update(game.table, S.me.id);
+    }).catch((e) => toast('A sinuca não abriu: ' + e.message, true));
+  }
+  const playing = tb.phase === 'playing', st = playing ? tb.state : tb.lastState, mode = tb.mode;
+  const me = gameSeatOf(tb, S.me.id), inQueue = tb.queue.includes(S.me.id), max = mode === 'killer' ? 5 : 2;
+  const order = st ? st.order : tb.seats.map((x) => x.userId);
+  const ballsLeft = (g) => (st ? (g === 'solid' ? [1, 2, 3, 4, 5, 6, 7] : [9, 10, 11, 12, 13, 14, 15]).filter((id) => st.balls[id]).length : 7);
+  const rows = order.map((uid, i) => {
+    let info = '';
+    if (st && mode === 'eight') info = st.groups[uid] ? `<span class="gstrokes">${st.groups[uid] === 'solid' ? 'Lisas' : 'Listradas'} · ${ballsLeft(st.groups[uid])}</span>` : '<span class="gstrokes">mesa aberta</span>';
+    if (st && mode === 'rotation') info = `<span class="gclock">${st.scores[uid]} pts</span>`;
+    if (st && mode === 'killer') info = `<span class="gclock lives" title="Vidas">${'♥'.repeat(st.lives[uid])}${'<i>♥</i>'.repeat(3 - st.lives[uid])}</span>`;
+    const ring = mode === 'killer' ? `style="--ball:${['#FFFFFF', '#FFD23F', '#5BC0EB', '#FF7AB6', '#9BE15D'][i]}"` : '';
+    return `<div class="gplayer ${playing && tb.turn === uid ? 'turn' : ''} ${st && mode === 'killer' && st.lives[uid] <= 0 ? 'gone' : ''}"><span class="gav" ${ring}>${avatar(user(uid))}</span><span class="gname">${esc(user(uid).name)}${uid === S.me.id ? ' <small class="muted">(você)</small>' : ''}</span>${info}</div>`;
+  }).join('') + (!playing && tb.seats.length < max ? '<div class="gplayer empty"><span class="gav empty"></span><span class="muted">Lugar vago</span></div>' : '');
+  const res = tb.result;
+  let status;
+  if (playing) {
+    const tgt = st.mode === 'rotation' ? Math.min(...[1, 2, 3, 4, 5, 6, 7].filter((id) => st.balls[id])) : null;
+    status = tb.turn === S.me.id ? `<b class="gturn">${st.ballInHand && mode !== 'killer' ? 'Bola na mão: arrasta a branca e solta, depois mira' : 'Sua vez: puxa pra trás e solta'}</b>` : `Vez de ${esc(user(tb.turn).name)}`;
+    if (tgt) status += ` · bola da vez: <b>${tgt}</b>`;
+    if (st.shot?.foul) status += `<br><span class="gfoul">Falta: ${esc(st.shot.foul)}</span>`;
+    status += ` · <span data-gshot></span>`;
+  } else if (res) status = `<b class="gresult">${res.draw ? 'Empate' : res.winners.length ? `${esc(res.winners.map((w) => user(w).name).join(' e '))} venceu` : 'Sem resultado'}</b> · ${esc(howText(res.how))}${res.ranked ? '' : ' · não conta no ranking'}`;
+  else status = mode === 'eight' ? 'Bola 8: lisas x listradas, depois a 8. Regra de bar.' : mode === 'rotation' ? 'Sinuquinha: acerta sempre a menor bola primeiro; cada bola vale o número dela.' : 'Mata-mata: cada um tem sua bola e 3 vidas. Derruba a dos outros; o último vivo vence.';
+  // End of a match: who won and "Jogar de novo", like the golf.
+  const podium = $('.golf-podium', body), ready = tb.ready || [];
+  if (!playing && res && tb.lastState) {
+    const html = `<div class="podium-box"><div class="podium-title">${esc(POOL_MODES[mode] || 'Sinuca')}${res.ranked ? '' : ' · não contou'}</div>
+      ${res.players.map((uid) => `<div class="podium-row ${res.winners.includes(uid) ? 'first' : ''}"><span class="podium-pos">${res.winners.includes(uid) ? '🏆' : ''}</span>${avatar(user(uid))}<span class="podium-name">${esc(user(uid).name)}</span>${mode === 'rotation' ? `<span class="podium-pts">${tb.lastState.scores?.[uid] ?? 0} pts</span>` : ''}</div>`).join('')}
+      <div class="podium-hint">${ready.length ? `Vão jogar de novo: <b>${ready.map((u) => esc(user(u).name)).join(', ')}</b>` : 'Quem topa outra aperta "Jogar de novo"'}</div></div>`;
+    if (podium.dataset.sig !== html) { podium.innerHTML = html; podium.dataset.sig = html; }
+    podium.hidden = false;
+  } else podium.hidden = true;
+  const btns = [];
+  if (!playing && res) btns.push(['gready', ready.includes(S.me.id) ? 'Não vou jogar' : 'Jogar de novo', ready.includes(S.me.id) ? '' : 'primary']);
+  if (me < 0 && !inQueue && !(res && !playing)) btns.push(!playing && tb.seats.length < max ? ['gsit', 'Sentar', 'primary'] : ['gsit', 'Entrar na fila', 'primary']);
+  if (inQueue) btns.push(['gstand', 'Sair da fila']);
+  if (!playing && tb.seats.length >= 2 && canManageGame(tb)) btns.push(['gstart', 'Começar', 'primary']);
+  if (me >= 0) btns.push(['gleave', 'Sair do jogo', playing ? 'danger' : '']);
+  btns.push(['ghide', 'Esconder', 'ghost']);
+  if (canManageGame(tb)) btns.push(['gclose', 'Fechar mesa', 'ghost']);
+  const html = `<div class="gtitle">Sinuca <small class="muted">· ${esc(POOL_MODES[mode] || '')}</small></div>
+    ${rows}
+    <div class="gstatus">${status}</div>
+    <div class="gbtns">${btns.map(([a, l, k]) => `<button class="btn ${k || ''}" data-act="${a}">${l}</button>`).join('')}</div>
+    ${tb.queue.length ? `<div class="glist">Próximos: ${tb.queue.map((qq, i) => `<b>${i + 1}. ${esc(user(qq).name)}</b>`).join(' ')}</div>` : ''}`;
+  const side = $('.game-side', body);
+  if (side.dataset.sig !== html) { side.innerHTML = html; side.dataset.sig = html; }
+  updateGameClocks();
+}
 // Clocks and the W.O. countdown tick here, without redrawing the board.
 function updateGameClocks() {
   const tb = game.table;
@@ -3652,11 +3734,12 @@ function confirmAction(title, text, yes) {
 function openGameAdd() {
   if (!engine.roomId) return toast('Entre numa call pra jogar');
   if (game.table) { S.focusKey = 'game'; return renderStage(); }
-  const pick = { game: 'chess', clock: 0, course: 0 };
+  const pick = { game: 'chess', clock: 0, course: 0, mode: 'eight' };
   const m = modal(`
     <div class="modal-head"><h2>Abrir mesa</h2><p>Quem está na call senta ou entra na fila; o resto assiste no quadrado.</p></div>
     <div class="modal-body">
-      <div class="field"><span>Jogo</span><div class="seg" data-k="game"><button class="on" data-v="chess">Xadrez</button><button data-v="damas">Damas</button><button data-v="golf">Minigolfe</button></div></div>
+      <div class="field"><span>Jogo</span><div class="seg" data-k="game"><button class="on" data-v="chess">Xadrez</button><button data-v="damas">Damas</button><button data-v="golf">Minigolfe</button><button data-v="pool">Sinuca</button></div></div>
+      <div class="field" data-only="pool" hidden><span>Modo</span><div class="seg" data-k="mode"><button class="on" data-v="eight">Bola 8</button><button data-v="rotation">Sinuquinha</button><button data-v="killer">Mata-mata</button></div><small class="muted" data-mode-hint>Lisas x listradas, depois a 8. 2 jogadores.</small></div>
       <div class="field" data-only="golf" hidden><span>Mapa</span><div class="seg" data-k="course">${GOLF_COURSES.map((c, i) => `<button class="${i ? '' : 'on'}" data-v="${i}">${esc(c.name)}</button>`).join('')}</div><small class="muted">A próxima partida na mesa vai pro outro mapa.</small></div>
       <div class="field" data-only="board"><span>Tempo de cada jogador</span><div class="seg" data-k="clock"><button class="on" data-v="0">Sem tempo</button><button data-v="180">3 min</button><button data-v="300">5 min</button><button data-v="600">10 min</button></div></div>
       <p class="form-error"></p>
@@ -3664,8 +3747,10 @@ function openGameAdd() {
     <div class="modal-foot"><button type="button" class="btn ghost" data-x>Cancelar</button><button class="btn primary" data-go>Abrir mesa</button></div>`);
   $$('.seg', m.el).forEach((seg) => $$('button', seg).forEach((b) => (b.onclick = () => {
     $$('button', seg).forEach((x) => x.classList.toggle('on', x === b));
-    pick[seg.dataset.k] = seg.dataset.k === 'game' ? b.dataset.v : +b.dataset.v;
-    $('[data-only="board"]', m.el).hidden = pick.game === 'golf';
+    pick[seg.dataset.k] = seg.dataset.k === 'game' || seg.dataset.k === 'mode' ? b.dataset.v : +b.dataset.v;
+    $('[data-only="pool"]', m.el).hidden = pick.game !== 'pool';
+    $('[data-mode-hint]', m.el).textContent = { eight: 'Lisas x listradas, depois a 8. 2 jogadores.', rotation: 'Acerta sempre a menor bola; cada bola vale o número dela. 2 jogadores.', killer: 'Cada um tem sua bola e 3 vidas. De 2 a 5 jogadores.' }[pick.mode];
+    $('[data-only="board"]', m.el).hidden = pick.game === 'golf' || pick.game === 'pool';
     $('[data-only="golf"]', m.el).hidden = pick.game !== 'golf';
   })));
   $('[data-x]', m.el).onclick = () => m.close();
@@ -4445,7 +4530,6 @@ function tabVoice(body) {
       : mode === 'aberto' ? 'Tudo que o microfone pega sai.'
       : ptt ? `Segura <b>${esc(ptt.label)}</b> pra falar.` : 'Escolhe a tecla aqui embaixo. Até lá, o microfone abre na sua voz.';
     const gateDb = s.gateDb ?? -50;
-    const nk = s.noise === 'browser' ? 'browser' : 'ai';
     body.innerHTML = `
       <h2>Voz e vídeo</h2>
       <div class="field"><span>Microfone</span>
@@ -4460,7 +4544,7 @@ function tabVoice(body) {
         <small class="muted">${hint}</small>
         ${mode === 'ptt' ? `<div class="row between"><b>Tecla pra falar</b><div class="row" style="gap:8px"><span class="kbd ${ptt ? '' : 'none'} ${recording ? 'rec' : ''}">${recording ? 'Aperte a tecla… (Esc cancela)' : ptt ? esc(ptt.label) : 'Sem tecla'}</span><button class="btn" data-ptt-rec ${hotkeysAvailable ? '' : 'disabled'}>${recording ? 'Cancelar' : 'Escolher tecla'}</button></div></div>` : ''}
       </div>
-      ${onOff('data-noise-on', noiseOn(), 'Cortar barulho de fundo', 'Some ventilador, teclado, cachorro e rua. Roda no seu PC.')}
+      ${onOff('data-noise-on', noiseOn(), 'Supressão de ruído', 'Ligada: some vento, ventilador, teclado, cachorro e rua. Desligada: sai tudo que o microfone pega.')}
       <div class="field"><span>Câmera</span>
         <div class="row between"><span>${!cams.length ? 'Nenhuma câmera ligada no PC.' : camName ? esc(camName) : 'Escolhe na primeira vez que ligar a câmera.'}</span>${cams.length ? `<button class="btn" data-cam-pick>${camName ? 'Trocar' : 'Escolher'}</button>` : ''}</div>
       </div>
@@ -4473,10 +4557,6 @@ function tabVoice(body) {
           <input type="range" min="-70" max="-25" step="1" value="${gateDb}" data-gate-db style="accent-color:var(--accent)">
           <small class="muted">Esquerda pega voz baixa, direita corta mais barulho. Usa o Testar lá em cima.</small>
         </label>` : ''}
-        ${noiseOn() ? `<div class="field"><span>Tipo de corte</span>
-          <div class="seg"><button data-nk="ai" class="${nk === 'ai' ? 'on' : ''}">IA${REC}</button><button data-nk="browser" class="${nk === 'browser' ? 'on' : ''}">Leve</button></div>
-          <small class="muted">${nk === 'browser' ? 'Gasta menos o PC, corta menos. O microfone abre pelo volume, então teclado alto passa.' : 'O microfone só abre quando a IA ouve voz: teclado, clique e som do PC ficam bem baixinhos.'}</small>
-        </div>` : ''}
         ${onOff('data-autowatch', S.autoWatch, 'Abrir a live dos amigos sozinho', 'Ligado, a live abre assim que alguém começa a transmitir. Gasta mais internet e PC.')}
         <div><button class="btn ghost" data-reset>Voltar tudo pro padrão</button></div>
       `)}`;
@@ -4507,8 +4587,7 @@ function tabVoice(body) {
     }));
     const pr = $('[data-ptt-rec]', body);
     if (pr) pr.onclick = recPtt;
-    $('[data-noise-on]', body).onclick = () => { s.noise = noiseOn() ? 'off' : LS.get('noiseKind', 'ai'); applyMic(); render(); };
-    $$('[data-nk]', body).forEach((b) => (b.onclick = () => { s.noise = b.dataset.nk; LS.set('noiseKind', b.dataset.nk); applyMic(); render(); }));
+    $('[data-noise-on]', body).onclick = () => { s.noise = noiseOn() ? 'off' : 'ai'; applyMic(); render(); };
     const gate = $('[data-gate-db]', body);
     if (gate) {
       gate.oninput = (e) => { $('[data-gate-val]', body).textContent = gateWord(+e.target.value); $('[data-gate-db-val]', body).textContent = `(${e.target.value} dB)`; };
@@ -4516,10 +4595,9 @@ function tabVoice(body) {
     }
     $('[data-autowatch]', body).onclick = (e) => { S.autoWatch = !S.autoWatch; LS.set('autoWatch', S.autoWatch); e.currentTarget.classList.toggle('on', S.autoWatch); };
     $('[data-reset]', body).onclick = async () => {
-      if (!(await confirmDialog('Voltar pro padrão?', 'Microfone, saída, corte de barulho e sensibilidade voltam pro recomendado.', 'Voltar', false))) return;
+      if (!(await confirmDialog('Voltar pro padrão?', 'Microfone, saída, supressão de ruído e sensibilidade voltam pro recomendado.', 'Voltar', false))) return;
       Object.assign(s, { outputId: '', noise: 'ai', gate: true, gateDb: -50 });
       delete s.liveGpu;
-      LS.del('noiseKind');
       LS.set('sfxVolume', 60);
       await engine.setInput(''); // rebuilds the mic chain with the settings above when in a call
       engine.setOutput('');

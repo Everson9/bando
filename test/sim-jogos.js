@@ -94,7 +94,8 @@ async function main() {
   const poll = async (w, f, ms = 8000) => { const t0 = Date.now(); let s; while (Date.now() - t0 < ms) { s = await T(w); if (f(s)) return s; await wait(200); } return s; };
   // Click a square on the real board (the move goes through the UI, not the net directly).
   const sq = (w, s) => js(w, `const b = document.querySelector('.tile[data-key="game"] [data-sq="${s}"]'); if (!b) return false; b.click(); return true`);
-  const btn = (w, act) => js(w, `const b = document.querySelector('.tile[data-key="game"] [data-act="${act}"]'); if (!b) return false; b.click(); return true`);
+  // Clicks a button of the game tile, waiting up to 3 s for it to show (the tile redraws on the next frame).
+  const btn = (w, act) => js(w, `for (let k = 0; k < 30; k++) { const b = document.querySelector('.tile[data-key="game"] [data-act="${act}"]'); if (b) { b.click(); return true; } await new Promise((r) => setTimeout(r, 100)); } return false`);
 
   // Ana opens a chess table through the control bar and the modal.
   await js(ana, `document.querySelector('.stage-controls [data-a="game"]').click(); return 1`);
@@ -260,9 +261,68 @@ async function main() {
   await js(ana, `window.__bandoGo(${JSON.stringify(g.id)}, ${JSON.stringify(room)}); return 1`);
   const back = await gpoll(ana, (s) => s.canvas, 6000);
   ok(back?.canvas && await js(ana, `return !!window.__bando.game.golf`), 'voltou pro palco: o 3D volta');
+
+  // ---- Sinuca (plano sinuca.md): abre pelo modal (Bola 8), quebra arrastando, bola na mão ----
+  await js(ana, `return await window.__bandoNet.request('game:close', { roomId: ${JSON.stringify(room)} })`);
+  await gpoll(ana, (s) => !s, 4000).catch(() => {});
+  await wait(600);
+  await js(ana, `document.querySelector('.stage-controls [data-a="game"]').click(); return 1`);
+  await wait(400);
+  await js(ana, `document.querySelector('.modal [data-k="game"] [data-v="pool"]').click(); document.querySelector('.modal [data-k="mode"] [data-v="eight"]').click(); document.querySelector('.modal [data-go]').click(); return 1`);
+  const PT = (w) => js(w, `const t = window.__bando.game.table; return t && { game: t.game, mode: t.mode, phase: t.phase, seats: t.seats.length, turn: t.turn, seq: t.state?.shotSeq, inHand: t.state?.ballInHand, foul: t.state?.shot?.foul, canvas: !!document.querySelector('.tile[data-key="game"] .pool-host canvas'), me: window.__bando.S.me.id }`);
+  const ppoll = async (w, f, ms = 10000) => { const t0 = Date.now(); let s; while (Date.now() - t0 < ms) { s = await PT(w); if (s && f(s)) return s; await wait(250); } return s; };
+  let pa = await ppoll(ana, (s) => s.game === 'pool' && s.canvas);
+  ok(pa?.game === 'pool' && pa.mode === 'eight' && pa.canvas, 'sinuca: mesa de Bola 8 aberta pelo modal, mesa 3D no quadrado', JSON.stringify(pa));
+  await btn(beto, 'gsit'); await ppoll(ana, (s) => s.seats === 2);
+  await wait(400);
+  await btn(ana, 'gstart');
+  pa = await ppoll(ana, (s) => s.phase === 'playing');
+  await ppoll(beto, (s) => s.phase === 'playing' && s.canvas);
+  await wait(1500);
+  await shot(ana, 'sinuca-mira');
+  // Quebra: arrasta pra trás e solta (a câmera está atrás da branca, olhando pro triângulo).
+  const prect = await js(ana, `const r = document.querySelector('.tile[data-key="game"] .pool-host canvas').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height * 0.5), h: Math.round(r.height) }`);
+  ana.webContents.sendInputEvent({ type: 'mouseDown', x: prect.x, y: prect.y, button: 'left', clickCount: 1 });
+  for (let k = 1; k <= 8; k++) { ana.webContents.sendInputEvent({ type: 'mouseMove', x: prect.x, y: prect.y + k * 14, button: 'left' }); await wait(30); }
+  await shot(ana, 'sinuca-taco-puxado');
+  ana.webContents.sendInputEvent({ type: 'mouseUp', x: prect.x, y: prect.y + 112, button: 'left', clickCount: 1 });
+  pa = await ppoll(ana, (s) => s.seq === 1, 8000);
+  ok(pa?.seq === 1, 'quebra: arrastar e soltar deu a tacada (com o taco)', JSON.stringify(pa));
+  await wait(1200);
+  await shot(beto, 'sinuca-rolando-beto');
+  const spread = await js(beto, `const v = window.__bando.game.golf; return [...v.balls.values()].filter((m) => m.visible && Math.abs(m.position.x - 0.635) > 0.2).length`);
+  ok(spread >= 3, 'no PC do Beto as bolas andam pela mesa', String(spread));
+  // Uma falta de propósito (taca pra tabela da cabeça, longe das bolas) dá bola na mão pro outro.
+  const t1 = await ppoll(ana, (s) => Date.now() > 0 && s.phase === 'playing', 2000);
+  await wait(9000); // as bolas param
+  const who = (await PT(ana)).turn, W1 = who === pa.me ? ana : beto;
+  const meta = await js(W1, `const t = window.__bando.game.table; return { m: t.matchId }`);
+  await js(W1, `return await window.__bandoNet.request('game:move', { roomId: ${JSON.stringify(room)}, matchId: ${JSON.stringify(meta.m)}, move: { angle: -Math.PI / 2, power: 0.08 } })`);
+  const fo = await ppoll(ana, (s) => s.inHand && s.turn !== who, 12000);
+  ok(fo?.inHand && fo.foul, 'falta (não acertou nada): bola na mão pro outro', JSON.stringify(fo));
+  if (fo?.inHand) {
+    const W2 = fo.turn === pa.me ? ana : beto;
+    // The player can only act once the balls have stopped (turnAt).
+    for (let k = 0; k < 60; k++) { if (await js(W2, `const g = window.__bando.game; return !g.golf?.anim && Date.now() + g.offset >= g.table.turnAt`)) break; await wait(250); }
+    await wait(800);
+    const r2 = await js(W2, `const r = document.querySelector('.tile[data-key="game"] .pool-host canvas').getBoundingClientRect(); return { x: Math.round(r.left + r.width * 0.35), y: Math.round(r.top + r.height * 0.5) }`);
+    W2.webContents.sendInputEvent({ type: 'mouseDown', x: r2.x, y: r2.y, button: 'left', clickCount: 1 });
+    W2.webContents.sendInputEvent({ type: 'mouseMove', x: r2.x + 4, y: r2.y + 2, button: 'left' });
+    await wait(300);
+    await shot(W2, 'sinuca-bola-na-mao');
+    W2.webContents.sendInputEvent({ type: 'mouseUp', x: r2.x + 4, y: r2.y + 2, button: 'left', clickCount: 1 });
+    await wait(800);
+    const placed = await js(W2, `const v = window.__bando.game.golf; return !!v && !!v.balls.get(0)?.visible`);
+    ok(placed, 'bola na mão: arrastou a branca pra mesa (de cima)');
+    W2.webContents.sendInputEvent({ type: 'mouseDown', x: r2.x, y: r2.y, button: 'left', clickCount: 1 });
+    for (let k = 1; k <= 6; k++) { W2.webContents.sendInputEvent({ type: 'mouseMove', x: r2.x - k * 12, y: r2.y, button: 'left' }); await wait(30); }
+    W2.webContents.sendInputEvent({ type: 'mouseUp', x: r2.x - 72, y: r2.y, button: 'left', clickCount: 1 });
+    const after = await ppoll(ana, (s) => s.seq >= 3, 8000);
+    ok(after?.seq >= 3, 'depois de pôr a branca, a tacada vale (servidor aceitou a posição)', JSON.stringify(after));
+  }
 }
 
-const hardStop = setTimeout(() => { console.log('FAIL tempo esgotado'); stopServer(); app.exit(1); }, 170000);
+const hardStop = setTimeout(() => { console.log('FAIL tempo esgotado'); stopServer(); app.exit(1); }, 260000);
 app.whenReady().then(main).then(() => {
   clearTimeout(hardStop);
   stopServer();

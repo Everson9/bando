@@ -594,15 +594,16 @@ export class VoiceEngine extends EventTarget {
   get localKey() { return 'me'; }
 
   // Mic chain (back to the 0.2.25 engine, 08/10): the browser's echo cancel + high-pass + AGC, then
-  // RNNoise (noise 'ai', "IA" in the settings) or the browser's own suppression (noise 'browser',
-  // "Leve"), then the noise gate. The browser AGC stays on in every mode: besides levelling the voice
+  // RNNoise (noise 'ai', "Supressão de ruído" in the settings; the browser's own suppression only
+  // as a fallback when RNNoise fails to load), then the noise gate. The browser AGC stays on in every mode: besides levelling the voice
   // it raises the Windows input volume itself. 0.2.26-0.2.32 turned it off on the AI path and ran
   // DeepFilterNet3 + our own AGC instead: real mics ended up at -48..-60 dBFS of raw speech, soft
   // words fell under the gate, and the heavy denoiser choked on gaming PCs (call reports, 08/10).
   // Returns the processed stream; .release() frees it.
   async #getMic() {
     const s = this.settings;
-    if (s.noise === true || s.noise === 'rnnoise') s.noise = 'ai'; // 'rnnoise' was 0.2.27-0.2.32's name for it
+    // 'rnnoise' was 0.2.27-0.2.32's name for 'ai'; 'browser' ("Leve") was removed 09/10.
+    if (s.noise === true || s.noise === 'rnnoise' || s.noise === 'browser') s.noise = 'ai';
     if (s.noise === false) s.noise = 'off';
     const constraints = (deviceId) => ({
       audio: {

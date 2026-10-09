@@ -788,3 +788,9 @@ svg.i { width: 20px; height: 20px; flex: none; stroke: currentColor; fill: none;
 .golf-banner.pass { color: var(--muted); }
 @media (prefers-reduced-motion: reduce) { .golf-banner { transition: none; } }
 @container (max-width: 560px) { .game-box.golf .game-side { flex-basis: 160px; } }
+
+/* Sinuca: a dark pool hall behind the table; lives as hearts; the foul line. */
+.golf-host.pool-host { background: radial-gradient(ellipse at 50% 35%, #3A2A1E 0%, #120D09 70%); }
+.gplayer .lives { color: #FF5C61; letter-spacing: 1px; }
+.gplayer .lives i { font-style: normal; color: var(--line); }
+.gstatus .gfoul { color: var(--danger); }
