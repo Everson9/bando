@@ -14,3 +14,4 @@ scripts/.codemagic-token
 # agent scratch (worktrees, review reports)
 .claude/worktrees/
 .claude/codex-review/
+scripts/.circleci-token
