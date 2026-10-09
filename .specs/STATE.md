@@ -1,8 +1,11 @@
 # STATE
 
-## Próxima sessão (encerrado 09/10)
-- Dono volta com retorno de uso da 0.2.42: joguinhos (fechar pendência se ok) e o microfone novo (corte por voz) — inclusive se o mic volta sozinho ao desconectar/reconectar.
-- Nada em andamento; nenhum script de fundo rodando.
+## A LANÇAR (acumulando, dono pediu juntar — 09/10 ~12:30): commitado, NÃO publicado
+- Golfe: buraco voltou (estava 3 cm debaixo da grama, só o mastro aparecia), gramado afunda de verdade no funil (grade fina perto do buraco) + sombra; buraco mais generoso (cai com a borda da bola em cima, até 2,8 m/s no centro); funil 4,5 cm; sons não repetem em loop (intervalo mínimo por som, aviso de fim 1x por sessão).
+- **Muda a física do servidor também** (golf-sim/golf-course são compartilhados): lançar servidor + app juntos, senão a previsão local diverge.
+- Testes: golf-sim (teste novo "bola devagar cai"), jogos.js, sim-jogos (checa que a vista 3D não é recriada no fim).
+- Próximo: dono traz mais retorno -> juntar -> 0.2.43 (servidor + win + mac Codemagic) com call vazia.
+- Retorno ainda esperado da 0.2.42: joguinhos no geral e o microfone novo (corte por voz), inclusive se o mic volta sozinho ao desconectar/reconectar.
 
 
 ## 0.2.42 PUBLISHED — Windows + Mac (2026-10-09 ~01:50), app only (server = 0.2.41)
