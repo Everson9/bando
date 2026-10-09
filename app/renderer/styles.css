@@ -338,8 +338,9 @@ svg.i { width: 20px; height: 20px; flex: none; stroke: currentColor; fill: none;
 .stage-grid { flex: 1; display: grid; gap: 10px; padding: 14px; min-height: 0; min-width: 0; align-content: center; justify-content: center; overflow: hidden; }
 .stage.focus .stage-grid { justify-items: center; align-content: center; }
 .stage.focus .focus-row { width: 100%; min-width: 0; }
-.focus-row { display: flex; gap: 10px; justify-content: safe center; height: 112px; max-width: 100%; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
-.focus-row .tile { width: 200px; height: 112px; flex: none; }
+/* Thumbnails shrink to fit (down to 120px); only a crowd scrolls, with the mouse wheel, and no bar. */
+.focus-row { display: flex; gap: 10px; justify-content: safe center; height: 112px; max-width: 100%; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.focus-row .tile { width: 200px; height: 112px; flex: 0 1 200px; min-width: 120px; }
 .tile {
   position: relative; background: var(--panel); border-radius: var(--r-md); overflow: hidden; display: grid; place-items: center;
   min-width: 0; min-height: 0; max-width: 100%; cursor: pointer; border: 2px solid transparent;
@@ -401,8 +402,9 @@ svg.i { width: 20px; height: 20px; flex: none; stroke: currentColor; fill: none;
 .focus-row .watch-card .btn { height: 32px; font-size: 14px; }
 .focus-row .tile .avatar { width: 48px; height: 48px; font-size: 20px; }
 .focus-row .tile .stats, .focus-row .tile .tile-actions { display: none; }
-.stage-controls { display: flex; justify-content: center; gap: 12px; padding: 12px 0 18px; flex: none; }
-.ctl { width: 54px; height: 54px; border-radius: 50%; background: var(--raised); display: grid; place-items: center; }
+/* Narrow window: the buttons get smaller, then wrap to a second line; never cut off. */
+.stage-controls { display: flex; flex-wrap: wrap; justify-content: center; gap: clamp(6px, 0.9vw, 12px); padding: 12px 12px 18px; flex: none; }
+.ctl { width: clamp(42px, 4.4vw, 54px); height: clamp(42px, 4.4vw, 54px); flex: none; border-radius: 50%; background: var(--raised); display: grid; place-items: center; }
 .ctl:hover { background: var(--hover); }
 .ctl svg.i { width: 24px; height: 24px; }
 .ctl.on { background: var(--text); color: var(--bg); }
@@ -735,7 +737,7 @@ svg.i { width: 20px; height: 20px; flex: none; stroke: currentColor; fill: none;
 .rank-w { font-weight: 700; }
 .rank-empty { padding: 16px 4px; }
 .game-box.golf { padding: 0; gap: 0; }
-.golf-host { flex: 1; min-width: 0; height: 100%; position: relative; background: #151922; cursor: crosshair; }
+.golf-host { flex: 1; min-width: 0; height: 100%; position: relative; background: linear-gradient(180deg, #1B2550 0%, #3B3A78 48%, #C9806E 100%); cursor: crosshair; }
 .golf-host canvas { display: block; }
 .game-box.golf .game-side { flex: 0 0 210px; padding: 10px; }
 .gplayer .gstrokes { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }

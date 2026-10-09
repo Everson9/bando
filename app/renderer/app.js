@@ -3525,6 +3525,12 @@ function renderGolfTile(body, tb) {
   if (side.dataset.sig !== html) { side.innerHTML = html; side.dataset.sig = html; }
   updateGameClocks();
 }
+// The strip under a focused tile scrolls sideways with the plain mouse wheel (it has no scrollbar).
+document.addEventListener('wheel', (e) => {
+  const row = e.target.closest?.('.focus-row');
+  if (!row || row.scrollWidth <= row.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+  row.scrollLeft += e.deltaY; e.preventDefault();
+}, { passive: false });
 // Clocks and the W.O. countdown tick here, without redrawing the board.
 function updateGameClocks() {
   const tb = game.table;
@@ -3607,14 +3613,18 @@ function openGameAdd() {
 async function openRanking(g) {
   const r = await net.request('game:rank', { guildId: g.id }).catch(() => null);
   if (!r?.ok) return toast(r?.error === 'evento desconhecido' ? 'O servidor ainda não tem essa função' : r?.error || 'Não deu', true);
-  let tab = LS.get('rankTab', 'chess');
-  const m = modal(`<div class="modal-head"><h2>Ranking · ${esc(g.name)}</h2><p>Vitórias nas mesas das salas do bando. Empate conta partida, não vitória.</p></div>
-    <div class="modal-body"><div class="seg rank-tabs">${Object.entries(GAME_NAMES).map(([k, n]) => `<button data-t="${k}">${n}</button>`).join('')}</div><div class="rank-list"></div></div>
+  let tab = LS.get('rankTab', 'all');
+  // Geral: the three games added up.
+  const all = {};
+  for (const k of Object.keys(GAME_NAMES)) for (const [uid, x] of Object.entries(r.rank[k] || {})) { const e = (all[uid] ||= { w: 0, p: 0 }); e.w += x.w; e.p += x.p; }
+  const tabs = { all: 'Geral', ...GAME_NAMES };
+  const m = modal(`<div class="modal-head"><h2>Ranking · ${esc(g.name)}</h2><p>Vitórias nas mesas das salas do bando. Geral soma os três jogos; empate conta partida, não vitória.</p></div>
+    <div class="modal-body"><div class="seg rank-tabs">${Object.entries(tabs).map(([k, n]) => `<button data-t="${k}">${n}</button>`).join('')}</div><div class="rank-list"></div></div>
     <div class="modal-foot"><button class="btn ghost" data-x>Fechar</button></div>`);
   const draw = () => {
     $$('.rank-tabs button', m.el).forEach((b) => b.classList.toggle('on', b.dataset.t === tab));
-    const rows = Object.entries(r.rank[tab] || {}).filter(([uid]) => g.members.includes(uid)).sort((a, b) => b[1].w - a[1].w || a[1].p - b[1].p);
-    $('.rank-list', m.el).innerHTML = rows.length ? rows.map(([uid, x], i) => { const u = user(uid); return `<div class="rank-row ${uid === S.me.id ? 'me' : ''}"><span class="rank-pos">${i + 1}</span>${avatar(u)}<span class="rank-name">${esc(u.name)}</span><span class="rank-w">${x.w} ${x.w === 1 ? 'vitória' : 'vitórias'}</span><small class="muted">${x.p} ${x.p === 1 ? 'partida' : 'partidas'} · ${x.p ? Math.round((x.w / x.p) * 100) : 0}%</small></div>`; }).join('') : `<p class="muted rank-empty">Ninguém jogou ${GAME_NAMES[tab]} ainda. Abre uma mesa na call.</p>`;
+    const rows = Object.entries(tab === 'all' ? all : r.rank[tab] || {}).filter(([uid]) => g.members.includes(uid)).sort((a, b) => b[1].w - a[1].w || a[1].p - b[1].p);
+    $('.rank-list', m.el).innerHTML = rows.length ? rows.map(([uid, x], i) => { const u = user(uid); return `<div class="rank-row ${uid === S.me.id ? 'me' : ''}"><span class="rank-pos">${i + 1}</span>${avatar(u)}<span class="rank-name">${esc(u.name)}</span><span class="rank-w">${x.w} ${x.w === 1 ? 'vitória' : 'vitórias'}</span><small class="muted">${x.p} ${x.p === 1 ? 'partida' : 'partidas'} · ${x.p ? Math.round((x.w / x.p) * 100) : 0}%</small></div>`; }).join('') : `<p class="muted rank-empty">${tab === 'all' ? 'Ninguém jogou nada ainda' : `Ninguém jogou ${GAME_NAMES[tab]} ainda`}. Abre uma mesa na call.</p>`;
   };
   $$('.rank-tabs button', m.el).forEach((b) => (b.onclick = () => { tab = b.dataset.t; LS.set('rankTab', tab); draw(); }));
   $('[data-x]', m.el).onclick = () => m.close();

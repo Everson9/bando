@@ -5,22 +5,40 @@ import * as THREE from '../vendor/three.module.min.js';
 import { COURSE, heightAt, spinnerAngle, BALL_R, CUP_R } from './golf-course.js';
 
 export const BALL_COLORS = ['#FFFFFF', '#FFD23F', '#5BC0EB', '#FF7AB6'];
-const C = { grass: '#46B85C', grass2: '#3FA853', dirt: '#2A2F3A', wall: '#C98A4B', wallTop: '#E3A866', post: '#FF5C61', blade: '#F4F5F7', flag: '#C8F25A', cup: '#07080A', tee: '#DDE6D8', sky: '#151922' };
+const C = { grass: '#5CC86A', grass2: '#4DB85C', island: '#21582B', wall: '#C98A4B', wallTop: '#EDB574', post: '#FF5C61', blade: '#F4F5F7', flag: '#C8F25A', cup: '#07080A', tee: '#E8EFE4', fog: '#6B5A86', trunk: '#7A5233', leaves: ['#2F9E4B', '#3DB35A', '#27874A'], rock: '#8A90A0' };
+// Mowed-lawn stripes, drawn once: two greens in bands with a little grain.
+let grassTex = null;
+function grassTexture() {
+  if (grassTex) return grassTex;
+  const c = document.createElement('canvas'); c.width = c.height = 256;
+  const g = c.getContext('2d');
+  for (let i = 0; i < 4; i++) { g.fillStyle = i % 2 ? C.grass2 : C.grass; g.fillRect(0, i * 64, 256, 64); }
+  for (let k = 0; k < 2200; k++) { g.fillStyle = `rgba(${Math.random() < 0.5 ? '255,255,255' : '0,40,0'},${0.04 + Math.random() * 0.05})`; g.fillRect(Math.random() * 256, Math.random() * 256, 2, 2); }
+  grassTex = new THREE.CanvasTexture(c);
+  grassTex.wrapS = grassTex.wrapT = THREE.RepeatWrapping;
+  grassTex.colorSpace = THREE.SRGBColorSpace;
+  grassTex.anisotropy = 4;
+  return grassTex;
+}
+// Same scenery every time for a hole: a tiny seeded random.
+const seeded = (seed) => () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
 
 export class GolfView {
   constructor(host, { onShot, now, onGone }) {
     this.host = host; this.onShot = onShot; this.now = now; this.onGone = onGone; // now(): server time in ms
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'low-power' });
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'low-power' });
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.1;
     this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     host.append(this.renderer.domElement);
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(C.sky);
-    this.scene.fog = new THREE.Fog(C.sky, 22, 45);
+    // Sky: a dusk gradient behind the (transparent) canvas, see .golf-host in styles.css.
+    this.scene.fog = new THREE.Fog(C.fog, 26, 60);
     this.camera = new THREE.PerspectiveCamera(50, 1, 0.05, 100);
-    this.scene.add(new THREE.HemisphereLight('#DDEBFF', '#3A3020', 1.1));
-    const sun = new THREE.DirectionalLight('#FFF4DD', 1.6);
+    this.scene.add(new THREE.HemisphereLight('#E8EEFF', '#4A3A2A', 1.25));
+    const sun = new THREE.DirectionalLight('#FFE2C2', 2.2);
     sun.position.set(-6, 12, -4); sun.castShadow = true;
     sun.shadow.mapSize.set(1024, 1024);
     Object.assign(sun.shadow.camera, { left: -14, right: 14, top: 14, bottom: -14, near: 1, far: 40 });
@@ -34,6 +52,9 @@ export class GolfView {
     this.camPos = new THREE.Vector3(0, 4, -4); this.camLook = new THREE.Vector3();
     this.aim = null; // { point } while dragging
     this.arrow = this.#makeArrow(); this.scene.add(this.arrow);
+    // Ring under the ball in play.
+    this.marker = new THREE.Mesh(new THREE.RingGeometry(BALL_R * 1.6, BALL_R * 2.2, 32), new THREE.MeshBasicMaterial({ color: C.flag, transparent: true, opacity: 0.85, depthWrite: false }));
+    this.marker.rotation.x = -Math.PI / 2; this.marker.visible = false; this.scene.add(this.marker);
     this.ray = new THREE.Raycaster();
     this.#bindInput();
     this.ro = new ResizeObserver(() => this.#resize()); this.ro.observe(host);
@@ -83,17 +104,18 @@ export class GolfView {
       const [x0, z0, x1, z1] = f.r;
       const hAt = (x, z) => heightAt({ floor: [f] }, Math.min(x1, Math.max(x0, x)), Math.min(z1, Math.max(z0, z)));
       const top = [[x0, z0], [x1, z0], [x1, z1], [x0, z1]].map(([x, z]) => [x, hAt(x, z), z]);
-      const pos = [], bot = -0.35;
-      const quad = (a, b, c, d) => pos.push(...a, ...b, ...c, ...a, ...c, ...d);
+      const pos = [], uv = [], bot = -0.35;
+      // UVs from world x/z (2 m per texture tile) so the stripes line up across pieces.
+      const quad = (a, b, c, d) => { pos.push(...a, ...b, ...c, ...a, ...c, ...d); for (const p of [a, b, c, a, c, d]) uv.push(p[0] / 2, p[2] / 2 + p[1]); };
       const [a, b, c, d] = top;
       quad(a, d, c, b); // top, facing up
       const lo = (p) => [p[0], bot, p[2]];
       quad(a, b, lo(b), lo(a)); quad(b, c, lo(c), lo(b)); quad(c, d, lo(d), lo(c)); quad(d, a, lo(a), lo(d));
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
       g.computeVertexNormals();
-      const m = new THREE.Mesh(g, this.#mat(k % 2 ? C.grass2 : C.grass));
-      m.material.side = THREE.DoubleSide;
+      const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: grassTexture(), roughness: 0.9, side: THREE.DoubleSide }));
       m.receiveShadow = true;
       this.course.add(m);
     }
@@ -101,11 +123,30 @@ export class GolfView {
     for (const w of hole.walls) {
       const [ax, az, bx, bz] = w, len = Math.hypot(bx - ax, bz - az);
       if (len < 0.01) continue;
-      const mx = (ax + bx) / 2, mz = (az + bz) / 2;
-      const base = Math.max(heightAt(hole, ax, az) ?? 0, heightAt(hole, bx, bz) ?? 0, heightAt(hole, mx, mz) ?? 0);
-      const m = new THREE.Mesh(new THREE.BoxGeometry(len + 0.12, 0.22, 0.12), [this.#mat(C.wall), this.#mat(C.wall), this.#mat(C.wallTop), this.#mat(C.wall), this.#mat(C.wall), this.#mat(C.wall)]);
-      m.position.set(mx, base + 0.11, mz);
-      m.rotation.y = -Math.atan2(bz - az, bx - ax);
+      // A rail that follows the ground under it (ramps included), sampled every 25 cm.
+      const ux = (bx - ax) / len, uz = (bz - az) / len, nx = -uz * 0.06, nz = ux * 0.06, ext = 0.06;
+      const n = Math.max(1, Math.ceil(len / 0.25)), pos = [];
+      const ground = (x, z) => { let h = heightAt(hole, x, z); if (h == null) h = heightAt(hole, x + nx * 2, z + nz * 2) ?? heightAt(hole, x - nx * 2, z - nz * 2) ?? 0; return h; };
+      const P = [];
+      for (let k = 0; k <= n; k++) {
+        const t = -ext + ((len + 2 * ext) * k) / n, x = ax + ux * t, z = az + uz * t, h = ground(x, z);
+        P.push({ x, z, lo: h - 0.06, hi: h + 0.22 });
+      }
+      const v = (p, s, y) => [p.x + nx * s, y, p.z + nz * s];
+      const quad = (a, b, c, d) => pos.push(...a, ...b, ...c, ...a, ...c, ...d);
+      for (let k = 0; k < n; k++) {
+        const p = P[k], q = P[k + 1];
+        quad(v(p, 1, p.lo), v(q, 1, q.lo), v(q, 1, q.hi), v(p, 1, p.hi)); // one side
+        quad(v(q, -1, q.lo), v(p, -1, p.lo), v(p, -1, p.hi), v(q, -1, q.hi)); // other side
+        quad(v(p, 1, p.hi), v(q, 1, q.hi), v(q, -1, q.hi), v(p, -1, p.hi)); // top
+      }
+      const ends = [P[0], P[n]];
+      quad(v(ends[0], -1, ends[0].lo), v(ends[0], 1, ends[0].lo), v(ends[0], 1, ends[0].hi), v(ends[0], -1, ends[0].hi));
+      quad(v(ends[1], 1, ends[1].lo), v(ends[1], -1, ends[1].lo), v(ends[1], -1, ends[1].hi), v(ends[1], 1, ends[1].hi));
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      g.computeVertexNormals();
+      const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: C.wall, roughness: 0.75, side: THREE.DoubleSide }));
       m.castShadow = true; m.receiveShadow = true;
       this.course.add(m);
     }
@@ -113,7 +154,9 @@ export class GolfView {
       const m = new THREE.Mesh(new THREE.CylinderGeometry(p.r, p.r, 0.3, 24), this.#mat(C.post));
       m.position.set(p.c[0], (heightAt(hole, p.c[0], p.c[1]) ?? 0) + 0.15, p.c[1]);
       m.castShadow = true;
-      this.course.add(m);
+      const band = new THREE.Mesh(new THREE.TorusGeometry(p.r + 0.005, 0.03, 8, 32), this.#mat('#F4F5F7'));
+      band.rotation.x = Math.PI / 2; band.position.copy(m.position);
+      this.course.add(m, band);
     }
     for (const s of hole.spinners) {
       const y = heightAt(hole, s.c[0], s.c[1]) ?? 0;
@@ -136,6 +179,9 @@ export class GolfView {
     const cy = heightAt(hole, hole.cup[0], hole.cup[1]) ?? 0;
     const cup = new THREE.Mesh(new THREE.CircleGeometry(CUP_R, 32), new THREE.MeshBasicMaterial({ color: C.cup }));
     cup.rotation.x = -Math.PI / 2; cup.position.set(hole.cup[0], cy + 0.004, hole.cup[1]);
+    const rim = new THREE.Mesh(new THREE.RingGeometry(CUP_R, CUP_R + 0.035, 32), new THREE.MeshBasicMaterial({ color: '#F4F5F7' }));
+    rim.rotation.x = -Math.PI / 2; rim.position.set(hole.cup[0], cy + 0.005, hole.cup[1]);
+    this.course.add(rim);
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.9, 8), this.#mat('#EEF0F3'));
     pole.position.set(hole.cup[0], cy + 0.45, hole.cup[1]);
     const flagG = new THREE.BufferGeometry();
@@ -148,9 +194,42 @@ export class GolfView {
     tee.rotation.x = -Math.PI / 2; tee.position.set(hole.tee[0], ty + 0.003, hole.tee[1]);
     tee.receiveShadow = true;
     this.course.add(cup, pole, flag, tee);
+    this.#scenery(hole, i);
     // Camera starts behind the tee looking at the cup.
     this.camPos.set(hole.tee[0], ty + 4, hole.tee[1] - 4);
     this.camLook.set(hole.tee[0], ty, hole.tee[1] + 3);
+  }
+  // The course sits on a little island with trees and rocks around it (seeded per hole).
+  #scenery(hole, i) {
+    let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+    for (const f of hole.floor) { x0 = Math.min(x0, f.r[0]); z0 = Math.min(z0, f.r[1]); x1 = Math.max(x1, f.r[2]); z1 = Math.max(z1, f.r[3]); }
+    const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, R = Math.hypot(x1 - x0, z1 - z0) / 2 + 7;
+    const island = new THREE.Mesh(new THREE.CircleGeometry(R, 48), this.#mat(C.island));
+    island.rotation.x = -Math.PI / 2; island.position.set(cx, -0.36, cz); island.receiveShadow = true;
+    const cliff = new THREE.Mesh(new THREE.CylinderGeometry(R, R * 0.92, 1.4, 48, 1, true), this.#mat('#5B4636'));
+    cliff.position.set(cx, -1.06, cz);
+    this.course.add(island, cliff);
+    const rnd = seeded(97 + i * 131);
+    for (let k = 0; k < 34; k++) {
+      const a = rnd() * Math.PI * 2, d = R * (0.55 + rnd() * 0.4);
+      const x = cx + Math.cos(a) * d, z = cz + Math.sin(a) * d;
+      if (x > x0 - 1.2 && x < x1 + 1.2 && z > z0 - 1.2 && z < z1 + 1.2) continue; // keep off the course
+      if (rnd() < 0.75) {
+        const s = 0.7 + rnd() * 0.8;
+        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.08 * s, 0.12 * s, 0.6 * s, 8), this.#mat(C.trunk));
+        trunk.position.set(x, -0.36 + 0.3 * s, z); trunk.castShadow = true;
+        const col = C.leaves[Math.floor(rnd() * C.leaves.length)];
+        const top = new THREE.Mesh(new THREE.ConeGeometry(0.55 * s, 1.2 * s, 9), this.#mat(col));
+        top.position.set(x, -0.36 + 1.1 * s, z); top.castShadow = true;
+        const top2 = new THREE.Mesh(new THREE.ConeGeometry(0.4 * s, 0.9 * s, 9), this.#mat(col));
+        top2.position.set(x, -0.36 + 1.6 * s, z); top2.castShadow = true;
+        this.course.add(trunk, top, top2);
+      } else {
+        const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.2 + rnd() * 0.25), this.#mat(C.rock));
+        rock.position.set(x, -0.3, z); rock.rotation.set(rnd() * 3, rnd() * 3, 0); rock.castShadow = true;
+        this.course.add(rock);
+      }
+    }
   }
   #ball(uid, color) {
     let m = this.balls.get(uid);
@@ -249,6 +328,7 @@ export class GolfView {
     // Balls: everyone still on this hole at their spot; the stroke in flight follows its trajectory.
     const seen = new Set();
     let focus = null;
+    this.marker.visible = false;
     st.order.forEach((uid, i) => {
       const b = st.balls[uid];
       const m = this.#ball(uid, BALL_COLORS[i % BALL_COLORS.length]);
@@ -262,9 +342,11 @@ export class GolfView {
         if (f >= tr.length + 12) this.anim = null; // a beat at the end, then the next turn shows
         return;
       }
+      // Only the ball in play shows (owner, 08/10): each stroke is its own, balls never touch.
       const onHole = !this.anim || this.anim.hole === st.hole;
-      m.visible = !b.gone && !(b.done && b.strokes[st.hole] != null && onHole && this.#inCup(b, hole)) && onHole;
+      m.visible = !this.anim && uid === t.turn && t.phase === 'playing' && !b.gone && !b.done && onHole;
       m.position.set(b.pos[0], (heightAt(hole, b.pos[0], b.pos[1]) ?? 0) + BALL_R, b.pos[1]);
+      if (m.visible) { this.marker.visible = true; this.marker.position.set(m.position.x, m.position.y - BALL_R + 0.006, m.position.z); }
       if (uid === t.turn && !focus) focus = m.position;
     });
     for (const [uid, m] of this.balls) if (!seen.has(uid)) { this.scene.remove(m); m.geometry.dispose(); m.material.dispose(); this.balls.delete(uid); }
@@ -283,5 +365,4 @@ export class GolfView {
     this.sun.position.set(this.camLook.x - 6, 12, this.camLook.z - 4); this.sun.target.position.copy(this.camLook);
     this.renderer.render(this.scene, this.camera);
   }
-  #inCup(b, hole) { return Math.hypot(b.pos[0] - hole.cup[0], b.pos[1] - hole.cup[1]) < 0.01 || b.done; }
 }

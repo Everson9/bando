@@ -9,7 +9,7 @@ const out = process.argv[2] || path.join(require('os').tmpdir(), 'golfe-fotos');
 app.whenReady().then(async () => {
   fs.mkdirSync(out, { recursive: true });
   const w = quietShow(new BrowserWindow(quiet({ width: 900, height: 560, show: true, backgroundColor: '#0E0F12', webPreferences: { contextIsolation: true } })));
-  const page = `<!doctype html><html><body style="margin:0;background:#0E0F12"><div id="h" style="width:900px;height:560px"></div>
+  const page = `<!doctype html><html><body style="margin:0;background:#0E0F12;overflow:hidden"><div id="h" class="golf-host" style="width:900px;height:560px;background:linear-gradient(180deg,#1B2550 0%,#3B3A78 48%,#C9806E 100%)"></div>
     <script type="module">
       import { GolfView } from './games/golf-view.js';
       import { COURSE } from './games/golf-course.js';

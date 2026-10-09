@@ -6,7 +6,7 @@
 import { heightAt, spinnerAngle, BALL_R, CUP_R, MAX_SPEED } from '../../app/renderer/games/golf-course.js';
 
 const DT = 1 / 120, MAX_STEPS = 120 * 15, SAMPLE = 4; // 30 Hz samples
-const G = 9.8, ROLL = 0.9, WALL_E = 0.7, POST_E = 0.85, CUP_CATCH = 2.2;
+const G = 9.8, ROLL = 1.1, WALL_E = 0.7, POST_E = 0.85, CUP_CATCH = 2.2;
 
 // Pushes the ball out of a segment and reflects its velocity (moving segment: relative velocity).
 function hitSegment(b, ax, az, bx, bz, e, svx = 0, svz = 0) {
@@ -44,7 +44,7 @@ function slope(hole, x, z) {
 // startMs = server time the stroke starts (windmill phase). Returns the trajectory as 30 Hz
 // [x, y, z] in millimetres, where the ball ended, and whether it fell in the cup or out of bounds.
 export function simulate(hole, from, angle, power, startMs) {
-  const sp = Math.max(0.05, Math.min(1, +power || 0)) * MAX_SPEED;
+  const sp = Math.max(0.05, Math.min(1, +power || 0)) * MAX_SPEED; // distance grows with power squared: soft strokes are short
   const b = { x: from[0], z: from[1], vx: Math.sin(angle) * sp, vz: Math.cos(angle) * sp };
   const traj = [], hits = [];
   const mm = (v) => Math.round(v * 1000);
