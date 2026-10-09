@@ -1,9 +1,11 @@
 # STATE
 
-## ACUMULANDO pra próxima (não publicar sozinho, dono pediu)
-- 065379e: modal de confirmação (ex.: sair) não aparecia em tela cheia; agora entra dentro do elemento em tela cheia (vídeo puro sai da tela cheia antes).
-- ad8bca6: Mundo Invertido v2 — mundos a 60 m (só o mundo da câmera é desenhado, céu/névoa próprios, clarão ao atravessar), portais de ida e volta em todo buraco (roxo leva pro fogo, ciano volta), demônios que andam e rebatem a bola, sons de portal/lava/impulso/bola/demônio (antes não existiam). **Muda a física do servidor: lançar servidor + app juntos; jogos exigem 0.2.44 (package.json já em 0.2.44).** Fotos: Desktop/fotos-joguinhos/mundo-invertido-v2.
-  - Ao lançar: subir o servidor sem mesa de Mundo Invertido em andamento (as posições salvas são do mapa velho; uma bola fora da pista nova voltaria sempre pro mesmo lugar).
+## 0.2.44 PUBLICADA (09/10 ~18h): servidor + Windows; Mac via Codemagic (fila do plano grátis estava travada à tarde)
+- 065379e: confirmação (ex.: sair) aparece em tela cheia.
+- ad8bca6: Mundo Invertido v2 — mundos a 60 m (só o da câmera é desenhado, céu/névoa próprios, clarão ao atravessar), portais de ida e volta em todo buraco (roxo leva pro fogo, ciano volta), demônios que andam e rebatem a bola, sons de portal/lava/impulso/bola/demônio (antes não existiam). Jogos exigem 0.2.44. Fotos: Desktop/fotos-joguinhos/mundo-invertido-v2.
+- fbcdeab + 7c0800f: relatório de call com voiceLog por amigo (inventado por minuto, reconexões, troca de rota); painel mostra "Voz minuto a minuto" e marca "piorou com o tempo".
+- Revisado pelo Codex antes (1 achado, corrigido em 7c0800f). Regra nova: toda publicação passa pelo Codex antes.
+- Pendências que sobram: só testar com a galera (joguinhos, voz em rede ruim, live) + e-mails que dependem de domínio.
 
 ## 0.2.43 PUBLICADA (09/10 ~16:35): servidor + Windows; Mac via Codemagic (ver linha abaixo). Tag v0.2.43 = 6c02966
 - Golfe: buraco voltou (gramado afunda no funil + sombra), buraco mais generoso, sons sem loop.
