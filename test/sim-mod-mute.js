@@ -127,6 +127,10 @@ async function main() {
   const h0 = await energy(ana, 3000);
   ok(h0.links === 1 && h0.conn === 'connected' && h0.kb > 5 && h0.en > 0, 'antes: Ana recebe o áudio do Beto', JSON.stringify(h0));
 
+  // Call report log (0.2.44): per friend, the voice invented minute by minute and the route it takes.
+  let vl = null;
+  for (let i = 0; i < 20; i++) { vl = await js(ana, `return window.__bando.voiceLog()?.[${JSON.stringify(betoId)}] || null`); if (vl?.pct?.some((x) => typeof x === 'number')) break; await wait(1000); }
+  ok(vl && vl.pct.some((x) => typeof x === 'number' && x >= 0 && x <= 100) && /^p2p:(direct|relay|\?)$/.test(vl.route) && vl.reconnects === 0, 'relatório: voz do Beto minuto a minuto, rota e reconexões', JSON.stringify(vl));
   const modMute = (on) => js(ana, `const r = await window.__bandoNet.request('voice:mute', { guildId: ${JSON.stringify(g.id)}, userId: ${JSON.stringify(betoId)}, on: ${on} }); return r || {}`);
 
   // ---------- Caso A: ensurdecido quando o moderador libera ----------

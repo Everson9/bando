@@ -2817,6 +2817,9 @@ const REPORT = { autoGapMs: 120_000, manualGapMs: 30_000, perDay: 20, autoPerDay
 function trimReport(data) {
   const size = () => JSON.stringify(data).length;
   if (size() <= REPORT.maxChars) return data;
+  // The per-minute log shrinks to its last 10 minutes before the connections are cut.
+  for (const v of Object.values(data.voiceLog || {})) if (v.pct.length > 10) { v.fromMin += v.pct.length - 10; v.pct = v.pct.slice(-10); }
+  if (size() <= REPORT.maxChars) { data.trimmed = true; return data; }
   for (const p of data.peers || []) { if (p.out) p.out = p.out.slice(0, 2); if (p.in) p.in = p.in.slice(0, 4); }
   while (size() > REPORT.maxChars && data.peers?.length > 1) data.peers.pop();
   data.trimmed = true;
@@ -2842,6 +2845,7 @@ async function sendCallReport(trigger, info = {}) {
     data.os = window.bando.platform;
     // "Assistir junto": sync health only (no title, no link).
     if (watch.stats.iframes) data.watch = { ...watch.stats, on: !!watch.state?.current, left: !!watch.leftKey, live: !!watch.state?.current?.live };
+    data.voiceLog = voiceLogReport();
     const why = {};
     for (const [k, v] of Object.entries(info || {})) if (['uid', 'via', 'state', 'reason', 'rebuild'].includes(k) && v != null) why[k] = typeof v === 'string' ? v.slice(0, 60) : v;
     data.why = why;
@@ -2920,6 +2924,43 @@ function tuneVoiceBuffer(u, x, now) {
   engine.setVoiceBuffer(x.userId, u.buf || 0);
 }
 
+// Per-call log per friend (pendência 09/10: "provar se a voz piora com o tempo"): the share of their
+// voice the decoder invented minute by minute (not the call's running total, which hides a voice that
+// got worse), how many times the link dropped and came back, and how many times the route changed
+// (SFU <-> direct link, relay <-> direct). Goes with every call report; numbers only.
+const VOICE_LOG = { minutes: 30, minMs: 60000 };
+let voiceLog = null; // { room, start, users: { uid: { min: [[conceal, total]...], prev, via, relay, state, wasUp, reconnects, routes } } }
+function logVoice(x, now) {
+  if (!voiceLog || voiceLog.room !== engine.roomId) voiceLog = { room: engine.roomId, start: now, users: {} };
+  const u = (voiceLog.users[x.userId] ||= { min: [], prev: null, reconnects: 0, routes: 0 });
+  const route = `${x.via}:${x.relay == null ? '?' : x.relay ? 'relay' : 'direct'}`;
+  if (u.route && u.route !== route) u.routes++;
+  u.route = route;
+  // Back to 'connected' after it had been up and dropped: a reconnect.
+  if (x.state === 'connected' && u.state && u.state !== 'connected' && u.wasUp) u.reconnects++;
+  if (x.state === 'connected') u.wasUp = true;
+  u.state = x.state;
+  if (x.total == null || x.conceal == null) return;
+  const k = Math.floor((now - voiceLog.start) / VOICE_LOG.minMs), p = u.prev;
+  u.prev = { c: x.conceal, n: x.total, via: x.via };
+  // Counters restart on another path (SFU <-> direct): that poll counts nothing.
+  if (!p || p.via !== x.via || x.total < p.n || x.conceal < p.c) return;
+  const slot = (u.min[k] ||= [0, 0]);
+  slot[0] += x.conceal - p.c; slot[1] += x.total - p.n;
+}
+function voiceLogReport() {
+  if (!voiceLog || voiceLog.room !== engine.roomId) return undefined;
+  const out = {};
+  for (const [uid, u] of Object.entries(voiceLog.users)) {
+    // % invented per minute of the call (null = no voice that minute), the last 30 minutes.
+    const last = u.min.length, from = Math.max(0, last - VOICE_LOG.minutes);
+    const pct = [];
+    for (let i = from; i < last; i++) pct.push(u.min[i]?.[1] ? Math.round((u.min[i][0] * 1000) / u.min[i][1]) / 10 : null);
+    out[String(uid).slice(0, 40)] = { fromMin: from, pct, reconnects: u.reconnects, routes: u.routes, route: u.route };
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
 // "Unheard": a friend in the room with the mic on (not muted by themselves or a moderator) whose
 // voice packets stopped arriving for 8 s on the path that plays them. Once per silence per friend;
 // friends who joined less than 15 s ago (links still coming up) are left alone.
@@ -2929,6 +2970,7 @@ setInterval(async () => {
   const list = await engine.audioIn().catch(() => []);
   const room = S.voice[engine.roomId] || [], now = Date.now();
   for (const x of list) {
+    logVoice(x, now);
     const p = room.find((q) => q.userId === x.userId && q.socketId !== net.id);
     let u = heardBy.get(x.userId);
     if (!u) { heardBy.set(x.userId, (u = { packets: null, since: now, done: false, seen: now })); }
@@ -4970,7 +5012,7 @@ function tabPerf(body) {
   return () => { clearInterval(t); t = null; det.removeEventListener('toggle', run); };
 }
 
-window.__bando = { engine, S, get music() { return music; }, get watch() { return watch; }, get game() { return game; }, get sealedObs() { return sealedObs; } };
+window.__bando = { engine, S, get music() { return music; }, get watch() { return watch; }, get game() { return game; }, get sealedObs() { return sealedObs; }, voiceLog: () => voiceLogReport() };
 window.__bandoNet = net;
 window.__bandoUpload = uploadFile; // tests
 window.__bandoMediaForm = openMediaForm; // tests: the emote/sticker/sound form with a given File

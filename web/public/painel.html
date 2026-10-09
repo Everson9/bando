@@ -343,6 +343,19 @@
         return `<span class="ra-val"><b>${esc(r.names?.[s.uid] || 'alguém')}</b> ${dB(lvl)} · perda ${fmt(s.lossPct || 0, 1)}% · inventado ${fmt(s.concealPct || 0, 1)}%${lk ? ` · som fora da fala ${dB(lk.db)} em ${fmt(lk.pct)}% do tempo` : ''} ${f.join('')}</span>`;
       });
       if (lines.length) rows.push(`<div class="ra"><span class="label">Voz que chega</span>${lines.join('')}</div>`);
+      // Per friend, minute by minute (d.voiceLog, 0.2.44+): % of the voice the decoder invented in each
+      // minute of the call, plus reconnects and route changes. "piorou" = the last 3 minutes well above the first 3.
+      const vl = d.voiceLog && typeof d.voiceLog === 'object' && !Array.isArray(d.voiceLog) ? d.voiceLog : {};
+      const trend = Object.entries(vl).filter(([, v]) => v && Array.isArray(v.pct)).slice(0, 8).map(([uid, v]) => {
+        const nums = v.pct.filter((x) => typeof x === 'number'), avg = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
+        const head = avg(nums.slice(0, 3)), tail = avg(nums.slice(-3)), f = [];
+        if (nums.length >= 6 && tail != null && head != null && tail > head + 5) f.push(flag('piorou com o tempo'));
+        if (v.reconnects > 0) f.push(flag(`caiu e voltou ${fmt(v.reconnects)}x`));
+        if (v.routes > 0) f.push(flag(`trocou de rota ${fmt(v.routes)}x`));
+        const mins = v.pct.map((x) => (typeof x === 'number' ? fmt(x, x < 10 ? 1 : 0) : '·')).join(' ');
+        return `<span class="ra-val"><b>${esc(r.names?.[uid] || 'alguém')}</b> inventado por minuto (min ${fmt((v.fromMin || 0) + 1)}+): ${esc(mins)}%${v.route ? ` · rota ${esc(String(v.route).replace('p2p', 'direto').replace('sfu', 'servidor'))}` : ''} ${f.join('')}</span>`;
+      });
+      if (trend.length) rows.push(`<div class="ra"><span class="label">Voz minuto a minuto</span>${trend.join('')}</div>`);
       return rows.length ? `<div class="rep-audio">${rows.join('')}</div>` : '';
     }
     function reports(list) {

@@ -2758,7 +2758,17 @@ export class VoiceEngine extends EventTarget {
     for (const x of this.audioPaths()) {
       if (!x.pc || !x.track) { out.push({ userId: x.userId, via: x.via, packets: null }); continue; }
       let n = null, conceal = 0, total = 0;
-      (await x.pc.getStats(x.track).catch(() => null))?.forEach((s) => {
+      const st = await x.pc.getStats(x.track).catch(() => null), by = new Map();
+      st?.forEach((s) => by.set(s.id, s));
+      // The route this voice takes: through a relay (TURN) or direct. The track's stats carry its
+      // transport and selected pair; undefined when the browser leaves them out.
+      let relay;
+      st?.forEach((s) => {
+        if (s.type !== 'transport' || !s.selectedCandidatePairId) return;
+        const pair = by.get(s.selectedCandidatePairId);
+        if (pair) relay = by.get(pair.localCandidateId)?.candidateType === 'relay' || by.get(pair.remoteCandidateId)?.candidateType === 'relay';
+      });
+      st?.forEach((s) => {
         if (s.type !== 'inbound-rtp' || s.kind !== 'audio') return;
         n = Math.max(n ?? 0, s.packetsReceived || 0);
         // Samples the decoder had to invent (lost/late packets), minus the ones in silence: the
@@ -2766,7 +2776,7 @@ export class VoiceEngine extends EventTarget {
         conceal += Math.max(0, (s.concealedSamples || 0) - (s.silentConcealedSamples || 0));
         total += s.totalSamplesReceived || 0;
       });
-      out.push({ userId: x.userId, via: x.via, packets: n, state: x.pc.connectionState, conceal, total });
+      out.push({ userId: x.userId, via: x.via, packets: n, state: x.pc.connectionState, conceal, total, relay });
     }
     return out;
   }
