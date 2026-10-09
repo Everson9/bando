@@ -5,7 +5,8 @@
 import { Chess } from '../../app/renderer/vendor/chess.js';
 import * as Damas from '../../app/renderer/games/damas.js';
 import { DurableObject } from 'cloudflare:workers';
-import { COURSE, MAX_STROKES } from '../../app/renderer/games/golf-course.js';
+import { COURSES, MAX_STROKES, holePoints } from '../../app/renderer/games/golf-course.js';
+const courseOf = (st) => COURSES[st.course || 0] || COURSES[0];
 import { simulate } from './golf-sim.js';
 
 export const GAMES_MIN_VER = '0.2.37';
@@ -65,7 +66,7 @@ const RULES = {
 export class GolfSim extends DurableObject {
   async fetch(req) {
     const d = await req.json();
-    const hole = COURSE.holes[d.hole];
+    const hole = (COURSES[d.course || 0] || COURSES[0]).holes[d.hole];
     if (!hole) return Response.json({ error: 'hole' }, { status: 400 });
     const t0 = performance.now();
     const r = simulate(hole, d.from, d.angle, d.power, d.startMs);
@@ -73,10 +74,12 @@ export class GolfSim extends DurableObject {
   }
 }
 function golfInit(t) {
-  const order = t.seats.map((s) => s.userId), hole = COURSE.holes[0];
+  const course = (t.course || 0) % COURSES.length, holes = COURSES[course].holes;
+  const order = t.seats.map((s) => s.userId);
   const balls = {};
-  for (const u of order) balls[u] = { pos: [...hole.tee], strokes: [], done: false, gone: false };
-  return { holes: t.holes || 9, hole: 0, order, balls, shot: null, shotSeq: 0 };
+  for (const u of order) balls[u] = { pos: [...holes[0].tee], strokes: [], holed: [], done: false, gone: false };
+  // The whole course, always: points per hole decide (see holePoints).
+  return { course, holes: holes.length, hole: 0, order, balls, shot: null, shotSeq: 0 };
 }
 const golfActive = (st) => st.order.filter((u) => !st.balls[u].gone);
 // Next to play on this hole: round robin after `after`, skipping who holed out or left. null = hole over.
@@ -93,15 +96,18 @@ function golfAdvance(st, after) {
   if (nxt) return { turn: nxt };
   if (st.hole + 1 < st.holes) {
     st.hole++;
-    const tee = COURSE.holes[st.hole].tee;
+    const tee = courseOf(st).holes[st.hole].tee;
     for (const u of st.order) Object.assign(st.balls[u], { pos: [...tee], done: false });
     return { turn: golfActive(st)[0] || null };
   }
   const act = golfActive(st);
-  const total = (u) => st.balls[u].strokes.reduce((a, b) => a + (b || 0), 0);
-  const best = Math.min(...act.map(total));
-  return { end: { winners: act.filter((u) => total(u) === best), how: 'fim do percurso' } };
+  // Most points wins; a tie goes to fewer strokes; still tied: all of them win.
+  const pts = (u) => golfPoints(st.balls[u]), strokes = (u) => st.balls[u].strokes.reduce((a, b) => a + (b || 0), 0);
+  const top = Math.max(...act.map(pts)), lead = act.filter((u) => pts(u) === top);
+  const least = Math.min(...lead.map(strokes));
+  return { end: { winners: lead.filter((u) => strokes(u) === least), how: 'fim do percurso' } };
 }
+export const golfPoints = (b) => b.strokes.reduce((a, s, i) => a + holePoints(s || 0, !!b.holed?.[i]), 0);
 const golfStroke = (st, u, n = 1) => { const b = st.balls[u]; b.strokes[st.hole] = (b.strokes[st.hole] || 0) + n; if (b.strokes[st.hole] >= MAX_STROKES) b.done = true; };
 
 export const gameMethods = {
@@ -201,6 +207,7 @@ export const gameMethods = {
         if (t.queue.length < QUEUE_MAX && !t.queue.includes(seats[i].userId)) t.queue.push(seats[i].userId);
         seats[i] = { userId: nxt, sid: sock.socketId };
       }
+      if (t.game === 'golf') t.course = ((t.course || 0) + 1) % COURSES.length;
       Object.assign(t, { phase: 'open', seats, lastState: t.state, state: null, turn: null, clocks: null, turnAt: null, drawOffer: null, away: {}, moveAt: Date.now() });
       t.rev = (t.rev || 0) + 1;
       this.sql.exec('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', 'game:' + roomId, JSON.stringify(t));
@@ -287,20 +294,20 @@ export const gameMethods = {
     if (!Number.isFinite(angle) || !Number.isFinite(power) || power < 0 || power > 1 || Math.abs(angle) > 100) return { ok: false, error: 'Tacada inválida' };
     const st = t.state, ball = st.balls[me.id];
     const seq = st.shotSeq + 1, startMs = Date.now() + 300;
-    const req = { hole: st.hole, from: ball.pos, angle, power, startMs, matchId: t.matchId, shotSeq: seq };
+    const req = { course: st.course || 0, hole: st.hole, from: ball.pos, angle, power, startMs, matchId: t.matchId, shotSeq: seq };
     let r;
     if (this.env?.GOLF) {
       const stub = this.env.GOLF.get(this.env.GOLF.idFromName(roomId));
       r = await (await stub.fetch('https://golf/sim', { method: 'POST', body: JSON.stringify(req) })).json();
-    } else r = simulate(COURSE.holes[st.hole], ball.pos, angle, power, startMs);
+    } else r = simulate(courseOf(st).holes[st.hole], ball.pos, angle, power, startMs);
     const now = this.gameGet(roomId);
     if (!now || now.matchId !== req.matchId || now.state?.shotSeq !== st.shotSeq || (r.matchId && r.shotSeq !== seq)) return { ok: false, error: 'Partida já acabou' };
     if (r.ms != null) { this.golfMs = Math.max(this.golfMs || 0, r.ms); }
     golfStroke(st, me.id, r.result === 'out' ? 2 : 1); // out of bounds: the stroke + one of penalty, ball back
-    if (r.result === 'cup') ball.done = true;
+    if (r.result === 'cup') { ball.done = true; (ball.holed ||= [])[st.hole] = true; }
     if (r.result === 'stop') ball.pos = r.end;
     st.shotSeq = seq;
-    st.shot = { uid: me.id, hole: st.hole, traj: r.traj, startMs, result: r.result, seq };
+    st.shot = { uid: me.id, hole: st.hole, traj: r.traj, events: r.events || [], startMs, result: r.result, seq, strokes: ball.strokes[st.hole] };
     const playMs = (r.traj.length / 30) * 1000 + 700;
     this.golfAfter(roomId, t, me.id, playMs + 300);
     return { ok: true, result: r.result };
@@ -344,7 +351,7 @@ export function gameHandlers(H) {
         if (t) return { ok: false, error: 'Já tem uma mesa nesta sala' };
         if (!GAMES[d.game]) return { ok: false, error: 'Jogo desconhecido' };
         const clock = d.game === 'golf' ? 0 : CLOCKS.includes(+d.clock) ? +d.clock : 0;
-        const holes = d.game === 'golf' ? (HOLES.includes(+d.holes) ? +d.holes : 9) : null;
+        const holes = null; // golf always plays the whole course (owner, 08/10)
         const now = Date.now();
         this.gameStat('opened');
         this.gameSet(d.roomId, { matchId: newId(), game: d.game, clock, holes, by: me.id, phase: 'open', seats: [{ userId: me.id, sid: att.sid }], queue: [], created: now, moveAt: now, away: {}, result: null });

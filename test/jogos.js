@@ -235,21 +235,26 @@ const until = async (fn, ms = 8000, step = 100) => { const t0 = Date.now(); whil
   await until(() => !T(A));
 
   // ---- minigolfe: 3 jogadores, um de cada vez, física no GolfSim ----
-  await G(B, 'game:open', { game: 'golf', holes: 3 });
+  await G(B, 'game:open', { game: 'golf', holes: 3 }); // holes is ignored now: always the whole course
   for (const X of [A, C]) await G(X, 'game:sit');
   await until(() => T(A)?.seats?.length === 3);
   await G(B, 'game:start');
   await until(() => T(A)?.phase === 'playing');
   m = T(A).matchId;
-  ok(T(A).state.holes === 3 && T(A).turn === B.me.id && T(A).state.order.length === 3, 'golfe: 3 buracos, Beto (quem abriu) começa');
+  ok(T(A).state.holes === 9 && T(A).turn === B.me.id && T(A).state.order.length === 3, 'golfe: sempre os 9 buracos (pedir 3 é ignorado), Beto (quem abriu) começa');
   r = await G(A, 'game:move', { matchId: m, move: { angle: 0, power: 0.5 } });
   ok(!r.ok && /vez/.test(r.error), 'golfe: fora da vez, recusado', r.error);
   r = await G(B, 'game:move', { matchId: m, move: { angle: 0, power: 7 } });
   ok(!r.ok && /inválida/.test(r.error), 'golfe: força fora da faixa, recusada', r.error);
-  r = await G(B, 'game:move', { matchId: m, move: { angle: 0, power: 0.4 } });
+  const { COURSES } = await import(pathToFileURL(path.join(root, 'app/renderer/games/golf-course.js')).href);
+  const { simulate } = await import(pathToFileURL(path.join(root, 'web/src/golf-sim.js')).href);
+  let ace = null;
+  for (let p = 0.3; p <= 0.9 && !ace; p += 0.01) if (simulate(COURSES[0].holes[0], COURSES[0].holes[0].tee, 0, p, 0).result === 'cup') ace = p;
+  r = await G(B, 'game:move', { matchId: m, move: { angle: 0, power: ace } });
   await until(() => T(A)?.state?.shot?.uid === B.me.id);
   let shot = T(A).state.shot;
   ok(r.ok && shot.traj.length > 5 && shot.traj.every((p) => p.length === 3), 'golfe: a tacada volta com a trajetória do servidor', `${shot.traj.length} pontos, ${shot.result}`);
+  ok(shot.result === 'cup' && shot.events.some((e) => e.k === 'cup') && T(A).state.balls[B.me.id].holed[0] === true, 'golfe: na primeira! o buraco conta e vem a deixa do som', JSON.stringify(shot.events));
   ok(T(A).state.balls[B.me.id].strokes[0] === 1 && T(A).turn === A.me.id, 'golfe: conta 1 tacada e a vez passa pra Ana');
   r = await G(A, 'game:move', { matchId: m, move: { angle: 0, power: 0.4 } });
   ok(!r.ok && /parar/.test(r.error), 'golfe: tacar antes da bola do outro parar, recusado', r.error);
@@ -264,6 +269,7 @@ const until = async (fn, ms = 8000, step = 100) => { const t0 = Date.now(); whil
   await G(B, 'game:resign');
   await until(() => T(A)?.result?.matchId === m);
   ok(T(A).result.winners.join() === A.me.id && T(A).result.ranked, 'golfe: sobrou só a Ana, ela vence e conta no ranking', JSON.stringify(T(A).result));
+  ok(T(A).course === 0, 'golfe: com um mapa só, a próxima partida segue nele (com mais mapas, vai pro seguinte)', String(T(A).course));
   rk = await rank('golf');
   ok(rk[A.me.id]?.w === 1 && rk[C.me.id]?.p === 1 && rk[B.me.id]?.p === 1, 'golfe: ranking soma os três (quem saiu conta partida)', JSON.stringify(rk));
   ok(T(A).seats.length === 3, 'golfe: depois da partida todo mundo que está na sala continua sentado', String(T(A).seats.length));

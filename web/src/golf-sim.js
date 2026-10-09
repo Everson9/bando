@@ -16,22 +16,22 @@ function hitSegment(b, ax, az, bx, bz, e, svx = 0, svz = 0) {
   const px = ax + dx * t, pz = az + dz * t;
   let nx = b.x - px, nz = b.z - pz;
   const d = Math.sqrt(nx * nx + nz * nz);
-  if (d >= BALL_R || d === 0) return false;
+  if (d >= BALL_R || d === 0) return 0;
   nx /= d; nz /= d;
   b.x = px + nx * BALL_R; b.z = pz + nz * BALL_R;
   const rvx = b.vx - svx, rvz = b.vz - svz, vn = rvx * nx + rvz * nz;
-  if (vn < 0) { b.vx -= (1 + e) * vn * nx; b.vz -= (1 + e) * vn * nz; }
-  return true;
+  if (vn < 0) { b.vx -= (1 + e) * vn * nx; b.vz -= (1 + e) * vn * nz; return -vn; }
+  return 1e-6; // touching, no impact
 }
 function hitPost(b, cx, cz, r) {
   let nx = b.x - cx, nz = b.z - cz;
   const d = Math.sqrt(nx * nx + nz * nz), min = r + BALL_R;
-  if (d >= min || d === 0) return false;
+  if (d >= min || d === 0) return 0;
   nx /= d; nz /= d;
   b.x = cx + nx * min; b.z = cz + nz * min;
   const vn = b.vx * nx + b.vz * nz;
-  if (vn < 0) { b.vx -= (1 + POST_E) * vn * nx; b.vz -= (1 + POST_E) * vn * nz; }
-  return true;
+  if (vn < 0) { b.vx -= (1 + POST_E) * vn * nx; b.vz -= (1 + POST_E) * vn * nz; return -vn; }
+  return 1e-6;
 }
 // Surface slope by central differences (the course is continuous where the ball can roll).
 function slope(hole, x, z) {
@@ -46,7 +46,14 @@ function slope(hole, x, z) {
 export function simulate(hole, from, angle, power, startMs) {
   const sp = Math.max(0.05, Math.min(1, +power || 0)) * MAX_SPEED; // distance grows with power squared: soft strokes are short
   const b = { x: from[0], z: from[1], vx: Math.sin(angle) * sp, vz: Math.cos(angle) * sp };
-  const traj = [], hits = [];
+  const traj = [], hits = [], events = [];
+  // Sound cues for the app: { f: trajectory frame, k: wall | post | spin | cup, v: impact m/s }.
+  const last = {};
+  const hit = (k, v, step) => {
+    if (!v) return;
+    hits.push(step);
+    if (v > 0.25 && !(last[k] > step - 8)) { last[k] = step; events.push({ f: traj.length, k, v: Math.round(v * 100) / 100 }); }
+  };
   const mm = (v) => Math.round(v * 1000);
   const push = () => traj.push([mm(b.x), mm((heightAt(hole, b.x, b.z) ?? 0) + BALL_R), mm(b.z)]);
   push();
@@ -60,14 +67,14 @@ export function simulate(hole, from, angle, power, startMs) {
     const n = Math.max(1, Math.ceil((v * DT) / 0.02));
     for (let i = 0; i < n; i++) {
       b.x += (b.vx * DT) / n; b.z += (b.vz * DT) / n;
-      for (const w of hole.walls) if (hitSegment(b, w[0], w[1], w[2], w[3], WALL_E)) hits.push(step);
-      for (const p of hole.bumpers) if (hitPost(b, p.c[0], p.c[1], p.r)) hits.push(step);
+      for (const w of hole.walls) hit('wall', hitSegment(b, w[0], w[1], w[2], w[3], WALL_E), step);
+      for (const p of hole.bumpers) hit('post', hitPost(b, p.c[0], p.c[1], p.r), step);
       const ms = startMs + (step * DT + (i / n) * DT) * 1000;
       for (const s of hole.spinners) {
         const a = spinnerAngle(s, ms), ca = Math.cos(a) * s.len, sa = Math.sin(a) * s.len;
         // Blade velocity at the contact point ~ w x r (perpendicular to the blade).
         const rx = b.x - s.c[0], rz = b.z - s.c[1];
-        if (hitSegment(b, s.c[0] - ca, s.c[1] - sa, s.c[0] + ca, s.c[1] + sa, WALL_E, -s.w * rz, s.w * rx)) hits.push(step);
+        hit('spin', hitSegment(b, s.c[0] - ca, s.c[1] - sa, s.c[0] + ca, s.c[1] + sa, WALL_E, -s.w * rz, s.w * rx), step);
       }
     }
     if (heightAt(hole, b.x, b.z) == null) { result = 'out'; break; }
@@ -79,6 +86,6 @@ export function simulate(hole, from, angle, power, startMs) {
     if (step % SAMPLE === 0) push();
   }
   push();
-  if (result === 'cup') traj[traj.length - 1][1] = mm((heightAt(hole, b.x, b.z) ?? 0) - BALL_R);
-  return { traj, end: [b.x, b.z], result, hits: hits.length, steps: step };
+  if (result === 'cup') { traj[traj.length - 1][1] = mm((heightAt(hole, b.x, b.z) ?? 0) - BALL_R); events.push({ f: traj.length - 1, k: 'cup', v: 1 }); }
+  return { traj, events, end: [b.x, b.z], result, hits: hits.length, steps: step };
 }

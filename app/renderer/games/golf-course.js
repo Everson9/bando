@@ -104,4 +104,8 @@ export function heightAt(hole, x, z) {
 // Spinner blade angle at a server time (ms): the same clock on every PC and on the server.
 export const spinnerAngle = (s, ms) => (s.w * (ms % 600000)) / 1000;
 // MAX_SPEED with ROLL 1.1 m/s2 in golf-sim.js: a full stroke rolls ~19 m on the flat (the holes are 12-18 m).
-export const BALL_R = 0.07, CUP_R = 0.16, MAX_SPEED = 6.5, MAX_STROKES = 8;
+export const BALL_R = 0.07, CUP_R = 0.16, MAX_SPEED = 6.5, MAX_STROKES = 6;
+// Every course the tables can play; a new match goes to the next one (owner, 08/10). One for now.
+export const COURSES = [COURSE];
+// Points for a hole: in the cup with fewer strokes = more (hole-in-one = 6); not in after the limit = 0.
+export const holePoints = (strokes, holed) => (holed ? Math.max(1, MAX_STROKES + 1 - strokes) : 0);

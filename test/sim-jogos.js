@@ -178,11 +178,11 @@ async function main() {
   await poll(ana, (s) => !s, 4000);
   await js(ana, `document.querySelector('.stage-controls [data-a="game"]').click(); return 1`);
   await wait(400);
-  await js(ana, `document.querySelector('.modal [data-k="game"] [data-v="golf"]').click(); document.querySelector('.modal [data-k="holes"] [data-v="3"]').click(); document.querySelector('.modal [data-go]').click(); return 1`);
+  await js(ana, `document.querySelector('.modal [data-k="game"] [data-v="golf"]').click(); document.querySelector('.modal [data-go]').click(); return 1`);
   const GT = (w) => js(w, `const t = window.__bando.game.table; return t && { game: t.game, phase: t.phase, holes: t.holes, seats: t.seats.length, turn: t.turn, st: t.state && { hole: t.state.hole, seq: t.state.shotSeq, balls: t.state.balls }, canvas: !!document.querySelector('.tile[data-key="game"] .golf-host canvas') }`);
   const gpoll = async (w, f, ms = 10000) => { const t0 = Date.now(); let s; while (Date.now() - t0 < ms) { s = await GT(w); if (s && f(s)) return s; await wait(250); } return s; };
   let ga = await gpoll(ana, (s) => s.game === 'golf' && s.canvas);
-  ok(ga?.game === 'golf' && ga.holes === 3 && ga.canvas, 'minigolfe: mesa de 3 buracos aberta, canvas 3D no quadrado', JSON.stringify(ga));
+  ok(ga?.game === 'golf' && ga.canvas, 'minigolfe: mesa aberta, canvas 3D no quadrado', JSON.stringify(ga));
   await btn(beto, 'gsit'); await gpoll(ana, (s) => s.seats === 2);
   await wait(400);
   await btn(ana, 'gstart');
@@ -190,6 +190,8 @@ async function main() {
   const gb = await gpoll(beto, (s) => s.phase === 'playing' && s.canvas);
   ok(ga.phase === 'playing' && gb?.canvas, 'minigolfe começou, os dois veem o 3D');
   await wait(1500);
+  const ban = await js(ana, `return [...document.querySelectorAll('.golf-banner')].map((b) => b.textContent).join('|')`);
+  ok(/Sua vez|Buraco 1/.test(ban), 'aviso na tela no começo (buraco / sua vez)', ban);
   await shot(ana, 'golfe-inicio');
   // Arrastar pra trás (pra baixo na tela, rumo à câmera) e soltar: a tacada vai pra frente.
   const rect = await js(ana, `const r = document.querySelector('.tile[data-key="game"] .golf-host canvas').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height * 0.55), h: Math.round(r.height) }`);
@@ -204,7 +206,14 @@ async function main() {
   const moved = await js(beto, `const v = window.__bando.game.golf; const m = v && [...v.balls.values()][0]; return m ? [m.position.x, m.position.z] : null`);
   ok(moved && moved[1] > 1.05, 'no PC do Beto a bola da Ana anda pela trajetória', JSON.stringify(moved));
   await gpoll(ana, (s) => s.turn !== ga.turn, 15000);
+  await wait(2500);
   await shot(ana, 'golfe-depois');
+  // Owner's prints (0.2.37): after a stroke ended, the camera stayed where that ball stopped and never
+  // went to the next player's ball. Now it must end up looking at the ball in play.
+  const cam = await js(ana, `const v = window.__bando.game.golf, t = window.__bando.game.table; const b = t.state.balls[t.turn]; return { d: Math.hypot(v.camLook.x - b.pos[0], v.camLook.z - b.pos[1]), vis: [...v.balls.entries()].filter(([u, m]) => m.visible).map(([u]) => u === t.turn) }`);
+  ok(cam.d < 2 && cam.vis.length === 1 && cam.vis[0], 'depois da tacada, a câmera vai pra bola de quem joga agora (e só ela aparece)', JSON.stringify(cam));
+  const camB = await js(beto, `const v = window.__bando.game.golf, t = window.__bando.game.table; const b = t.state.balls[t.turn]; return Math.hypot(v.camLook.x - b.pos[0], v.camLook.z - b.pos[1])`);
+  ok(camB < 2, 'no PC do Beto (a vez dele) também', String(camB));
   const fps = await js(ana, `const t0 = performance.now(); let n = 0; await new Promise((res) => { const f = () => { n++; if (performance.now() - t0 < 1000) requestAnimationFrame(f); else res(); }; requestAnimationFrame(f); }); return n`);
   ok(fps > 20, 'janela segue fluida com o golfe aberto', fps + ' quadros/s');
   // Codex: indo pra um canal de texto, o 3D se desliga (sem WebGL nem loop fora da tela); voltando, volta.

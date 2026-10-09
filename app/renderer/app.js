@@ -4,7 +4,8 @@ import * as e2e from './e2e.js';
 import { toWebp, IMAGE_SIZES, encodeSound, peaks, SOUND_MAX } from './media.js';
 import { chessHTML, chessTargets, damasHTML, damasTargets, damasMovable } from './games/boards.js';
 import * as Damas from './games/damas.js';
-import { COURSE as GOLF_COURSE } from './games/golf-course.js';
+import { COURSES as GOLF_COURSES, holePoints } from './games/golf-course.js';
+import { sfx } from './games/sfx.js';
 
 const DEFAULT_SERVER = 'https://bando.ej061222.workers.dev';
 const QUICK_REACTIONS = ['👍', '❤️', '😂', '🔥', '😮', '😢'];
@@ -3393,6 +3394,11 @@ net.on('game:update', ({ roomId, table, now }) => {
   // A match starting takes the stage; a new turn drops a half-made selection.
   if (table.phase === 'playing' && before?.phase !== 'playing') S.focusKey = 'game';
   if (table.turn !== before?.turn || table.matchId !== before?.matchId) game.sel = null;
+  if (table.game !== 'golf' && table.phase === 'playing') {
+    if (before?.phase === 'playing' && table.turn !== before.turn) sfx(table.turn && gameSeatOf(table, S.me.id) === GAME_COLORS.indexOf(table.turn) ? 'myTurn' : 'move', gameVolume);
+    else if (before?.phase !== 'playing' && gameSeatOf(table, S.me.id) === 0) sfx('myTurn', gameVolume);
+  }
+  if (table.result && table.result.matchId !== before?.result?.matchId && table.game !== 'golf') sfx(table.result.winners.includes(S.me.id) ? 'win' : 'pass', gameVolume);
   const res = table.result;
   if (res && res.matchId !== before?.result?.matchId) {
     toast(res.draw ? `Empate · ${howText(res.how)}` : res.winners.length ? `${res.winners.map((w) => user(w).name).join(' e ')} venceu · ${howText(res.how)}` : `Partida encerrada sem resultado · ${howText(res.how)}`);
@@ -3400,6 +3406,8 @@ net.on('game:update', ({ roomId, table, now }) => {
   mark('stage');
 });
 const gameSeatOf = (t, uid) => t.seats.findIndex((s) => s.userId === uid);
+// Game sounds follow the deafen button; their own level lives in localStorage (0..1).
+const gameVolume = () => (engine.deafened ? 0 : LS.get('gameVolume', 0.6));
 // Milliseconds left on a player's clock right now (null: no clock).
 function gameClockLeft(t, i) {
   if (!t.clocks) return null;
@@ -3487,6 +3495,7 @@ function renderGolfTile(body, tb) {
       if (game.golfHost !== host || !host.isConnected) return;
       game.golf = new GolfView(host, {
         now: () => Date.now() + game.offset,
+        nameOf: (u) => user(u).name, volume: gameVolume,
         onGone: (v) => { if (game.golf === v) { game.golf = null; game.golfHost = null; } },
         onShot: (angle, power) => net.request('game:move', { roomId: engine.roomId, matchId: game.table?.matchId, move: { angle, power } }).then((r) => { if (!r?.ok) toast(r?.error || 'Não deu', true); }),
       });
@@ -3496,19 +3505,19 @@ function renderGolfTile(body, tb) {
   const playing = tb.phase === 'playing', st = playing ? tb.state : tb.lastState;
   const me = gameSeatOf(tb, S.me.id), inQueue = tb.queue.includes(S.me.id);
   const order = st ? st.order : tb.seats.map((x) => x.userId);
-  const total = (b) => (b ? b.strokes.reduce((a, x) => a + (x || 0), 0) : 0);
+  const points = (b) => (b ? b.strokes.reduce((a, x, i) => a + holePoints(x || 0, !!b.holed?.[i]), 0) : 0);
   const rows = order.map((uid, i) => {
     const b = st?.balls[uid];
-    return `<div class="gplayer ${playing && tb.turn === uid ? 'turn' : ''} ${b?.gone ? 'gone' : ''}"><span class="gdot" style="background:${GOLF_COLORS[i % 4]}"></span><span class="gname">${esc(user(uid).name)}${uid === S.me.id ? ' <small class="muted">(você)</small>' : ''}</span>${b ? `<span class="gstrokes" title="Tacadas neste buraco">${b.strokes[st.hole] || 0}</span><span class="gclock" title="Total">${total(b)}</span>` : ''}</div>`;
+    return `<div class="gplayer ${playing && tb.turn === uid ? 'turn' : ''} ${b?.gone ? 'gone' : ''}"><span class="gdot" style="background:${GOLF_COLORS[i % 4]}"></span><span class="gname">${esc(user(uid).name)}${uid === S.me.id ? ' <small class="muted">(você)</small>' : ''}</span>${b ? `<span class="gstrokes" title="Tacadas neste buraco (limite 6)">${b.strokes[st.hole] || 0}/6</span><span class="gclock" title="Pontos">${points(b)} pts</span>` : ''}</div>`;
   }).join('') + (playing ? '' : tb.seats.length < 4 ? '<div class="gplayer empty"><span class="muted">Lugar vago</span></div>' : '');
-  const hole = st ? GOLF_COURSE.holes[st.hole] : null;
+  const hole = st ? (GOLF_COURSES[st.course || 0] || GOLF_COURSES[0]).holes[st.hole] : null;
   const res = tb.result;
   let status;
   if (playing) {
     status = tb.turn === S.me.id ? '<b class="gturn">Sua vez: puxa pra trás da bola e solta</b>' : `Vez de ${esc(user(tb.turn).name)}`;
     status += ` · <span data-gshot></span>`;
   } else if (res) status = `<b class="gresult">${res.draw ? 'Empate' : res.winners.length ? `${esc(res.winners.map((w) => user(w).name).join(' e '))} venceu` : 'Sem resultado'}</b> · ${esc(howText(res.how))}${res.ranked ? '' : ' · não conta no ranking'}`;
-  else status = tb.seats.length ? 'Até 4 jogadores. Sozinho é treino (não conta).' : 'Esperando alguém sentar';
+  else status = tb.seats.length ? 'Os 9 buracos, até 4 jogadores. Acertou o buraco: pontos (6 na primeira, 1 a menos por tacada); não acertou em 6: zero. Mais pontos vence. Sozinho é treino.' : 'Esperando alguém sentar';
   const btns = [];
   if (me < 0 && !inQueue) btns.push(!playing && tb.seats.length < 4 ? ['gsit', 'Sentar', 'primary'] : ['gsit', 'Entrar na fila', 'primary']);
   if (inQueue) btns.push(['gstand', 'Sair da fila']);
@@ -3516,7 +3525,7 @@ function renderGolfTile(body, tb) {
   if (!playing && tb.seats.length >= 1 && canManageGame(tb)) btns.push(['gstart', 'Começar', 'primary']);
   if (me >= 0 && playing && !st.balls[S.me.id]?.gone) btns.push(['gresign', 'Desistir', 'danger']);
   if (canManageGame(tb)) btns.push(['gclose', 'Fechar mesa', 'ghost']);
-  const html = `<div class="gtitle">Minigolfe <small class="muted">· ${st ? `buraco ${st.hole + 1} de ${st.holes} · ${esc(hole.name)} · par ${hole.par}` : `${tb.holes} buracos`}</small></div>
+  const html = `<div class="gtitle">Minigolfe <small class="muted">· ${st ? `buraco ${st.hole + 1} de ${st.holes} · ${esc(hole.name)} · par ${hole.par}` : '9 buracos'}</small></div>
     ${rows}
     <div class="gstatus">${status}</div>
     <div class="gbtns">${btns.map(([a, l, k]) => `<button class="btn ${k || ''}" data-act="${a}">${l}</button>`).join('')}</div>
@@ -3585,12 +3594,11 @@ function confirmAction(title, text, yes) {
 function openGameAdd() {
   if (!engine.roomId) return toast('Entre numa call pra jogar');
   if (game.table) { S.focusKey = 'game'; return renderStage(); }
-  const pick = { game: 'chess', clock: 0, holes: 9 };
+  const pick = { game: 'chess', clock: 0 };
   const m = modal(`
     <div class="modal-head"><h2>Abrir mesa</h2><p>Quem está na call senta ou entra na fila; o resto assiste no quadrado.</p></div>
     <div class="modal-body">
       <div class="field"><span>Jogo</span><div class="seg" data-k="game"><button class="on" data-v="chess">Xadrez</button><button data-v="damas">Damas</button><button data-v="golf">Minigolfe</button></div></div>
-      <div class="field" data-only="golf" hidden><span>Buracos</span><div class="seg" data-k="holes"><button data-v="3">3</button><button data-v="6">6</button><button class="on" data-v="9">9</button></div></div>
       <div class="field" data-only="board"><span>Tempo de cada jogador</span><div class="seg" data-k="clock"><button class="on" data-v="0">Sem tempo</button><button data-v="180">3 min</button><button data-v="300">5 min</button><button data-v="600">10 min</button></div></div>
       <p class="form-error"></p>
     </div>
@@ -3598,7 +3606,6 @@ function openGameAdd() {
   $$('.seg', m.el).forEach((seg) => $$('button', seg).forEach((b) => (b.onclick = () => {
     $$('button', seg).forEach((x) => x.classList.toggle('on', x === b));
     pick[seg.dataset.k] = seg.dataset.k === 'game' ? b.dataset.v : +b.dataset.v;
-    $('[data-only="golf"]', m.el).hidden = pick.game !== 'golf';
     $('[data-only="board"]', m.el).hidden = pick.game === 'golf';
   })));
   $('[data-x]', m.el).onclick = () => m.close();
