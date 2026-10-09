@@ -1289,6 +1289,7 @@ function releaseModMute() {
 }
 // Resolves true once in the room (or already there), false if the join failed.
 async function joinVoice(roomId, { quiet } = {}) {
+  S.callSeq = (S.callSeq || 0) + 1; // a new call session: the call report's per-minute log starts over
   if (engine.roomId === roomId) return true;
   if (engine.roomId) { stopMusic(); resetWatch(); resetGame(); mark('stage'); } // switching rooms: the old room's radio and video must not follow
   // A moderator mute belongs to the old room; if the new room still has it, voice:update re-sets it.
@@ -1329,6 +1330,7 @@ net.on('voice:moved', async ({ moveId, roomId, guildId, room, by }) => {
 });
 async function leaveVoice() {
   if (!engine.roomId) return;
+  S.callSeq = (S.callSeq || 0) + 1;
   await engine.leave();
   disposeStageTiles();
   S.screenBy.clear();
@@ -2931,7 +2933,8 @@ function tuneVoiceBuffer(u, x, now) {
 const VOICE_LOG = { minutes: 30, minMs: 60000 };
 let voiceLog = null; // { room, start, users: { uid: { min: [[conceal, total]...], prev, via, relay, state, wasUp, reconnects, routes } } }
 function logVoice(x, now) {
-  if (!voiceLog || voiceLog.room !== engine.roomId) voiceLog = { room: engine.roomId, start: now, users: {} };
+  // Per call session (Codex: leaving and joining the same room again must not reuse the old minutes).
+  if (!voiceLog || voiceLog.room !== engine.roomId || voiceLog.seq !== S.callSeq) voiceLog = { room: engine.roomId, seq: S.callSeq, start: now, users: {} };
   const u = (voiceLog.users[x.userId] ||= { min: [], prev: null, reconnects: 0, routes: 0 });
   const route = `${x.via}:${x.relay == null ? '?' : x.relay ? 'relay' : 'direct'}`;
   if (u.route && u.route !== route) u.routes++;
@@ -2949,7 +2952,7 @@ function logVoice(x, now) {
   slot[0] += x.conceal - p.c; slot[1] += x.total - p.n;
 }
 function voiceLogReport() {
-  if (!voiceLog || voiceLog.room !== engine.roomId) return undefined;
+  if (!voiceLog || voiceLog.room !== engine.roomId || voiceLog.seq !== S.callSeq) return undefined;
   const out = {};
   for (const [uid, u] of Object.entries(voiceLog.users)) {
     // % invented per minute of the call (null = no voice that minute), the last 30 minutes.
