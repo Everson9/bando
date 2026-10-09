@@ -695,7 +695,7 @@ net.on('voice:update', ({ roomId, participants: raw }) => {
     }
     for (const p of before) {
       if (now.has(p.userId) || p.userId === S.me.id || leaveSoon.has(roomId + p.userId)) continue;
-      leaveSoon.set(roomId + p.userId, setTimeout(() => { leaveSoon.delete(roomId + p.userId); if (engine.roomId === roomId) sound.otherLeave(); }, 4000));
+      leaveSoon.set(roomId + p.userId, setTimeout(() => { leaveSoon.delete(roomId + p.userId); if (engine.roomId === roomId && !(S.voice[roomId] || []).some((x) => x.userId === p.userId)) sound.otherLeave(); }, 4000));
     }
     if (joined) sound.otherJoin();
     // Friend lives: decide once per stream whether we receive it (opt-in unless auto-watch is on).

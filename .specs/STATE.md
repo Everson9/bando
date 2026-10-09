@@ -6,6 +6,12 @@
 - Testes: golf-sim (teste novo "bola devagar cai"), jogos.js, sim-jogos (checa que a vista 3D não é recriada no fim).
 - Próximo: dono traz mais retorno -> juntar -> 0.2.43 (servidor + win + mac Codemagic) com call vazia.
 - Retorno ainda esperado da 0.2.42: joguinhos no geral e o microfone novo (corte por voz), inclusive se o mic volta sozinho ao desconectar/reconectar.
+- **Voz (sessão paralela, 09/10 tarde), também na fila da 0.2.43:**
+  - Diagnóstico da call com WDOBLIZ (relatórios 15:22-15:37): estava no "Leve" (leak 34-65%, AGC subindo o vento até -7 dBFS com o mic largado) e com upload perdendo ~4% em rajada (até 29% da voz inventada com 3% de perda; buffer travado no teto de 150 ms; rota trocando entre relay e direto).
+  - Em 8c493e1 (commitado pela outra sessão): "Leve" removido (quem estava nele migra pra 'ai'), toggle chamado "Supressão de ruído", buffer adaptativo até 250 ms, cache do soundboard limitado a 16 sons (falha não fica cacheada).
+  - 7941a6c + c41b13e: RED no mic da conexão direta (SFU fora) e toast "Sua internet tá perdendo pacotes" (>5% em 20 s, 1x/10 min). test/voz-red.js 11/11. Revisado pelo Codex (2 bugs no aviso, corrigidos). Plano: .specs/planos/voz-rede-ruim.md.
+  - Memória: app do dono estável em ~760 MB depois de 3,5 h; varredura não achou vazamento relevante além do soundboard.
+  - Próximo: na call real depois da 0.2.43, conferir o concealPct do WDOBLIZ no relatório.
 
 
 ## 0.2.42 PUBLISHED — Windows + Mac (2026-10-09 ~01:50), app only (server = 0.2.41)
