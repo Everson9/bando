@@ -1,9 +1,8 @@
 # STATE
 
-## 0.2.40 PRONTA, lancamento automatico quando a call esvaziar (dono pediu esperar, 2026-10-08 ~23:40)
-- Tag v0.2.40 pushada, instalador Win em dist/, Mac no Codemagic (build 6ac85d13...). Script scratchpad/release40.sh confere a cada 5 min: call vazia -> wrangler deploy (SFU vars) -> 7 min -> publicar win -> baixa dmg -> publicar mac.
-- Conteudo: tacada sai na hora (previsao local + move.at ate 250 ms), funil/borda/queda no buraco, obstaculos com folga 45 cm (testado), podio + Jogar de novo (game:ready), Sair do jogo (game:leave) / Esconder / Fechar mesa. Codex 3 rodadas (r6-r8), todos os achados corrigidos.
-- Se a sessao morrer antes: rodar o script de novo ou fazer os passos na mao.
+## 0.2.41 PUBLISHED — Windows + Mac (2026-10-09 ~00:50) + server c1a83c25
+- Tudo da 0.2.40 (golfe rodada 3, sair/esconder/fechar, podio) + Sair da live / Sair do video com texto. Dono testa os jogos e confirma.
+- Proximo (dono dormindo, /loop): vazamento de ruido de fundo no motor de voz atual, so com numero do tools/voice-bench; acumular pra UM lancamento.
 
 ## 0.2.39 PUBLISHED — Windows + Mac (2026-10-08 ~23:00), app only: golf camera holds still while aiming, softer wheel, sounds for table opened / match started
 
