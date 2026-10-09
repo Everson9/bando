@@ -3500,7 +3500,7 @@ const GOLF_COLORS = ['#FFFFFF', '#FFD23F', '#5BC0EB', '#FF7AB6']; // same order 
 // Golf: the 3D course on the left (kept across redraws), scorecard and buttons on the right.
 function renderGolfTile(body, tb) {
   if (body.dataset.kind !== 'golf') {
-    body.innerHTML = `<div class="game-box golf"><div class="golf-host"></div><div class="game-side"></div></div>`;
+    body.innerHTML = `<div class="game-box golf"><div class="golf-host"><div class="golf-podium" hidden></div></div><div class="game-side"></div></div>`;
     body.dataset.kind = 'golf'; body.dataset.sig = '';
   }
   const host = $('.golf-host', body);
@@ -3513,7 +3513,7 @@ function renderGolfTile(body, tb) {
         now: () => Date.now() + game.offset,
         nameOf: (u) => user(u).name, volume: gameVolume,
         onGone: (v) => { if (game.golf === v) { game.golf = null; game.golfHost = null; } },
-        onShot: (angle, power) => net.request('game:move', { roomId: engine.roomId, matchId: game.table?.matchId, move: { angle, power } }).then((r) => { if (!r?.ok) toast(r?.error || 'Não deu', true); }),
+        onShot: (angle, power, at) => net.request('game:move', { roomId: engine.roomId, matchId: game.table?.matchId, move: { angle, power, at } }).then((r) => { if (!r?.ok) toast(r?.error || 'Não deu', true); }),
       });
       if (game.table) game.golf.update(game.table, S.me.id);
     }).catch((e) => toast('O minigolfe não abriu: ' + e.message, true));
@@ -3534,8 +3534,21 @@ function renderGolfTile(body, tb) {
     status += ` · <span data-gshot></span>`;
   } else if (res) status = `<b class="gresult">${res.draw ? 'Empate' : res.winners.length ? `${esc(res.winners.map((w) => user(w).name).join(' e '))} venceu` : 'Sem resultado'}</b> · ${esc(howText(res.how))}${res.ranked ? '' : ' · não conta no ranking'}`;
   else status = tb.seats.length ? 'Os 9 buracos, até 4 jogadores. Acertou o buraco: pontos (6 na primeira, 1 a menos por tacada); não acertou em 6: zero. Mais pontos vence. Sozinho é treino.' : 'Esperando alguém sentar';
+  // End of the course: podium over the 3D view, and "Jogar de novo" for whoever wants another round.
+  const podium = $('.golf-podium', body);
+  const ready = tb.ready || [];
+  if (!playing && res && tb.lastState) {
+    const ls = tb.lastState, strokesOf = (b) => b.strokes.reduce((a, x) => a + (x || 0), 0);
+    const rank = ls.order.map((uid) => ({ uid, b: ls.balls[uid] })).sort((a, b) => (a.b.gone - b.b.gone) || points(b.b) - points(a.b) || strokesOf(a.b) - strokesOf(b.b));
+    const html = `<div class="podium-box"><div class="podium-title">Fim do percurso${res.ranked ? '' : ' · treino'}</div>
+      ${rank.map(({ uid, b }, i) => `<div class="podium-row ${i === 0 && !b.gone ? 'first' : ''} ${b.gone ? 'gone' : ''}"><span class="podium-pos">${b.gone ? '—' : ['🥇', '🥈', '🥉'][i] || i + 1}</span>${avatar(user(uid))}<span class="podium-name">${esc(user(uid).name)}</span><span class="podium-pts">${points(b)} pts</span><small class="muted">${strokesOf(b)} ${strokesOf(b) === 1 ? "tacada" : "tacadas"}</small></div>`).join('')}
+      <div class="podium-hint">${ready.length ? `Vão jogar de novo: <b>${ready.map((u) => esc(user(u).name)).join(', ')}</b>` : 'Quem topa outra rodada aperta "Jogar de novo"'}</div></div>`;
+    if (podium.dataset.sig !== html) { podium.innerHTML = html; podium.dataset.sig = html; }
+    podium.hidden = false;
+  } else podium.hidden = true;
   const btns = [];
-  if (me < 0 && !inQueue) btns.push(!playing && tb.seats.length < 4 ? ['gsit', 'Sentar', 'primary'] : ['gsit', 'Entrar na fila', 'primary']);
+  if (!playing && res) btns.push(['gready', ready.includes(S.me.id) ? 'Não vou jogar' : 'Jogar de novo', ready.includes(S.me.id) ? '' : 'primary']);
+  if (me < 0 && !inQueue && !(res && !playing)) btns.push(!playing && tb.seats.length < 4 ? ['gsit', 'Sentar', 'primary'] : ['gsit', 'Entrar na fila', 'primary']);
   if (inQueue) btns.push(['gstand', 'Sair da fila']);
   if (me >= 0 && !playing) btns.push(['gstand', 'Levantar']);
   if (!playing && tb.seats.length >= 1 && canManageGame(tb)) btns.push(['gstart', 'Começar', 'primary']);
@@ -3591,6 +3604,7 @@ function gameAction(act, e) {
     return mark('stage');
   }
   if (act === 'gsit') return req('game:sit');
+  if (act === 'gready') return req('game:ready');
   if (act === 'gstand') return req('game:stand');
   if (act === 'gstart') return req('game:start');
   if (act === 'gdraw') return req('game:draw');

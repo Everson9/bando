@@ -107,7 +107,7 @@ const BROWSER = {
 const MUSIC_QUEUE = 100;
 const WATCH_QUEUE = 30; // "Assistir junto" (plan youtube-junto.md): videos waiting in a room
 // Token cost of the events that write to storage (see the write brake in webSocketMessage).
-const WRITE_COST = { 'game:open': 2, 'game:sit': 1, 'game:stand': 1, 'game:start': 1, 'game:move': 1, 'game:resign': 1, 'game:draw': 1, 'game:wo': 1, 'game:close': 1, 'msg:send': 1, 'msg:edit': 1, 'msg:react': 1, 'guild:create': 5, 'channel:create': 2, 'channel:rename': 1 };
+const WRITE_COST = { 'game:ready': 1, 'game:open': 2, 'game:sit': 1, 'game:stand': 1, 'game:start': 1, 'game:move': 1, 'game:resign': 1, 'game:draw': 1, 'game:wo': 1, 'game:close': 1, 'msg:send': 1, 'msg:edit': 1, 'msg:react': 1, 'guild:create': 5, 'channel:create': 2, 'channel:rename': 1 };
 
 // YouTube sometimes answers a burst of requests with redirects that set a cookie and loop when the
 // cookie isn't sent back (Workers' fetch keeps no cookie jar): follow by hand, carrying cookies.

@@ -248,7 +248,7 @@ const until = async (fn, ms = 8000, step = 100) => { const t0 = Date.now(); whil
   r = await G(B, 'game:move', { matchId: m, move: { angle: 0, power: 7 } });
   ok(!r.ok && /inválida/.test(r.error), 'golfe: força fora da faixa, recusada', r.error);
   const { COURSES } = await import(pathToFileURL(path.join(root, 'app/renderer/games/golf-course.js')).href);
-  const { simulate } = await import(pathToFileURL(path.join(root, 'web/src/golf-sim.js')).href);
+  const { simulate } = await import(pathToFileURL(path.join(root, 'app/renderer/games/golf-sim.js')).href);
   let ace = null;
   for (let p = 0.3; p <= 0.9 && !ace; p += 0.01) if (simulate(COURSES[0].holes[0], COURSES[0].holes[0].tee, 0, p, 0).result === 'cup') ace = p;
   r = await G(B, 'game:move', { matchId: m, move: { angle: 0, power: ace } });
@@ -274,6 +274,23 @@ const until = async (fn, ms = 8000, step = 100) => { const t0 = Date.now(); whil
   rk = await rank('golf');
   ok(rk[A.me.id]?.w === 1 && rk[C.me.id]?.p === 1 && rk[B.me.id]?.p === 1, 'golfe: ranking soma os três (quem saiu conta partida)', JSON.stringify(rk));
   ok(T(A).seats.length === 3, 'golfe: depois da partida todo mundo que está na sala continua sentado', String(T(A).seats.length));
+  // Jogar de novo: só quem confirmou (e quem começa) fica pra próxima rodada.
+  r = await G(A, 'game:ready');
+  await until(() => T(A)?.ready?.includes(A.me.id));
+  ok(r.ok && T(A).ready.join() === A.me.id, 'golfe: Ana apertou "Jogar de novo"', JSON.stringify(T(A).ready));
+  r = await G(B, 'game:start');
+  await until(() => T(A)?.phase === 'playing');
+  ok(r.ok && T(A).seats.map((x) => x.userId).sort().join() === [A.me.id, B.me.id].sort().join() && T(A).state.order.length === 2, 'golfe: nova rodada só com quem confirmou (Ana) + quem começou (Beto); Caio fica de fora', JSON.stringify(T(A).seats.map((x) => x.userId)));
+  // A tacada vale da hora que soltou (até 1,5 s antes): o PC de quem taca já mostra ela saindo.
+  m = T(A).matchId;
+  const tturn = T(A).turn, TX = tturn === A.me.id ? A : B;
+  await wait(400);
+  const atMs = Date.now() - 300;
+  r = await G(TX, 'game:move', { matchId: m, move: { angle: 0, power: 0.3, at: atMs } });
+  await until(() => T(A)?.state?.shotSeq === 1);
+  ok(r.ok && Math.abs(T(A).state.shot.startMs - atMs) < 1500, 'golfe: a tacada começa na hora em que o mouse foi solto', String(T(A).state.shot.startMs - atMs));
+  await G(TX, 'game:resign');
+  await until(() => T(A)?.phase === 'open');
   // Sozinho: treino, não conta.
   await G(B, 'game:close');
   await until(() => !T(A));

@@ -2,8 +2,9 @@
 // the trajectories the server returns; the app has no physics. Loaded only when a golf table opens.
 // The player on turn aims by pulling back from the ball and letting go (slingshot): onShot(angle, power).
 import * as THREE from '../vendor/three.module.min.js';
-import { COURSES, heightAt, spinnerAngle, BALL_R, CUP_R, holePoints } from './golf-course.js';
+import { COURSES, heightAt, spinnerAngle, BALL_R, CUP_R, BOWL_R, holePoints } from './golf-course.js';
 import { sfx } from './sfx.js';
+import { simulate } from './golf-sim.js';
 const courseOf = (st) => COURSES[st?.course || 0] || COURSES[0];
 
 export const BALL_COLORS = ['#FFFFFF', '#FFD23F', '#5BC0EB', '#FF7AB6'];
@@ -80,10 +81,15 @@ export class GolfView {
     const key = shot && table.matchId + ':' + shot.seq;
     const newShot = shot && key !== this.lastSeq;
     if (newShot) {
-      const first = this.lastSeq == null;
       this.lastSeq = key;
-      if (this.now() < shot.startMs + (shot.traj.length / 30) * 1000 + 400) { this.anim = { ...shot, played: 0, sounded: false }; this.camYaw = 0; }
-      else if (first) { /* joined mid-match: no replay */ }
+      const mine = this.anim?.local && this.anim.uid === shot.uid && this.anim.hole === shot.hole;
+      const sameEnd = mine && String(this.anim.traj[this.anim.traj.length - 1]) === String(shot.traj[shot.traj.length - 1]) && Math.abs(this.anim.startMs - shot.startMs) < 5;
+      if (sameEnd) Object.assign(this.anim, { local: false, strokes: shot.strokes });
+      else if (this.now() < shot.startMs + (shot.traj.length / 30) * 1000 + 400) {
+        // Someone else's stroke, or mine came out different: the server's trajectory wins.
+        const keep = mine ? { played: this.anim.played, sounded: true } : { played: 0, sounded: false };
+        this.anim = { ...shot, ...keep }; this.camYaw = 0;
+      } else if (mine) this.anim = null;
     }
     // Turn notices, shown when the ball in flight has stopped (turnAt is in the future meanwhile).
     const turnKey = table.matchId + ':' + table.turn + ':' + (st.shotSeq || 0) + ':' + st.hole;
@@ -213,6 +219,11 @@ export class GolfView {
     const cy = heightAt(hole, hole.cup[0], hole.cup[1]) ?? 0;
     const cup = new THREE.Mesh(new THREE.CircleGeometry(CUP_R, 32), new THREE.MeshBasicMaterial({ color: C.cup }));
     cup.rotation.x = -Math.PI / 2; cup.position.set(hole.cup[0], cy + 0.004, hole.cup[1]);
+    for (const [r0, r1, o] of [[CUP_R + 0.035, 0.28, 0.22], [0.28, BOWL_R, 0.1]]) { // the funnel: darker towards the cup
+      const halo = new THREE.Mesh(new THREE.RingGeometry(r0, r1, 40), new THREE.MeshBasicMaterial({ color: '#0B3D16', transparent: true, opacity: o, depthWrite: false }));
+      halo.rotation.x = -Math.PI / 2; halo.position.set(hole.cup[0], cy + 0.004, hole.cup[1]);
+      this.course.add(halo);
+    }
     const rim = new THREE.Mesh(new THREE.RingGeometry(CUP_R, CUP_R + 0.035, 32), new THREE.MeshBasicMaterial({ color: '#F4F5F7' }));
     rim.rotation.x = -Math.PI / 2; rim.position.set(hole.cup[0], cy + 0.005, hole.cup[1]);
     this.course.add(rim);
@@ -309,7 +320,7 @@ export class GolfView {
       if (!this.aim) return;
       const { angle, power } = this.aim;
       this.aim = null; this.arrow.visible = false; this.dirty = true;
-      if (power >= 0.05 && this.#myTurn()) this.onShot(angle, power);
+      if (power >= 0.05 && this.#myTurn()) this.#shoot(angle, power);
     };
     el.addEventListener('pointerup', release);
     // Let go anywhere (outside the course, over the controls): the window hears it too.
@@ -318,6 +329,16 @@ export class GolfView {
     el.addEventListener('click', (e) => e.stopPropagation()); // a click on the course never toggles the tile focus
     // Mouse wheel: turn the camera around the ball (to look past a wall or around a bend).
     el.addEventListener('wheel', (e) => { e.preventDefault(); if (this.aim) return; this.camYaw += Math.max(-0.12, Math.min(0.12, e.deltaY * 0.0015)); this.dirty = true; }, { passive: false }); // gentle: a touchpad sends many small steps
+  }
+  // My stroke leaves now: the same physics as the server, from the moment the mouse was let go.
+  #shoot(angle, power) {
+    const st = this.#state(), ball = st?.balls[this.me];
+    if (!ball) return;
+    const at = Math.round(this.now());
+    const r = simulate(courseOf(st).holes[st.hole], ball.pos, angle, power, at);
+    this.anim = { uid: this.me, hole: st.hole, traj: r.traj, events: r.events, startMs: at, strokes: (ball.strokes[st.hole] || 0) + 1, result: r.result, played: 0, sounded: false, local: true };
+    this.camYaw = 0; this.dirty = true;
+    this.onShot(angle, power, at);
   }
   #aimAt(e) {
     const st = this.#state(), ball = st?.balls[this.me];

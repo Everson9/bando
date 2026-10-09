@@ -7,7 +7,7 @@ import * as Damas from '../../app/renderer/games/damas.js';
 import { DurableObject } from 'cloudflare:workers';
 import { COURSES, MAX_STROKES, holePoints } from '../../app/renderer/games/golf-course.js';
 const courseOf = (st) => COURSES[st.course || 0] || COURSES[0];
-import { simulate } from './golf-sim.js';
+import { simulate } from '../../app/renderer/games/golf-sim.js';
 
 // 0.2.38: golf scores by points over the whole course; a 0.2.37 app would show the old strokes card.
 export const GAMES_MIN_VER = '0.2.38';
@@ -210,7 +210,7 @@ export const gameMethods = {
         seats[i] = { userId: nxt, sid: sock.socketId };
       }
       if (t.game === 'golf') t.course = ((t.course || 0) + 1) % COURSES.length;
-      Object.assign(t, { phase: 'open', seats, lastState: t.state, state: null, turn: null, clocks: null, turnAt: null, drawOffer: null, away: {}, moveAt: Date.now() });
+      Object.assign(t, { phase: 'open', seats, ready: [], lastState: t.state, state: null, turn: null, clocks: null, turnAt: null, drawOffer: null, away: {}, moveAt: Date.now() });
       t.rev = (t.rev || 0) + 1;
       this.sql.exec('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', 'game:' + roomId, JSON.stringify(t));
     });
@@ -295,15 +295,18 @@ export const gameMethods = {
     const angle = +d.move?.angle, power = +d.move?.power;
     if (!Number.isFinite(angle) || !Number.isFinite(power) || power < 0 || power > 1 || Math.abs(angle) > 100) return { ok: false, error: 'Tacada inválida' };
     const st = t.state, ball = st.balls[me.id];
-    const seq = st.shotSeq + 1, startMs = Date.now() + 300;
+    // The stroke starts when the mouse was let go (the shooter's PC already plays it from there):
+    // their server-clock time, at most 1.5 s back (a later or older one is clamped).
+    const now = Date.now(), at = +d.move?.at;
+    const seq = st.shotSeq + 1, startMs = Number.isFinite(at) ? Math.round(Math.min(now, Math.max(now - 1500, at))) : now;
     const req = { course: st.course || 0, hole: st.hole, from: ball.pos, angle, power, startMs, matchId: t.matchId, shotSeq: seq };
     let r;
     if (this.env?.GOLF) {
       const stub = this.env.GOLF.get(this.env.GOLF.idFromName(roomId));
       r = await (await stub.fetch('https://golf/sim', { method: 'POST', body: JSON.stringify(req) })).json();
     } else r = simulate(courseOf(st).holes[st.hole], ball.pos, angle, power, startMs);
-    const now = this.gameGet(roomId);
-    if (!now || now.matchId !== req.matchId || now.state?.shotSeq !== st.shotSeq || (r.matchId && r.shotSeq !== seq)) return { ok: false, error: 'Partida já acabou' };
+    const cur = this.gameGet(roomId);
+    if (!cur || cur.matchId !== req.matchId || cur.state?.shotSeq !== st.shotSeq || (r.matchId && r.shotSeq !== seq)) return { ok: false, error: 'Partida já acabou' };
     if (r.ms != null) { this.golfMs = Math.max(this.golfMs || 0, r.ms); }
     golfStroke(st, me.id, r.result === 'out' ? 2 : 1); // out of bounds: the stroke + one of penalty, ball back
     if (r.result === 'cup') { ball.done = true; (ball.holed ||= [])[st.hole] = true; }
@@ -311,7 +314,7 @@ export const gameMethods = {
     st.shotSeq = seq;
     st.shot = { uid: me.id, hole: st.hole, traj: r.traj, events: r.events || [], startMs, result: r.result, seq, strokes: ball.strokes[st.hole] };
     const playMs = (r.traj.length / 30) * 1000 + 700;
-    this.golfAfter(roomId, t, me.id, playMs + 300);
+    this.golfAfter(roomId, t, me.id, Math.max(300, startMs + playMs + 300 - Date.now())); // next turn when the ball has stopped
     return { ok: true, result: r.result };
   },
   // Back in the room (or the same account on a new PC): the seat follows the new socket.
@@ -377,6 +380,25 @@ export function gameHandlers(H) {
         return { ok: true };
       });
     }),
+    // "Jogar de novo" after a golf round: sit (if there's room) and mark me in; again = out.
+    'game:ready': H(function ({ att, me, d }) {
+      return locked(this, att, d, (t) => {
+        if (!t || t.phase !== 'open' || t.game !== 'golf') return { ok: false, error: 'Não tem rodada pra confirmar' };
+        t.ready ||= [];
+        if (t.ready.includes(me.id)) t.ready = t.ready.filter((u) => u !== me.id);
+        else {
+          if (!t.seats.some((s) => s.userId === me.id)) {
+            if (t.seats.length >= GAMES.golf.seats) return { ok: false, error: 'Mesa cheia' };
+            t.seats.push({ userId: me.id, sid: att.sid });
+            t.queue = t.queue.filter((q) => q !== me.id);
+          }
+          t.ready.push(me.id);
+        }
+        t.moveAt = Date.now();
+        this.gameSet(d.roomId, t);
+        return { ok: true };
+      });
+    }),
     'game:stand': H(function ({ att, me, d }) {
       return locked(this, att, d, (t) => {
         if (!t) return { ok: true };
@@ -392,6 +414,8 @@ export function gameHandlers(H) {
       return locked(this, att, d, (t) => {
         if (!t || t.phase !== 'open') return { ok: false, error: 'Não tem mesa esperando' };
         if (t.by !== me.id && !isMod(this, me, d.roomId)) return { ok: false, error: 'Só quem abriu a mesa começa' };
+        // Golf after a round: only who said "Jogar de novo" (and whoever starts it) keeps the seat.
+        if (t.game === 'golf' && t.result && t.ready?.length) t.seats = t.seats.filter((s) => s.userId === me.id || t.ready.includes(s.userId));
         if (t.seats.length < GAMES[t.game].min) return { ok: false, error: 'Falta gente na mesa' };
         // Everyone seated must be in the call right now (a seat kept by a fall would hand out a win).
         const here = new Set(this.voiceList(d.roomId).map((p) => p.socketId));

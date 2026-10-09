@@ -12,8 +12,8 @@ const rng = (seed) => () => { seed |= 0; seed = (seed + 0x6d2b79f5) | 0; let t =
 
 (async () => {
   const root = path.join(__dirname, '..');
-  const { COURSE, heightAt, CUP_R } = await import(pathToFileURL(path.join(root, 'app/renderer/games/golf-course.js')).href);
-  const { simulate } = await import(pathToFileURL(path.join(root, 'web/src/golf-sim.js')).href);
+  const { COURSE, heightAt, CUP_R, BOWL_R } = await import(pathToFileURL(path.join(root, 'app/renderer/games/golf-course.js')).href);
+  const { simulate } = await import(pathToFileURL(path.join(root, 'app/renderer/games/golf-sim.js')).href);
   const dist = (h, p) => Math.hypot(p[0] - h.cup[0], p[1] - h.cup[1]);
   let worstMs = 0, worstBytes = 0;
   for (const [i, hole] of COURSE.holes.entries()) {
@@ -57,6 +57,12 @@ const rng = (seed) => () => { seed |= 0; seed = (seed + 0x6d2b79f5) | 0; let t =
   const cupH = { floor: [{ r: [-3, -1, 3, 20], h: 0 }], walls: [], bumpers: [], spinners: [], cup: [0, 3] };
   ok(simulate(cupH, [0, 0], 0, 0.46, 0).result === 'cup', 'bola devagar na direção do buraco: cai');
   ok(simulate(cupH, [0, 0], 0, 1, 0).result !== 'cup', 'bola rápida demais: passa por cima do buraco');
+  const fast = simulate(cupH, [0, 0], 0, 0.62, 0);
+  ok(fast.result !== 'cup' && fast.events.some((e) => e.k === 'rim'), 'rápida demais: bate na borda (som) e não cai', JSON.stringify(fast.events.map((e) => e.k)));
+  const slow2 = simulate(cupH, [0, 0], 0.03, 0.43, 0);
+  ok(slow2.result === 'cup', 'devagar e meio torta: a rampinha puxa pro buraco');
+  const drop = simulate(cupH, [0, 0], 0, 0.46, 0);
+  ok(drop.traj.length > 9 && drop.traj[drop.traj.length - 1][1] < drop.traj[drop.traj.length - 10][1], 'caiu: a trajetória termina com a bola descendo no buraco');
   const spin = { floor: [{ r: [-3, -3, 3, 8], h: 0 }], walls: [], bumpers: [], spinners: [{ c: [0, 3], len: 1.5, w: 2 }], cup: [100, 100] };
   let deflected = 0;
   for (let t = 0; t < 20; t++) { const r2 = simulate(spin, [0.9, 0], 0, 0.6, t * 157); if (Math.abs(r2.end[0] - 0.9) > 0.05 || r2.end[1] < 3) deflected++; }
@@ -66,19 +72,28 @@ const rng = (seed) => () => { seed |= 0; seed = (seed + 0x6d2b79f5) | 0; let t =
   const segDist = (px, pz, w) => { const dx = w[2] - w[0], dz = w[3] - w[1], L = dx * dx + dz * dz || 1e-9; let t = ((px - w[0]) * dx + (pz - w[1]) * dz) / L; t = Math.max(0, Math.min(1, t)); return Math.hypot(px - (w[0] + dx * t), pz - (w[1] + dz * t)); };
   const flatAround = (h, c, r) => { const y = heightAt(h, c[0], c[1]); for (let a = 0; a < 16; a++) { const y2 = heightAt(h, c[0] + Math.cos(a) * r, c[1] + Math.sin(a) * r); if (y2 != null && Math.abs(y2 - y) > 0.01) return false; } return y != null; };
   const bad = [];
+  // Room for the ball (14 cm) to get through with margin: 45 cm between any two things.
+  const GAP = 0.45;
   for (const [i, h] of COURSE.holes.entries()) {
+    const wd = (c) => Math.min(...h.walls.map((w) => segDist(c[0], c[1], w)));
     for (const s of h.spinners) {
       if (!flatAround(h, s.c, s.len)) bad.push(`buraco ${i + 1}: moinho em chão inclinado`);
-      const near = Math.min(...h.walls.map((w) => segDist(s.c[0], s.c[1], w)));
-      if (near < s.len + 0.12) bad.push(`buraco ${i + 1}: pá do moinho encosta na parede (${near.toFixed(2)} < ${s.len})`);
-      for (const o of h.spinners) if (o !== s && Math.hypot(o.c[0] - s.c[0], o.c[1] - s.c[1]) < o.len + s.len + 0.1) bad.push(`buraco ${i + 1}: dois moinhos se cruzam`);
-      for (const b of h.bumpers) if (Math.hypot(b.c[0] - s.c[0], b.c[1] - s.c[1]) < b.r + s.len + 0.1) bad.push(`buraco ${i + 1}: moinho bate num pino`);
+      if (wd(s.c) < s.len + GAP) bad.push(`buraco ${i + 1}: pá do moinho a ${(wd(s.c) - s.len).toFixed(2)} m da parede`);
+      for (const o of h.spinners) if (o !== s && Math.hypot(o.c[0] - s.c[0], o.c[1] - s.c[1]) < o.len + s.len + GAP) bad.push(`buraco ${i + 1}: moinhos colados`);
+      for (const b of h.bumpers) if (Math.hypot(b.c[0] - s.c[0], b.c[1] - s.c[1]) < b.r + s.len + GAP) bad.push(`buraco ${i + 1}: moinho colado num pino`);
+      if (Math.hypot(h.cup[0] - s.c[0], h.cup[1] - s.c[1]) < s.len + BOWL_R) bad.push(`buraco ${i + 1}: moinho em cima do buraco`);
     }
-    for (const b of h.bumpers) if (!flatAround(h, b.c, b.r)) bad.push(`buraco ${i + 1}: pino em chão inclinado`);
+    for (const b of h.bumpers) {
+      if (!flatAround(h, b.c, b.r)) bad.push(`buraco ${i + 1}: pino em chão inclinado`);
+      if (wd(b.c) < b.r + GAP) bad.push(`buraco ${i + 1}: pino colado na parede (${(wd(b.c) - b.r).toFixed(2)} m)`);
+      for (const o of h.bumpers) if (o !== b && Math.hypot(o.c[0] - b.c[0], o.c[1] - b.c[1]) < o.r + b.r + GAP) bad.push(`buraco ${i + 1}: pinos colados`);
+      if (Math.hypot(h.cup[0] - b.c[0], h.cup[1] - b.c[1]) < b.r + BOWL_R) bad.push(`buraco ${i + 1}: pino em cima da rampinha do buraco`);
+    }
     for (const p of [h.tee, h.cup]) if (heightAt(h, p[0], p[1]) == null) bad.push(`buraco ${i + 1}: saída/buraco fora da pista`);
-    if (Math.min(...h.walls.map((w) => segDist(h.cup[0], h.cup[1], w))) < CUP_R + 0.1) bad.push(`buraco ${i + 1}: buraco colado na parede`);
+    if (wd(h.cup) < BOWL_R) bad.push(`buraco ${i + 1}: buraco colado na parede (${wd(h.cup).toFixed(2)} m)`);
+    if (wd(h.tee) < 0.3) bad.push(`buraco ${i + 1}: saída colada na parede`);
   }
-  ok(!bad.length, 'pistas: nenhum moinho em rampa ou encostando em parede/pino/outro moinho', bad.join('; '));
+  ok(!bad.length, 'pistas: tudo com folga (45 cm) pra bola passar, nada em rampa, buraco livre', bad.join('; '));
 
   const R = rng(42);
   let out = 0, outside = 0;

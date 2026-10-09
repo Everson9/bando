@@ -1,12 +1,16 @@
-// Minigolf physics (plan .specs/planos/joguinhos.md). Runs only on the server (the GolfSim Durable
-// Object); every PC animates the trajectory it returns, so nothing has to agree bit for bit.
-// The ball rolls on the course surface (2.5D: x/z motion, y from heightAt): gravity along the slope,
-// rolling friction, bounces off walls, posts and the turning windmill blades. Fixed step 1/120 s,
-// at most 15 s simulated.
-import { heightAt, spinnerAngle, BALL_R, CUP_R, MAX_SPEED } from '../../app/renderer/games/golf-course.js';
+// Minigolf physics (plan .specs/planos/joguinhos.md), shared: the server (GolfSim Durable Object)
+// has the final word, and the shooter's PC runs the same code the moment the mouse is let go so the
+// ball leaves at once (owner, 08/10: the wait for the server spoiled the windmill timing). If the two
+// ever differ, the server's trajectory replaces the local one.
+// The ball rolls on the course surface (2.5D: x/z motion, y from heightAt): gravity along the slope
+// (the cup sits in a small funnel), rolling friction, bounces off walls, posts and the turning windmill
+// blades, and a fast ball over the cup hits the rim and spins out. Fixed step 1/120 s, 15 s at most.
+import { heightAt, spinnerAngle, BALL_R, CUP_R, MAX_SPEED } from './golf-course.js';
 
 const DT = 1 / 120, MAX_STEPS = 120 * 15, SAMPLE = 4; // 30 Hz samples
-const G = 9.8, ROLL = 1.1, WALL_E = 0.7, POST_E = 0.85, CUP_CATCH = 2.2;
+const G = 9.8, ROLL = 1.1, WALL_E = 0.7, POST_E = 0.85;
+// Drops in when slower than this; a ball off-centre needs to be slower (it only clips the cup).
+const catchSpeed = (off) => 1.9 * (1 - 0.5 * Math.min(1, off / CUP_R));
 
 // Pushes the ball out of a segment and reflects its velocity (moving segment: relative velocity).
 function hitSegment(b, ax, az, bx, bz, e, svx = 0, svz = 0) {
@@ -42,12 +46,12 @@ function slope(hole, x, z) {
 
 // One stroke. from = [x, z]; angle in radians (0 = +z, growing towards +x); power 0..1;
 // startMs = server time the stroke starts (windmill phase). Returns the trajectory as 30 Hz
-// [x, y, z] in millimetres, where the ball ended, and whether it fell in the cup or out of bounds.
+// [x, y, z] in millimetres, sound cues, where the ball ended, and cup / out / stop.
 export function simulate(hole, from, angle, power, startMs) {
   const sp = Math.max(0.05, Math.min(1, +power || 0)) * MAX_SPEED; // distance grows with power squared: soft strokes are short
   const b = { x: from[0], z: from[1], vx: Math.sin(angle) * sp, vz: Math.cos(angle) * sp };
   const traj = [], hits = [], events = [];
-  // Sound cues for the app: { f: trajectory frame, k: wall | post | spin | cup, v: impact m/s }.
+  // Sound cues for the app: { f: trajectory frame, k: wall | post | spin | rim | cup, v: impact m/s }.
   const last = {};
   const hit = (k, v, step) => {
     if (!v) return;
@@ -57,7 +61,7 @@ export function simulate(hole, from, angle, power, startMs) {
   const mm = (v) => Math.round(v * 1000);
   const push = () => traj.push([mm(b.x), mm((heightAt(hole, b.x, b.z) ?? 0) + BALL_R), mm(b.z)]);
   push();
-  let result = 'stop', still = 0, step = 0;
+  let result = 'stop', still = 0, step = 0, overCup = false;
   for (; step < MAX_STEPS; step++) {
     const [gx, gz] = slope(hole, b.x, b.z);
     b.vx -= G * gx * DT; b.vz -= G * gz * DT;
@@ -78,14 +82,35 @@ export function simulate(hole, from, angle, power, startMs) {
       }
     }
     if (heightAt(hole, b.x, b.z) == null) { result = 'out'; break; }
-    const cx = b.x - hole.cup[0], cz = b.z - hole.cup[1], speed = Math.sqrt(b.vx * b.vx + b.vz * b.vz);
-    if (cx * cx + cz * cz < CUP_R * CUP_R && speed < CUP_CATCH) { b.x = hole.cup[0]; b.z = hole.cup[1]; result = 'cup'; break; }
+    const cx = b.x - hole.cup[0], cz = b.z - hole.cup[1], off = Math.sqrt(cx * cx + cz * cz), speed = Math.sqrt(b.vx * b.vx + b.vz * b.vz);
+    if (off < CUP_R) {
+      if (speed < catchSpeed(off)) { result = 'cup'; break; }
+      // Too fast: it clips the rim once per pass, loses a third of its speed and is turned aside
+      // (more the further from the centre it crossed).
+      if (!overCup) {
+        overCup = true;
+        const side = Math.sign(cx * b.vz - cz * b.vx) || 1, turn = side * 0.15 + side * 0.55 * (off / CUP_R);
+        const c = Math.cos(turn), s = Math.sin(turn);
+        [b.vx, b.vz] = [(b.vx * c - b.vz * s) * 0.66, (b.vx * s + b.vz * c) * 0.66];
+        hit('rim', speed, step);
+      }
+    } else overCup = false;
     // Stopped: slow, and the slope can't get it going again.
     const [sx, sz] = slope(hole, b.x, b.z);
     if (speed < 0.04 && Math.sqrt(sx * sx + sz * sz) * G < ROLL) { if (++still > 6) break; } else still = 0;
     if (step % SAMPLE === 0) push();
   }
   push();
-  if (result === 'cup') { traj[traj.length - 1][1] = mm((heightAt(hole, b.x, b.z) ?? 0) - BALL_R); events.push({ f: traj.length - 1, k: 'cup', v: 1 }); }
+  if (result === 'cup') {
+    // The drop: a quick spiral from where it went in to the centre, sinking below the green.
+    const sx = b.x, sz = b.z, top = heightAt(hole, hole.cup[0], hole.cup[1]) ?? 0, a0 = Math.atan2(sz - hole.cup[1], sx - hole.cup[0]);
+    const r0 = Math.hypot(sx - hole.cup[0], sz - hole.cup[1]);
+    events.push({ f: traj.length, k: 'cup', v: 1 });
+    for (let k = 1; k <= 9; k++) {
+      const t = k / 9, a = a0 + t * 2.4, r = r0 * (1 - t);
+      traj.push([mm(hole.cup[0] + Math.cos(a) * r), mm(top + BALL_R - t * t * (BALL_R * 2.6)), mm(hole.cup[1] + Math.sin(a) * r)]);
+    }
+    b.x = hole.cup[0]; b.z = hole.cup[1];
+  }
   return { traj, events, end: [b.x, b.z], result, hits: hits.length, steps: step };
 }

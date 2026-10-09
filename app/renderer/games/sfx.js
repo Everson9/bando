@@ -29,6 +29,7 @@ function noise(dur, { gain = 0.2, freq = 1200, q = 1, at = 0 } = {}, vol) {
 
 const SOUNDS = {
   stroke: (v, s) => { noise(0.06, { gain: 0.5 * s, freq: 2600, q: 2 }, v); tone(520, 0.08, { type: 'triangle', gain: 0.15 * s, slide: 0.6 }, v); },
+  rim: (v, s) => { tone(1250, 0.07, { type: 'triangle', gain: 0.16 * s, slide: 0.8 }, v); noise(0.04, { gain: 0.2 * s, freq: 3200, q: 4 }, v); },
   wall: (v, s) => { noise(0.08, { gain: 0.35 * s, freq: 500, q: 1.5 }, v); tone(180, 0.09, { type: 'triangle', gain: 0.12 * s, slide: 0.7 }, v); },
   post: (v, s) => tone(420, 0.25, { type: 'sine', gain: 0.18 * s, slide: 1.6 }, v),
   spin: (v, s) => { noise(0.1, { gain: 0.3 * s, freq: 900, q: 3 }, v); tone(260, 0.12, { type: 'square', gain: 0.05 * s, slide: 0.8 }, v); },
