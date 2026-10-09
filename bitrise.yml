@@ -1,0 +1,28 @@
+# Mac installer on Bitrise: the same build as codemagic.yaml, a second free macOS queue (09/10: the
+# Codemagic free queue sat for hours). No trigger_map: nothing runs on push; builds are started through
+# the API (scripts/.bitrise-token) on a release tag. The .dmg comes out as an artifact and goes to the
+# bucket with `node scripts/publicar.js --only=mac --version=X`. Bitrise keeps its own copy of this
+# file (sent through the API); this one is the reference.
+format_version: '13'
+default_step_lib_source: https://github.com/bitrise-io/bitrise-steplib.git
+project_type: other
+meta:
+  bitrise.io:
+    stack: osx-xcode-latest-stable
+workflows:
+  mac:
+    steps:
+    - activate-ssh-key@4:
+        run_if: '{{getenv "SSH_RSA_PRIVATE_KEY" | ne ""}}'
+    - git-clone@8: {}
+    - script@1:
+        title: Build Mac
+        inputs:
+        - content: |-
+            set -ex
+            export CSC_IDENTITY_AUTO_DISCOVERY=false
+            node --version
+            npm ci
+            npx electron-builder --mac dmg --universal --publish never
+            cp dist/Bando-Mac.dmg "$BITRISE_DEPLOY_DIR/"
+    - deploy-to-bitrise-io@2: {}

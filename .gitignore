@@ -15,3 +15,4 @@ scripts/.codemagic-token
 .claude/worktrees/
 .claude/codex-review/
 scripts/.circleci-token
+scripts/.bitrise-token

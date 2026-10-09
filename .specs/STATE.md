@@ -1,5 +1,9 @@
 # STATE
 
+## 0.2.45 PUBLICADA (09/10 ~19h15): Windows + Mac (só app; servidor = 0.2.44)
+- 784b93f: "demônios invisíveis" = blocos deslizantes do mundo de fogo nasciam na origem e caíam no grupo do mundo verde (invisíveis no fogo). Posicionados na criação; test/golf-mundos.js confere cada peça móvel no mundo certo. Codex revisou (nada).
+- **Mac agora sai pelo Bitrise** (fila grátis do Codemagic travou horas em 09/10; Bitrise começou em segundos): `node scripts/mac-bitrise.js <versão>` dispara o workflow 'mac' na tag, espera, baixa e publica. Token em scripts/.bitrise-token (gitignored, token de workspace 'Claudio'); chave SSH só-leitura "Bitrise (read-only)" no repo; config em bitrise.yml (enviar com --sync-config se mudar). Codemagic fica de reserva. CircleCI descartado.
+
 ## 0.2.44 PUBLICADA (09/10 ~18h): servidor + Windows; Mac via Codemagic (fila do plano grátis estava travada à tarde)
 - 065379e: confirmação (ex.: sair) aparece em tela cheia.
 - ad8bca6: Mundo Invertido v2 — mundos a 60 m (só o da câmera é desenhado, céu/névoa próprios, clarão ao atravessar), portais de ida e volta em todo buraco (roxo leva pro fogo, ciano volta), demônios que andam e rebatem a bola, sons de portal/lava/impulso/bola/demônio (antes não existiam). Jogos exigem 0.2.44. Fotos: Desktop/fotos-joguinhos/mundo-invertido-v2.
