@@ -1,12 +1,14 @@
 # STATE
 
-## A LANÇAR (acumulando, dono pediu juntar — 09/10 ~12:30): commitado, NÃO publicado
-- Golfe: buraco voltou (estava 3 cm debaixo da grama, só o mastro aparecia), gramado afunda de verdade no funil (grade fina perto do buraco) + sombra; buraco mais generoso (cai com a borda da bola em cima, até 2,8 m/s no centro); funil 4,5 cm; sons não repetem em loop (intervalo mínimo por som, aviso de fim 1x por sessão).
-- **Muda a física do servidor também** (golf-sim/golf-course são compartilhados): lançar servidor + app juntos, senão a previsão local diverge.
-- Testes: golf-sim (teste novo "bola devagar cai"), jogos.js, sim-jogos (checa que a vista 3D não é recriada no fim).
-- Próximo: dono traz mais retorno -> juntar -> 0.2.43 (servidor + win + mac Codemagic) com call vazia.
-- Retorno ainda esperado da 0.2.42: joguinhos no geral e o microfone novo (corte por voz), inclusive se o mic volta sozinho ao desconectar/reconectar.
-- **Voz (sessão paralela, 09/10 tarde), também na fila da 0.2.43:**
+## 0.2.43 PUBLICADA (09/10 ~16:35): servidor + Windows; Mac via Codemagic (ver linha abaixo). Tag v0.2.43 = 6c02966
+- Golfe: buraco voltou (gramado afunda no funil + sombra), buraco mais generoso, sons sem loop.
+- Golfe mapa 2 "Mundo Invertido" (6 buracos: portais, rio de lava, impulso, blocos que se mexem, chão de fogo, céu vermelho). Escolha de mapa ao abrir a mesa.
+- Golfe: as bolas de todo mundo ficam no mapa e batem umas nas outras (servidor simula tudo; bola empurrada pro buraco conta).
+- Sinuca nova, 3 modos (Bola 8, Sinuquinha, Mata-mata até 5), 3D com taco que puxa e bate, bola na mão, 45 s por tacada, ranking "Sinuca". Plano: .specs/planos/sinuca.md.
+- Sons que tocavam do nada: (1) jogos tocavam de novo ao receber o estado da mesa (entrar/sair da call, reconexão) -> só toca evento fresco; (2) "entrou/saiu da call" comparava socket, reconexão trocava o socket -> compara pessoa e o "saiu" espera 4 s (c26c027, 6c02966, Codex revisou).
+- Jogos exigem app 0.2.43 (GAMES_MIN_VER).
+- Próximo: dono e amigos testam sinuca, mapa novo e se os sons pararam; conferir o concealPct do WDOBLIZ no relatório.
+- **Voz (sessão paralela, 09/10 tarde), também nesta 0.2.43:**
   - Diagnóstico da call com WDOBLIZ (relatórios 15:22-15:37): estava no "Leve" (leak 34-65%, AGC subindo o vento até -7 dBFS com o mic largado) e com upload perdendo ~4% em rajada (até 29% da voz inventada com 3% de perda; buffer travado no teto de 150 ms; rota trocando entre relay e direto).
   - Em 8c493e1 (commitado pela outra sessão): "Leve" removido (quem estava nele migra pra 'ai'), toggle chamado "Supressão de ruído", buffer adaptativo até 250 ms, cache do soundboard limitado a 16 sons (falha não fica cacheada).
   - 7941a6c + c41b13e: RED no mic da conexão direta (SFU fora) e toast "Sua internet tá perdendo pacotes" (>5% em 20 s, 1x/10 min). test/voz-red.js 11/11. Revisado pelo Codex (2 bugs no aviso, corrigidos). Plano: .specs/planos/voz-rede-ruim.md.
