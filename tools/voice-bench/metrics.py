@@ -32,7 +32,8 @@ def sisdr(est, ref):
 
 def job(args):
     cfg, n = args
-    from pesq import pesq
+    try: from pesq import pesq  # needs a C compiler on Windows; without it PESQ is NaN, the rest still runs
+    except ImportError: pesq = None
     from pystoi import stoi
     ci = n.split('_')[0]
     c = sf.read(f'{W}/clean/{ci}.wav')[0]
@@ -72,7 +73,7 @@ def job(args):
         out['speech_frac'] = float(act.mean())
     yn = np.clip(y / max(1.0, np.abs(y).max()), -1, 1)
     c16 = resample_poly(c, 1, 3); y16 = resample_poly(yn, 1, 3)
-    try: out['pesq'] = pesq(16000, c16, y16, 'wb')
+    try: out['pesq'] = pesq(16000, c16, y16, 'wb') if pesq else float('nan')
     except Exception as e: out['pesq'] = float('nan')
     out['stoi'] = stoi(c16, y16, 16000, extended=False)
     try:

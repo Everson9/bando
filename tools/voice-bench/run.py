@@ -9,7 +9,7 @@ import glob, json, os, shutil, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 
 W = 'work'
-WRTC_BIN = 'wrtc/target/release/wrtcns'
+WRTC_BIN = os.path.abspath('wrtc/target/release/wrtcns' + ('.exe' if os.name == 'nt' else ''))  # also runs on a Windows PC
 # name: (webrtc opts or None, worklet stages or None, description)
 CONFIGS = {
     'noisy':          (None, None, 'unprocessed mic signal (reference)'),
@@ -49,6 +49,15 @@ CONFIGS = {
     'prod_0233_soft20': ('hpf', 'dfn3_lim24,bagc,sgr_-50_-56_250_-20', '0.2.33 with a soft gate (hold 250 ms, floor -20 dB)'),
     'prod_0233_soft30': ('hpf', 'dfn3_lim24,bagc,sgr_-50_-56_250_-30', '0.2.33 with a soft gate (hold 250 ms, floor -30 dB)'),
     'prod_0233_nogate': ('hpf', 'dfn3_lim24,bagc', '0.2.33 with no gate (DFN + AGC only)'),
+    # 09/10: background leak ON TOP of today's engine (0.2.25 chain, Chrome AGC stays on).
+    'cur_sgr20':      ('hpf,agc', 'rnnoise,sgr_-50_-56_250_-20', 'TODAY with a soft gate (same -50/-56, hold 250 ms, floor -20 dB)'),
+    'cur_sgr30':      ('hpf,agc', 'rnnoise,sgr_-50_-56_250_-30', 'TODAY with a soft gate, floor -30 dB'),
+    'cur_sgr40':      ('hpf,agc', 'rnnoise,sgr_-50_-56_250_-40', 'TODAY with a soft gate, floor -40 dB'),
+    'cur_g45':        ('hpf,agc', 'rnnoise,sgr_-45_-51_220_-80', 'TODAY, gate at -45/-51 (near-hard)'),
+    'cur_vadgate':    ('hpf,agc', 'rnnoise_vad,sgv_0.5_0.2_300_-30', 'TODAY, gate keyed by RNNoise voice probability, floor -30 dB'),
+    'cur_vadgate20':  ('hpf,agc', 'rnnoise_vad,sgv_0.5_0.2_300_-20', 'TODAY, VAD-keyed gate, floor -20 dB'),
+    'cur_hpf90':      ('hpf,agc', 'hpf,rnnoise,hardgate', 'TODAY + extra 90 Hz high-pass before RNNoise'),
+    'cur_nsmod':      ('hpf,agc,ns=moderate', 'rnnoise,hardgate', 'TODAY + Chrome NS moderate before RNNoise'),
     # diagnostics: is the WebRTC APM path itself transparent?
     'apm_none':       ('none', None, 'DIAG: WebRTC APM with every block off'),
     'apm_hpf':        ('hpf', None, 'DIAG: WebRTC APM high-pass only'),
