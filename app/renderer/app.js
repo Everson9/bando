@@ -2655,6 +2655,7 @@ const tileEls = new Map(); // key -> element (reused so <video> doesn't flicker)
 function disposeStageTiles() {
   for (const el of tileEls.values()) { for (const v of el.querySelectorAll('video')) v.srcObject = null; el.remove(); }
   tileEls.clear();
+  golfDrop(); // the 3D view (WebGL context, frame loop) goes with its tile
 }
 function stageTiles() {
   const roomId = engine.roomId;
@@ -3486,6 +3487,7 @@ function renderGolfTile(body, tb) {
       if (game.golfHost !== host || !host.isConnected) return;
       game.golf = new GolfView(host, {
         now: () => Date.now() + game.offset,
+        onGone: (v) => { if (game.golf === v) { game.golf = null; game.golfHost = null; } },
         onShot: (angle, power) => net.request('game:move', { roomId: engine.roomId, matchId: game.table?.matchId, move: { angle, power } }).then((r) => { if (!r?.ok) toast(r?.error || 'Não deu', true); }),
       });
       if (game.table) game.golf.update(game.table, S.me.id);

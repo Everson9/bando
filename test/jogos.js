@@ -218,6 +218,22 @@ const until = async (fn, ms = 8000, step = 100) => { const t0 = Date.now(); whil
   rk = await rank('damas');
   ok(!Object.keys(rk).length, 'mesa fechada no meio: ninguém pontua');
 
+  // ---- Codex: quem caiu com a mesa aberta não pode ser "derrotado" por quem fica ----
+  await G(B, 'game:open', { game: 'chess', clock: 180 });
+  await G(C, 'game:sit');
+  await until(() => T(A)?.seats?.length === 2);
+  C.net.close();
+  await wait(800);
+  r = await G(B, 'game:start');
+  ok(!r.ok && /não está na call/.test(r.error), 'começar com alguém sentado que caiu: recusado', r.error);
+  await relogin(C);
+  await C.net.request('voice:join', { roomId: r1, state: { muted: true } });
+  await wait(500);
+  r = await G(B, 'game:start');
+  ok(r.ok, 'Caio voltou: aí começa', r.error || '');
+  await G(B, 'game:close');
+  await until(() => !T(A));
+
   // ---- minigolfe: 3 jogadores, um de cada vez, física no GolfSim ----
   await G(B, 'game:open', { game: 'golf', holes: 3 });
   for (const X of [A, C]) await G(X, 'game:sit');

@@ -383,6 +383,10 @@ export function gameHandlers(H) {
         if (!t || t.phase !== 'open') return { ok: false, error: 'Não tem mesa esperando' };
         if (t.by !== me.id && !isMod(this, me, d.roomId)) return { ok: false, error: 'Só quem abriu a mesa começa' };
         if (t.seats.length < GAMES[t.game].min) return { ok: false, error: 'Falta gente na mesa' };
+        // Everyone seated must be in the call right now (a seat kept by a fall would hand out a win).
+        const here = new Set(this.voiceList(d.roomId).map((p) => p.socketId));
+        const missing = t.seats.find((s) => !here.has(s.sid));
+        if (missing) return { ok: false, error: `${this.users[missing.userId]?.name || 'Alguém'} não está na call` };
         const now = Date.now();
         const golf = t.game === 'golf';
         Object.assign(t, { matchId: newId(), phase: 'playing', state: golf ? golfInit(t) : RULES[t.game].init(), turn: golf ? t.seats[0].userId : 'w', clocks: t.clock ? [this.gameT(t.clock * 1000), this.gameT(t.clock * 1000)] : null, turnAt: now, moveAt: now, startedAt: now, drawOffer: null, away: {}, result: null, settled: false });

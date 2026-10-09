@@ -8,8 +8,8 @@ export const BALL_COLORS = ['#FFFFFF', '#FFD23F', '#5BC0EB', '#FF7AB6'];
 const C = { grass: '#46B85C', grass2: '#3FA853', dirt: '#2A2F3A', wall: '#C98A4B', wallTop: '#E3A866', post: '#FF5C61', blade: '#F4F5F7', flag: '#C8F25A', cup: '#07080A', tee: '#DDE6D8', sky: '#151922' };
 
 export class GolfView {
-  constructor(host, { onShot, now }) {
-    this.host = host; this.onShot = onShot; this.now = now; // now(): server time in ms
+  constructor(host, { onShot, now, onGone }) {
+    this.host = host; this.onShot = onShot; this.now = now; this.onGone = onGone; // now(): server time in ms
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'low-power' });
     this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
     this.renderer.shadowMap.enabled = true;
@@ -49,8 +49,10 @@ export class GolfView {
     if (!st) return;
     const shot = st.shot;
     // A new stroke: play it on the hole it was made on, then move on.
-    if (shot && shot.seq !== this.lastSeq) {
-      this.lastSeq = shot.seq;
+    // Keyed by match too: a rematch starts counting strokes from 1 again.
+    const key = shot && table.matchId + ':' + shot.seq;
+    if (shot && key !== this.lastSeq) {
+      this.lastSeq = key;
       if (this.now() < shot.startMs + (shot.traj.length / 30) * 1000 + 400) this.anim = { ...shot };
     }
     this.dirty = true;
@@ -226,7 +228,9 @@ export class GolfView {
   }
   #loop(ts) {
     this.raf = requestAnimationFrame((t) => this.#loop(t));
-    if (!this.host.isConnected || document.hidden) return;
+    // Off the page (the user went to a text channel): free the WebGL context; the stage makes a new one.
+    if (!this.host.isConnected) { this.destroy(); this.onGone?.(this); return; }
+    if (document.hidden) return;
     const busy = !!this.anim || !!this.aim || this.spinners.length > 0 || this.camMoving;
     // Idle with nothing moving: draw only when something changed. Spinners alone: 30 fps.
     if (!busy && !this.dirty) return;

@@ -207,6 +207,15 @@ async function main() {
   await shot(ana, 'golfe-depois');
   const fps = await js(ana, `const t0 = performance.now(); let n = 0; await new Promise((res) => { const f = () => { n++; if (performance.now() - t0 < 1000) requestAnimationFrame(f); else res(); }; requestAnimationFrame(f); }); return n`);
   ok(fps > 20, 'janela segue fluida com o golfe aberto', fps + ' quadros/s');
+  // Codex: indo pra um canal de texto, o 3D se desliga (sem WebGL nem loop fora da tela); voltando, volta.
+  const text = g.channels.find((c) => c.type !== 'voice').id;
+  await js(ana, `window.__bandoGo(${JSON.stringify(g.id)}, ${JSON.stringify(text)}); return 1`);
+  await wait(1200);
+  const gone = await js(ana, `return window.__bando.game.golf === null`);
+  ok(gone, 'saiu do palco: a vista 3D foi liberada');
+  await js(ana, `window.__bandoGo(${JSON.stringify(g.id)}, ${JSON.stringify(room)}); return 1`);
+  const back = await gpoll(ana, (s) => s.canvas, 6000);
+  ok(back?.canvas && await js(ana, `return !!window.__bando.game.golf`), 'voltou pro palco: o 3D volta');
 }
 
 const hardStop = setTimeout(() => { console.log('FAIL tempo esgotado'); stopServer(); app.exit(1); }, 170000);
