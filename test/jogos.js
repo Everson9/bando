@@ -40,7 +40,7 @@ const until = async (fn, ms = 8000, step = 100) => { const t0 = Date.now(); whil
   const { Net } = await import(pathToFileURL(path.join(root, 'app', 'renderer', 'net.js')).href);
   const sfx = Date.now().toString(36).slice(-5);
   const hook = (X) => { X.games = []; X.net.on('game:update', (d) => X.games.push(d)); };
-  async function account(name, v = '0.2.37') {
+  async function account(name, v = '0.2.38') {
     const n = new Net(BASE); nets.push(n);
     await until(() => n.connected, 10000);
     const r = await n.request('auth:register', { username: `jg_${name}${sfx}`, name, password: 'senha-de-teste-123', terms: true, v });

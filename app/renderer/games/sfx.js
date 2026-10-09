@@ -1,7 +1,9 @@
 // Game sounds made on the fly with WebAudio (no files): short, soft, and quiet next to the call's
 // voices. volume() returns 0..1 (0 when the user is deafened).
-let ctx = null;
+let ctx = null, idle = 0;
 const ac = () => (ctx ||= new AudioContext());
+// The audio device sleeps again 3 s after the last sound (an open context keeps it awake).
+const rest = () => { clearTimeout(idle); idle = setTimeout(() => ctx?.state === 'running' && ctx.suspend(), 3000); };
 
 function tone(freq, dur, { type = 'sine', gain = 0.2, slide = 0, at = 0 } = {}, vol) {
   const c = ac(), t = c.currentTime + at;
@@ -42,5 +44,5 @@ const SOUNDS = {
 export function sfx(name, volume, strength = 1) {
   const v = volume();
   if (!v || !SOUNDS[name]) return;
-  try { if (ac().state === 'suspended') ac().resume(); SOUNDS[name](v, Math.max(0.25, Math.min(1, strength))); } catch {}
+  try { if (ac().state === 'suspended') ac().resume(); SOUNDS[name](v, Math.max(0.25, Math.min(1, strength))); rest(); } catch {}
 }

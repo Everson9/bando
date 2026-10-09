@@ -9,7 +9,8 @@ import { COURSES, MAX_STROKES, holePoints } from '../../app/renderer/games/golf-
 const courseOf = (st) => COURSES[st.course || 0] || COURSES[0];
 import { simulate } from './golf-sim.js';
 
-export const GAMES_MIN_VER = '0.2.37';
+// 0.2.38: golf scores by points over the whole course; a 0.2.37 app would show the old strokes card.
+export const GAMES_MIN_VER = '0.2.38';
 const GAMES = { chess: { seats: 2, min: 2, name: 'Xadrez' }, damas: { seats: 2, min: 2, name: 'Damas' }, golf: { seats: 4, min: 1, name: 'Minigolfe' } };
 const HOLES = [3, 6, 9];
 const SHOT_MS = 45_000; // golf: a turn with no stroke for this long costs a stroke and passes
@@ -351,7 +352,7 @@ export function gameHandlers(H) {
         if (t) return { ok: false, error: 'Já tem uma mesa nesta sala' };
         if (!GAMES[d.game]) return { ok: false, error: 'Jogo desconhecido' };
         const clock = d.game === 'golf' ? 0 : CLOCKS.includes(+d.clock) ? +d.clock : 0;
-        const holes = null; // golf always plays the whole course (owner, 08/10)
+        const holes = d.game === 'golf' ? COURSES[0].holes.length : null; // golf: always the whole course (owner, 08/10)
         const now = Date.now();
         this.gameStat('opened');
         this.gameSet(d.roomId, { matchId: newId(), game: d.game, clock, holes, by: me.id, phase: 'open', seats: [{ userId: me.id, sid: att.sid }], queue: [], created: now, moveAt: now, away: {}, result: null });

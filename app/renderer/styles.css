@@ -747,6 +747,17 @@ svg.i { width: 20px; height: 20px; flex: none; stroke: currentColor; fill: none;
 .gplayer .gstrokes { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
 .gplayer .gstrokes + .gclock { margin-left: 10px; }
 .gplayer.gone { opacity: 0.5; }
+/* Player's picture in the game card; a ring says which pieces / which ball is theirs. */
+.gav { flex: none; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; box-shadow: 0 0 0 2px var(--ball, transparent); }
+.gav .avatar { width: 26px; height: 26px; font-size: 12px; }
+.gav.w { --ball: var(--pc-white); }
+.gav.b { --ball: #6B7385; }
+.gav.empty { background: var(--hover); }
+.game-board-wrap { position: relative; }
+.game-banner { position: absolute; left: 50%; top: 40%; transform: translate(-50%, 8px); padding: 6px 16px; border-radius: 999px; background: rgba(14, 15, 18, 0.85); color: var(--text); font-size: 20px; font-weight: 800; white-space: nowrap; opacity: 0; pointer-events: none; transition: opacity 200ms var(--ease), transform 200ms var(--ease); }
+.game-banner.show { opacity: 1; transform: translate(-50%, 0); }
+.game-banner.mine { background: var(--accent); color: var(--accent-ink); }
+@media (prefers-reduced-motion: reduce) { .game-banner { transition: none; } }
 /* Golf notices ("Sua vez!", "Buraco!"): fade + 8px rise, 200ms ease-out, then fade out. */
 .golf-banner { position: absolute; left: 50%; top: 16%; transform: translate(-50%, 8px); padding: 8px 18px; border-radius: 999px; background: rgba(14, 15, 18, 0.82); color: var(--text); font-size: 22px; font-weight: 800; letter-spacing: 0.3px; white-space: nowrap; opacity: 0; pointer-events: none; transition: opacity 200ms var(--ease), transform 200ms var(--ease); }
 .golf-banner.show { opacity: 1; transform: translate(-50%, 0); }

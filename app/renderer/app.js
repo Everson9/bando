@@ -3398,6 +3398,10 @@ net.on('game:update', ({ roomId, table, now }) => {
     if (before?.phase === 'playing' && table.turn !== before.turn) sfx(table.turn && gameSeatOf(table, S.me.id) === GAME_COLORS.indexOf(table.turn) ? 'myTurn' : 'move', gameVolume);
     else if (before?.phase !== 'playing' && gameSeatOf(table, S.me.id) === 0) sfx('myTurn', gameVolume);
   }
+  if (table.game !== 'golf' && table.phase === 'playing' && (table.turn !== before?.turn || before?.phase !== 'playing')) {
+    const mine = gameSeatOf(table, S.me.id) === GAME_COLORS.indexOf(table.turn);
+    gameBanner(mine ? 'Sua vez!' : `Vez de ${user(table.seats[GAME_COLORS.indexOf(table.turn)]?.userId).name}`, mine);
+  }
   if (table.result && table.result.matchId !== before?.result?.matchId && table.game !== 'golf') sfx(table.result.winners.includes(S.me.id) ? 'win' : 'pass', gameVolume);
   const res = table.result;
   if (res && res.matchId !== before?.result?.matchId) {
@@ -3406,6 +3410,17 @@ net.on('game:update', ({ roomId, table, now }) => {
   mark('stage');
 });
 const gameSeatOf = (t, uid) => t.seats.findIndex((s) => s.userId === uid);
+// "Sua vez!" / "Vez de X" over the board for a moment (after the redraw that the update triggers).
+let gameBannerT = 0;
+function gameBanner(text, mine) {
+  setTimeout(() => {
+    const el = $('[data-gbanner]');
+    if (!el) return;
+    el.textContent = text; el.className = `game-banner show ${mine ? 'mine' : ''}`;
+    clearTimeout(gameBannerT);
+    gameBannerT = setTimeout(() => { el.className = `game-banner ${mine ? 'mine' : ''}`; }, 1500);
+  }, 60);
+}
 // Game sounds follow the deafen button; their own level lives in localStorage (0..1).
 const gameVolume = () => (engine.deafened ? 0 : LS.get('gameVolume', 0.6));
 // Milliseconds left on a player's clock right now (null: no clock).
@@ -3439,10 +3454,10 @@ function renderGameTile(el, body) {
     : damasHTML(st, { flip, sel, targets: sel ? Object.keys(damasTargets(st, sel)) : [], mine: myTurn ? myColor : null });
   const players = [0, 1].map((i) => {
     const s = tb.seats[i];
-    if (!s) return `<div class="gplayer empty"><span class="gdot ${GAME_COLORS[i]}"></span><span class="muted">Lugar vago</span></div>`;
+    if (!s) return `<div class="gplayer empty"><span class="gav empty"></span><span class="muted">Lugar vago</span></div>`;
     const u = user(s.userId), away = tb.away?.[s.userId];
     const left = gameClockLeft(tb, i);
-    return `<div class="gplayer ${playing && tb.turn === GAME_COLORS[i] ? 'turn' : ''}"><span class="gdot ${GAME_COLORS[i]}"></span><span class="gname">${esc(u.name)}${s.userId === S.me.id ? ' <small class="muted">(você)</small>' : ''}</span>${away ? '<small class="gaway">caiu, esperando voltar</small>' : ''}${left != null ? `<span class="gclock ${left < 30000 ? 'low' : ''}" data-gclock="${i}">${fmtGameClock(left)}</span>` : ''}</div>`;
+    return `<div class="gplayer ${playing && tb.turn === GAME_COLORS[i] ? 'turn' : ''}"><span class="gav ${GAME_COLORS[i]}" title="${GAME_COLORS[i] === 'w' ? 'Brancas' : 'Pretas'}">${avatar(u)}</span><span class="gname">${esc(u.name)}${s.userId === S.me.id ? ' <small class="muted">(você)</small>' : ''}</span>${away ? '<small class="gaway">caiu, esperando voltar</small>' : ''}${left != null ? `<span class="gclock ${left < 30000 ? 'low' : ''}" data-gclock="${i}">${fmtGameClock(left)}</span>` : ''}</div>`;
   }).join('');
   const res = tb.result;
   let status;
@@ -3468,7 +3483,7 @@ function renderGameTile(el, body) {
   const seated = new Set([...tb.seats.map((s) => s.userId), ...tb.queue]);
   const watching = [...inRoom].filter((u) => !seated.has(u));
   const html = `<div class="game-box">
-    <div class="game-board-wrap ${playing || tb.lastState ? "" : "idle"}">${board}</div>
+    <div class="game-board-wrap ${playing || tb.lastState ? "" : "idle"}">${board}<div class="game-banner" data-gbanner></div></div>
     <div class="game-side">
       <div class="gtitle">${GAME_NAMES[tb.game]} <small class="muted">· ${tb.clock ? tb.clock / 60 + ' min' : 'sem tempo'}</small></div>
       ${players}
@@ -3508,7 +3523,7 @@ function renderGolfTile(body, tb) {
   const points = (b) => (b ? b.strokes.reduce((a, x, i) => a + holePoints(x || 0, !!b.holed?.[i]), 0) : 0);
   const rows = order.map((uid, i) => {
     const b = st?.balls[uid];
-    return `<div class="gplayer ${playing && tb.turn === uid ? 'turn' : ''} ${b?.gone ? 'gone' : ''}"><span class="gdot" style="background:${GOLF_COLORS[i % 4]}"></span><span class="gname">${esc(user(uid).name)}${uid === S.me.id ? ' <small class="muted">(você)</small>' : ''}</span>${b ? `<span class="gstrokes" title="Tacadas neste buraco (limite 6)">${b.strokes[st.hole] || 0}/6</span><span class="gclock" title="Pontos">${points(b)} pts</span>` : ''}</div>`;
+    return `<div class="gplayer ${playing && tb.turn === uid ? 'turn' : ''} ${b?.gone ? 'gone' : ''}"><span class="gav" style="--ball:${GOLF_COLORS[i % 4]}" title="Cor da bola">${avatar(user(uid))}</span><span class="gname">${esc(user(uid).name)}${uid === S.me.id ? ' <small class="muted">(você)</small>' : ''}</span>${b ? `<span class="gstrokes" title="Tacadas neste buraco (limite 6)">${b.strokes[st.hole] || 0}/6</span><span class="gclock" title="Pontos">${points(b)} pts</span>` : ''}</div>`;
   }).join('') + (playing ? '' : tb.seats.length < 4 ? '<div class="gplayer empty"><span class="muted">Lugar vago</span></div>' : '');
   const hole = st ? (GOLF_COURSES[st.course || 0] || GOLF_COURSES[0]).holes[st.hole] : null;
   const res = tb.result;
