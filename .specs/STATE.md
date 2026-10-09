@@ -1,5 +1,12 @@
 # STATE
 
+## 0.2.42 PUBLISHED — Windows + Mac (2026-10-09 ~01:50), app only (server = 0.2.41)
+- **Mic: corte por voz** no caminho IA (padrao): app/renderer/noise/vadGateWorklet.js abre quando o RNNoise ouve voz (probabilidade exposta por app/renderer/noise/rnnoiseVadWorklet.js, gerado por scripts/patch-rnnoise.js) E acima da sensibilidade do usuario; rampas suaves, piso -30 dB, hold 300 ms. Leve e fallback seguem no corte por volume.
+- **Numeros:** teclado nas pausas -33.4 -> -45.9 dB no Chromium real (test/vadgate-electron.js), tools/voice-bench: BAK 3.41 -> 3.67, OVRL 2.38 -> 2.45, STOI 0.766 -> 0.770, SIG 2.82 -> 2.78; keyboard.py -24.0 -> -28.8. Fala no mesmo volume.
+- tools/voice-bench roda no Windows agora (wrtcns.exe, PESQ opcional: sem compilador C aqui). Resultados em tools/voice-bench/results (gitignored).
+- **Incidente:** TaskStop no release40.sh NAO matou o script; ele subiu o servidor (mesmo codigo) e republicou Mac como 0.2.40 por ~1h. Corrigido pela 0.2.42. Licao: parar script de fundo = matar a arvore (taskkill /T no PID do bash), conferir com wmic.
+- Pendente do dono: testar joguinhos (0.2.42 tem tudo) e confirmar; call real (mic USB, live).
+
 ## 0.2.41 PUBLISHED — Windows + Mac (2026-10-09 ~00:50) + server c1a83c25
 - Tudo da 0.2.40 (golfe rodada 3, sair/esconder/fechar, podio) + Sair da live / Sair do video com texto. Dono testa os jogos e confirma.
 - Proximo (dono dormindo, /loop): vazamento de ruido de fundo no motor de voz atual, so com numero do tools/voice-bench; acumular pra UM lancamento.
