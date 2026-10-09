@@ -3425,6 +3425,7 @@ net.on('game:update', ({ roomId, table, now }) => {
   mark('stage');
 });
 const gameSeatOf = (t, uid) => t.seats.findIndex((s) => s.userId === uid);
+const gameOnce = new Set(); // end-of-match notices already shown in this app session (a new 3D view must not replay them)
 // "Sua vez!" / "Vez de X" over the board for a moment (after the redraw that the update triggers).
 let gameBannerT = 0;
 function gameBanner(text, mine) {
@@ -3525,7 +3526,7 @@ function renderGolfTile(body, tb) {
       if (game.golfHost !== host || !host.isConnected) return;
       game.golf = new GolfView(host, {
         now: () => Date.now() + game.offset,
-        nameOf: (u) => user(u).name, volume: gameVolume,
+        nameOf: (u) => user(u).name, volume: gameVolume, once: (k) => (gameOnce.has(k) ? false : !!gameOnce.add(k)),
         onGone: (v) => { if (game.golf === v) { game.golf = null; game.golfHost = null; } },
         onShot: (angle, power, at) => net.request('game:move', { roomId: engine.roomId, matchId: game.table?.matchId, move: { angle, power, at } }).then((r) => { if (!r?.ok) toast(r?.error || 'Não deu', true); return !!r?.ok; }),
       });

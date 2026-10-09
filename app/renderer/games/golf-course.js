@@ -99,14 +99,14 @@ export function heightAt(hole, x, z) {
       h = f.down ? f.h1 + (f.h0 - f.h1) * t : f.h0 + (f.h1 - f.h0) * t;
     }
   }
-  // The cup sits in a shallow funnel (3 cm deep, 45 cm wide): a slow ball near it rolls in.
+  // The cup sits in a shallow funnel (4.5 cm deep, 45 cm wide): a slow ball near it rolls in.
   if (h != null && hole.cup) {
     const d = Math.hypot(x - hole.cup[0], z - hole.cup[1]);
     if (d < BOWL_R) h -= BOWL_D * (1 - d / BOWL_R) ** 2;
   }
   return h;
 }
-export const BOWL_R = 0.45, BOWL_D = 0.03;
+export const BOWL_R = 0.45, BOWL_D = 0.045;
 // Spinner blade angle at a server time (ms): the same clock on every PC and on the server.
 export const spinnerAngle = (s, ms) => (s.w * (ms % 600000)) / 1000;
 // MAX_SPEED with ROLL 1.1 m/s2 in golf-sim.js: a full stroke rolls ~19 m on the flat (the holes are 12-18 m).

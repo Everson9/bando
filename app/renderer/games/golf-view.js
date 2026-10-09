@@ -27,9 +27,9 @@ function grassTexture() {
 const seeded = (seed) => () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
 
 export class GolfView {
-  constructor(host, { onShot, now, onGone, nameOf = (u) => u, volume = () => 0.6 }) {
+  constructor(host, { onShot, now, onGone, nameOf = (u) => u, volume = () => 0.6, once = () => true }) {
     this.host = host; this.onShot = onShot; this.now = now; this.onGone = onGone; // now(): server time in ms
-    this.nameOf = nameOf; this.volume = volume;
+    this.nameOf = nameOf; this.volume = volume; this.once = once; // once(key): false if already done in this app session
     this.walls = []; this.camYaw = 0; this.banners = []; this.lastTurn = null;
     // Big centred notices: "Sua vez!", "Buraco!", the next hole.
     this.bannerEl = document.createElement('div'); this.bannerEl.className = 'golf-banner'; host.append(this.bannerEl);
@@ -104,7 +104,7 @@ export class GolfView {
       } else if (!prev) { const h = courseOf(st).holes[st.hole]; this.#queue(at, `Buraco ${st.hole + 1} · ${h.name} · par ${h.par}`, 'hole', null); }
       this.#queue(at + 300, table.turn === this.me ? 'Sua vez!' : `Vez de ${this.nameOf(table.turn)}`, table.turn === this.me ? 'mine' : 'turn', table.turn === this.me ? 'myTurn' : 'turn');
     }
-    if (table.phase !== 'playing' && table.result && table.result.matchId !== this.shownResult) {
+    if (table.phase !== 'playing' && table.result && table.result.matchId !== this.shownResult && this.once('end:' + table.result.matchId)) {
       this.shownResult = table.result.matchId;
       const r = table.result, w = r.winners.map((u) => this.nameOf(u)).join(' e ');
       this.#queue(this.now() + 1500, w ? `${w} venceu!` : 'Fim de jogo', 'win', 'win');
@@ -142,20 +142,35 @@ export class GolfView {
     // Floor: each piece as a slab whose top follows the surface (ramps are tilted quads).
     for (const [k, f] of hole.floor.entries()) {
       const [x0, z0, x1, z1] = f.r;
-      const hAt = (x, z) => heightAt({ floor: [f] }, Math.min(x1, Math.max(x0, x)), Math.min(z1, Math.max(z0, z)));
-      const top = [[x0, z0], [x1, z0], [x1, z1], [x0, z1]].map(([x, z]) => [x, hAt(x, z), z]);
-      const pos = [], uv = [], bot = -0.35;
-      // UVs from world x/z (2 m per texture tile) so the stripes line up across pieces.
-      const quad = (a, b, c, d) => { pos.push(...a, ...b, ...c, ...a, ...c, ...d); for (const p of [a, b, c, a, c, d]) uv.push(p[0] / 2, p[2] / 2 + p[1]); };
-      const [a, b, c, d] = top;
-      quad(a, d, c, b); // top, facing up
+      // The cup's funnel is part of the green: this piece's surface, with the dip, on a grid that is
+      // fine (4 cm) around the cup and coarse (25 cm) elsewhere. (Drawn flat, the cup sat 3 cm under
+      // the grass and vanished — owner, 09/10.)
+      const hAt = (x, z) => heightAt({ floor: [f], cup: hole.cup }, Math.min(x1, Math.max(x0, x)), Math.min(z1, Math.max(z0, z)));
+      const axis = (lo, hi, c) => {
+        const v = new Set([lo, hi]);
+        for (let t = lo; t < hi; t += 0.25) v.add(+t.toFixed(4));
+        for (let t = c - BOWL_R - 0.04; t <= c + BOWL_R + 0.04; t += 0.04) if (t > lo && t < hi) v.add(+t.toFixed(4));
+        return [...v].sort((p, q) => p - q);
+      };
+      const xs = axis(x0, x1, hole.cup[0]), zs = axis(z0, z1, hole.cup[1]);
+      const pos = [], uv = [], col = [], bot = -0.35;
+      // UVs from world x/z (2 m per texture tile) so the stripes line up across pieces. The funnel is
+      // shaded darker as it goes down, so it reads as a slope towards the cup.
+      const shade = (p) => { const d = Math.hypot(p[0] - hole.cup[0], p[2] - hole.cup[1]); return d < BOWL_R ? 1 - 0.6 * (1 - d / BOWL_R) : 1; };
+      const quad = (a, b, c, d) => { pos.push(...a, ...b, ...c, ...a, ...c, ...d); for (const p of [a, b, c, a, c, d]) { uv.push(p[0] / 2, p[2] / 2 + p[1]); const k = shade(p); col.push(k, k, k); } };
+      const P = (x, z) => [x, hAt(x, z), z];
+      for (let i = 0; i + 1 < xs.length; i++) for (let j = 0; j + 1 < zs.length; j++) {
+        quad(P(xs[i], zs[j]), P(xs[i], zs[j + 1]), P(xs[i + 1], zs[j + 1]), P(xs[i + 1], zs[j])); // top, facing up
+      }
+      const [a, b, c, d] = [[x0, z0], [x1, z0], [x1, z1], [x0, z1]].map(([x, z]) => P(x, z));
       const lo = (p) => [p[0], bot, p[2]];
       quad(a, b, lo(b), lo(a)); quad(b, c, lo(c), lo(b)); quad(c, d, lo(d), lo(c)); quad(d, a, lo(a), lo(d));
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
       g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
       g.computeVertexNormals();
-      const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: grassTexture(), roughness: 0.9, side: THREE.DoubleSide }));
+      const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: grassTexture(), vertexColors: true, roughness: 0.9, side: THREE.DoubleSide }));
       m.receiveShadow = true;
       this.course.add(m);
     }
@@ -216,17 +231,29 @@ export class GolfView {
       roof.castShadow = true;
       this.course.add(roof);
     }
-    const cy = heightAt(hole, hole.cup[0], hole.cup[1]) ?? 0;
-    const cup = new THREE.Mesh(new THREE.CircleGeometry(CUP_R, 32), new THREE.MeshBasicMaterial({ color: C.cup }));
-    cup.rotation.x = -Math.PI / 2; cup.position.set(hole.cup[0], cy + 0.004, hole.cup[1]);
-    for (const [r0, r1, o] of [[CUP_R + 0.035, 0.28, 0.22], [0.28, BOWL_R, 0.1]]) { // the funnel: darker towards the cup
-      const halo = new THREE.Mesh(new THREE.RingGeometry(r0, r1, 40), new THREE.MeshBasicMaterial({ color: '#0B3D16', transparent: true, opacity: o, depthWrite: false }));
-      halo.rotation.x = -Math.PI / 2; halo.position.set(hole.cup[0], cy + 0.004, hole.cup[1]);
-      this.course.add(halo);
-    }
-    const rim = new THREE.Mesh(new THREE.RingGeometry(CUP_R, CUP_R + 0.035, 32), new THREE.MeshBasicMaterial({ color: '#F4F5F7' }));
-    rim.rotation.x = -Math.PI / 2; rim.position.set(hole.cup[0], cy + 0.005, hole.cup[1]);
+    // The cup sits at the height of the funnel at its edge: the opening covers the grass that keeps
+    // sloping down inside it (at the funnel's bottom it was hidden under the edge of the grass).
+    const cy = heightAt(hole, hole.cup[0] + CUP_R, hole.cup[1]) ?? heightAt(hole, hole.cup[0], hole.cup[1]) ?? 0;
+    const cup = new THREE.Mesh(new THREE.CircleGeometry(CUP_R, 40), new THREE.MeshBasicMaterial({ color: C.cup }));
+    cup.rotation.x = -Math.PI / 2; cup.position.set(hole.cup[0], cy + 0.003, hole.cup[1]);
+    const rim = new THREE.Mesh(new THREE.RingGeometry(CUP_R, CUP_R + 0.035, 40), new THREE.MeshBasicMaterial({ color: '#F4F5F7' }));
+    rim.rotation.x = -Math.PI / 2; rim.position.set(hole.cup[0], cy + 0.004, hole.cup[1]);
     this.course.add(rim);
+    // The funnel shows as a soft shadow that follows the dip, darkest at the cup's edge.
+    {
+      const c = document.createElement('canvas'); c.width = c.height = 128;
+      const g = c.getContext('2d'), grad = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+      grad.addColorStop(0, 'rgba(6,40,14,0.75)'); grad.addColorStop(CUP_R / BOWL_R, 'rgba(6,40,14,0.62)'); grad.addColorStop(1, 'rgba(6,40,14,0)');
+      g.fillStyle = grad; g.fillRect(0, 0, 128, 128);
+      const ringG = new THREE.RingGeometry(0.001, BOWL_R, 48, 12);
+      ringG.rotateX(-Math.PI / 2);
+      const pp = ringG.attributes.position;
+      for (let k = 0; k < pp.count; k++) { const x = hole.cup[0] + pp.getX(k), z = hole.cup[1] + pp.getZ(k); pp.setY(k, (heightAt(hole, x, z) ?? cy) + 0.002); }
+      const funnel = new THREE.Mesh(ringG, new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false }));
+      funnel.position.set(hole.cup[0], 0, hole.cup[1]);
+      funnel.renderOrder = 1; cup.renderOrder = 2; rim.renderOrder = 2;
+      this.course.add(funnel);
+    }
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.9, 8), this.#mat('#EEF0F3'));
     pole.position.set(hole.cup[0], cy + 0.45, hole.cup[1]);
     const flagG = new THREE.BufferGeometry();

@@ -16,7 +16,8 @@ app.whenReady().then(async () => {
       const v = new GolfView(document.getElementById('h'), { now: () => Date.now(), onShot: () => {} });
       window.show = (i) => {
         const tee = COURSE.holes[i].tee, cup = COURSE.holes[i].cup;
-        const balls = { a: { pos: tee, strokes: [], done: false }, b: { pos: [tee[0] + 0.3, tee[1] + 0.2], strokes: [], done: false } };
+        const at = window.NEAR ? [cup[0], cup[1] - 1.1] : tee;
+        const balls = { a: { pos: at, strokes: [], done: false }, b: { pos: [tee[0] + 0.3, tee[1] + 0.2], strokes: [], done: false } };
         v.update({ phase: 'playing', turn: 'a', turnAt: 0, state: { holes: 9, hole: i, order: ['a', 'b'], balls, shot: null } }, 'a');
       };
     </script></body></html>`;
@@ -26,7 +27,7 @@ app.whenReady().then(async () => {
     await w.loadFile(file);
     await new Promise((r) => setTimeout(r, 1500));
     for (let i = 0; i < 9; i++) {
-      await w.webContents.executeJavaScript(`window.show(${i})`);
+      await w.webContents.executeJavaScript(`window.NEAR = ${!!process.env.NEAR}; window.show(${i})`);
       await new Promise((r) => setTimeout(r, 2500));
       fs.writeFileSync(path.join(out, `golfe-buraco-${i + 1}.png`), (await w.webContents.capturePage()).toPNG());
     }

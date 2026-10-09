@@ -44,9 +44,16 @@ const SOUNDS = {
   start: (v) => { tone(392, 0.12, { type: 'square', gain: 0.05 }, v); tone(784, 0.3, { type: 'triangle', gain: 0.13, at: 0.12 }, v); },
   win: (v) => [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.4, { type: 'triangle', gain: 0.13, at: i * 0.12 }, v)),
 };
+// A sound never repeats faster than this (owner, 09/10: at the end of a game one kept repeating):
+// hits may come quickly, notices and fanfares can't loop.
+const IMPACT = new Set(['wall', 'post', 'spin', 'rim', 'stroke', 'move']);
+const lastAt = {};
 // strength 0..1 scales the impact sounds by how hard the ball hit.
 export function sfx(name, volume, strength = 1) {
   const v = volume();
   if (!v || !SOUNDS[name]) return;
+  const now = performance.now();
+  if (now - (lastAt[name] ?? -1e9) < (IMPACT.has(name) ? 80 : 1500)) return;
+  lastAt[name] = now;
   try { if (ac().state === 'suspended') ac().resume(); SOUNDS[name](v, Math.max(0.25, Math.min(1, strength))); rest(); } catch {}
 }

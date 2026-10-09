@@ -57,6 +57,10 @@ const rng = (seed) => () => { seed |= 0; seed = (seed + 0x6d2b79f5) | 0; let t =
   const cupH = { floor: [{ r: [-3, -1, 3, 20], h: 0 }], walls: [], bumpers: [], spinners: [], cup: [0, 3] };
   ok(simulate(cupH, [0, 0], 0, 0.46, 0).result === 'cup', 'bola devagar na direção do buraco: cai');
   ok(simulate(cupH, [0, 0], 0, 1, 0).result !== 'cup', 'bola rápida demais: passa por cima do buraco');
+  // Owner (09/10): slow balls rolled over the cup. Arriving at up to ~2.5 m/s, centred or 12 cm off: in.
+  let miss = [];
+  for (const off of [0, 0.06, 0.12]) for (const p of [0.4, 0.45, 0.5, 0.55]) if (simulate(cupH, [off, 0], 0, p, 0).result !== 'cup') miss.push(off + '/' + p);
+  ok(!miss.length, 'bola devagar (até ~2,5 m/s) no buraco, no meio ou até 12 cm de lado: cai', miss.join(' '));
   const fast = simulate(cupH, [0, 0], 0, 0.62, 0);
   ok(fast.result !== 'cup' && fast.events.some((e) => e.k === 'rim'), 'rápida demais: bate na borda (som) e não cai', JSON.stringify(fast.events.map((e) => e.k)));
   const slow2 = simulate(cupH, [0, 0], 0.03, 0.43, 0);

@@ -9,8 +9,10 @@ import { heightAt, spinnerAngle, BALL_R, CUP_R, MAX_SPEED } from './golf-course.
 
 const DT = 1 / 120, MAX_STEPS = 120 * 15, SAMPLE = 4; // 30 Hz samples
 const G = 9.8, ROLL = 1.1, WALL_E = 0.7, POST_E = 0.85;
-// Drops in when slower than this; a ball off-centre needs to be slower (it only clips the cup).
-const catchSpeed = (off) => 1.9 * (1 - 0.5 * Math.min(1, off / CUP_R));
+// The ball drops once its edge hangs over the cup (centre within CUP_R + 3 cm), when slower than
+// this; off-centre it must be slower (it only clips the cup). Owner, 09/10: slow balls rolled over.
+const CATCH_R = CUP_R + 0.03;
+const catchSpeed = (off) => 2.8 * (1 - 0.43 * Math.min(1, off / CATCH_R));
 
 // Pushes the ball out of a segment and reflects its velocity (moving segment: relative velocity).
 function hitSegment(b, ax, az, bx, bz, e, svx = 0, svz = 0) {
@@ -83,13 +85,13 @@ export function simulate(hole, from, angle, power, startMs) {
     }
     if (heightAt(hole, b.x, b.z) == null) { result = 'out'; break; }
     const cx = b.x - hole.cup[0], cz = b.z - hole.cup[1], off = Math.sqrt(cx * cx + cz * cz), speed = Math.sqrt(b.vx * b.vx + b.vz * b.vz);
-    if (off < CUP_R) {
+    if (off < CATCH_R) {
       if (speed < catchSpeed(off)) { result = 'cup'; break; }
       // Too fast: it clips the rim once per pass, loses a third of its speed and is turned aside
       // (more the further from the centre it crossed).
       if (!overCup) {
         overCup = true;
-        const side = Math.sign(cx * b.vz - cz * b.vx) || 1, turn = side * 0.15 + side * 0.55 * (off / CUP_R);
+        const side = Math.sign(cx * b.vz - cz * b.vx) || 1, turn = side * 0.15 + side * 0.55 * (off / CATCH_R);
         const c = Math.cos(turn), s = Math.sin(turn);
         [b.vx, b.vz] = [(b.vx * c - b.vz * s) * 0.66, (b.vx * s + b.vz * c) * 0.66];
         hit('rim', speed, step);

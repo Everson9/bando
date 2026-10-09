@@ -235,6 +235,9 @@ async function main() {
   const pod = await js(ana, "const p = document.querySelector('.golf-podium'); return p && !p.hidden ? p.textContent : null");
   ok(pod && /Fim do percurso/.test(pod) && /pts/.test(pod), 'fim da rodada: pódio com pontos aparece', (pod || '').slice(0, 80));
   await shot(ana, 'golfe-podio');
+  // Owner (09/10): at the end a sound kept repeating. Count the end sounds and 3D views made over 6 s.
+  const loop = await js(ana, "const g = window.__bando.game; const seen = new Set(); let n = 0; const t0 = Date.now(); while (Date.now() - t0 < 6000) { if (g.golf && !seen.has(g.golf)) { seen.add(g.golf); n++; } await new Promise((r) => setTimeout(r, 100)); } return { views: n, sounds: window.__sfxCount || 0 }");
+  ok(loop.views <= 1, 'fim da rodada: a vista 3D não fica sendo recriada (era o som repetindo)', JSON.stringify(loop));
   await btn(ana, 'gready'); await wait(800);
   const hint = await js(beto, "return document.querySelector('.podium-hint')?.textContent || ''");
   ok(/Ana/.test(hint), 'Beto vê que a Ana topou jogar de novo', hint);
