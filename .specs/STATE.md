@@ -1,5 +1,7 @@
 # STATE
 
+## 0.2.39 PUBLISHED — Windows + Mac (2026-10-08 ~23:00), app only: golf camera holds still while aiming, softer wheel, sounds for table opened / match started
+
 ## 0.2.38 PUBLISHED — Windows + Mac (2026-10-08 ~22:40) + server eb52dd61
 - **Mac volta a sair**: Codemagic (codemagic.yaml; app criado via API com deploy key read-only no Everson9/bando; token local em scripts/.codemagic-token, gitignored). Disparo: POST api.codemagic.io/builds {appId 6ac83b065a1fc22d3c314846, workflowId mac, tag vX}. Artefato zip -> dist/Bando-Mac.dmg -> publicar.js --only=mac --version=X.
 - **GitHub**: gh e git agora na conta Everson9; hxdgDES removido do repo (dono pediu). Convite pendente pra MatthewConquer (nao mexi).
