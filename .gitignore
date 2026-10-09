@@ -9,6 +9,7 @@ CLAUDE.local.md
 dist-old/
 dist-ci/
 scripts/.release-key
+scripts/.codemagic-token
 
 # agent scratch (worktrees, review reports)
 .claude/worktrees/
