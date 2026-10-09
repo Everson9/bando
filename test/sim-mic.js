@@ -174,6 +174,15 @@ async function main() {
       ['Ana', 'Caio'].forEach((n, i) => ok(h2[i].kb > 5 && h2[i].en > h0[i].en / 4, `rodada ${round}: depois de desmutar ${n} ouve o mic novo`, JSON.stringify(h2[i])));
     }
   }
+  // 0.2.42 voice gate: with RNNoise on ("IA", the default) the mic chain uses the voice-keyed gate.
+  // (The fake device's beep is a pure tone RNNoise may take for a voice, so it can't judge the gate;
+  // test/vadgate-electron.js does, with real speech + keyboard. Here: wired, and the audio still flows.)
+  await js(beto, `const e = window.__bando.engine; e.settings.noise = 'ai'; e.settings.gate = true; await e.reloadMic(); return 1`);
+  await wait(2500);
+  const vg = await js(beto, `const e = window.__bando.engine; return { vad: !!e.vadGate, node: e.gateNode?.constructor?.name, ai: e.denoiserKind }`);
+  ok(vg.vad && vg.node === 'AudioWorkletNode' && vg.ai === 'rnnoise', 'modo IA: o corte por voz (bando-vad-gate) está na cadeia do mic', JSON.stringify(vg));
+  const hv = await fromBeto(listeners, 4000);
+  ['Ana', 'Caio'].forEach((n, i) => ok(hv[i].links === 1 && hv[i].conn === 'connected' && hv[i].kb > 5, `modo IA: o áudio do Beto continua chegando pra ${n} (cadeia nova não emudece)`, JSON.stringify(hv[i])));
 }
 
 const hardStop = setTimeout(() => { console.log('FAIL tempo esgotado'); stopServer(); app.exit(1); }, 170000);

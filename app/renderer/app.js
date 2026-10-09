@@ -4466,7 +4466,7 @@ function tabVoice(body) {
         </label>` : ''}
         ${noiseOn() ? `<div class="field"><span>Tipo de corte</span>
           <div class="seg"><button data-nk="ai" class="${nk === 'ai' ? 'on' : ''}">IA${REC}</button><button data-nk="browser" class="${nk === 'browser' ? 'on' : ''}">Leve</button></div>
-          ${nk === 'browser' ? '<small class="muted">Gasta menos o PC, corta menos.</small>' : ''}
+          <small class="muted">${nk === 'browser' ? 'Gasta menos o PC, corta menos. O microfone abre pelo volume, então teclado alto passa.' : 'O microfone só abre quando a IA ouve voz: teclado, clique e som do PC ficam bem baixinhos.'}</small>
         </div>` : ''}
         ${onOff('data-autowatch', S.autoWatch, 'Abrir a live dos amigos sozinho', 'Ligado, a live abre assim que alguém começa a transmitir. Gasta mais internet e PC.')}
         <div><button class="btn ghost" data-reset>Voltar tudo pro padrão</button></div>

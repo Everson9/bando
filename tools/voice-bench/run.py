@@ -58,6 +58,10 @@ CONFIGS = {
     'cur_vadgate20':  ('hpf,agc', 'rnnoise_vad,sgv_0.5_0.2_300_-20', 'TODAY, VAD-keyed gate, floor -20 dB'),
     'cur_hpf90':      ('hpf,agc', 'hpf,rnnoise,hardgate', 'TODAY + extra 90 Hz high-pass before RNNoise'),
     'cur_nsmod':      ('hpf,agc,ns=moderate', 'rnnoise,hardgate', 'TODAY + Chrome NS moderate before RNNoise'),
+    'app_vadgate':    ('hpf,agc', 'rnnoise_vad,appvadgate', 'APP CANDIDATE: today + the app VAD gate (voice AND above -50 dB, floor -30)'),
+    'app_vadgate20':  ('hpf,agc', 'rnnoise_vad,appvadgate_-20', 'APP CANDIDATE, floor -20 dB'),
+    'app_vadgate40':  ('hpf,agc', 'rnnoise_vad,appvadgate_-40', 'APP CANDIDATE, floor -40 dB'),
+    'app_vadgate_s60': ('hpf,agc', 'rnnoise_vad,appvadgate_-30_-60', 'APP CANDIDATE, sensitivity -60 dB (most sensitive users)'),
     # diagnostics: is the WebRTC APM path itself transparent?
     'apm_none':       ('none', None, 'DIAG: WebRTC APM with every block off'),
     'apm_hpf':        ('hpf', None, 'DIAG: WebRTC APM high-pass only'),

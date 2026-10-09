@@ -69,6 +69,14 @@ async function makeStage(s) {
     await ready(proc);
     return { name: s, run: (i, o) => { proc.process([[i]], [[o]], {}); if (ctx.__vad !== undefined) shared.vad = ctx.__vad; } };
   }
+  // The app's own gate (app/renderer/noise/vadGateWorklet.js) exactly as shipped: appvadgate[_<floorDb>[_<openDb>]].
+  if (s === 'appvadgate' || s.startsWith('appvadgate_')) {
+    const [, floorDb, openDb] = s.split('_').map(Number);
+    const code = fs.readFileSync(path.join(HERE, '..', '..', 'app', 'renderer', 'noise', 'vadGateWorklet.js'), 'utf8');
+    const opts = {}; if (Number.isFinite(floorDb)) opts.floorDb = floorDb; if (Number.isFinite(openDb)) opts.openDb = openDb;
+    const { proc, ctx } = loadWorklet(code, opts);
+    return { name: s, run: (i, o) => { ctx.__bandoVad = shared.vad; proc.process([[i]], [[o]], {}); shared.gN++; if (proc.open) shared.gOpen++; } };
+  }
   if (s === 'hardgate') {
     const { proc } = loadWorklet(fs.readFileSync(path.join(VENDOR, 'noiseGateWorklet.js'), 'utf8'),
       { openThreshold: -50, closeThreshold: -56, holdMs: 220, maxChannels: 1 });
