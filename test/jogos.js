@@ -364,6 +364,54 @@ const until = async (fn, ms = 8000, step = 100) => { const t0 = Date.now(); whil
   await G(D, 'game:close');
   await until(() => !T(A));
 
+  // ---- Sinuca (plano sinuca.md) ----
+  r = await G(A, 'game:open', { game: 'pool', mode: 'xyz' });
+  ok(!r.ok, 'sinuca: modo desconhecido recusado', r.error);
+  await G(A, 'game:open', { game: 'pool', mode: 'eight' });
+  await G(C, 'game:sit'); await G(D, 'game:sit');
+  await until(() => T(A)?.queue?.length === 1);
+  ok(T(A).seats.length === 2 && T(A).queue.join() === D.me.id, 'bola 8: 2 lugares, o terceiro vai pra fila');
+  await G(A, 'game:start');
+  await until(() => T(A)?.phase === 'playing');
+  m = T(A).matchId;
+  let ps = T(A).state;
+  ok(ps.mode === 'eight' && Object.values(ps.balls).filter(Boolean).length === 16 && T(A).turn === A.me.id, 'bola 8 começou: 16 bolas, Ana quebra');
+  r = await G(C, 'game:move', { matchId: m, move: { angle: Math.PI / 2, power: 1 } });
+  ok(!r.ok && /vez/.test(r.error), 'sinuca: fora da vez, recusado', r.error);
+  r = await G(A, 'game:move', { matchId: m, move: { angle: NaN, power: 2 } });
+  ok(!r.ok && /inválida/.test(r.error), 'sinuca: tacada com número inválido recusada', r.error);
+  r = await G(A, 'game:move', { matchId: m, move: { angle: Math.PI / 2, power: 0.95 } });
+  await until(() => T(A)?.state?.shotSeq === 1, 8000);
+  ps = T(A).state;
+  ok(r.ok && ps.shot && Object.keys(ps.shot.tracks).length > 5 && ps.broken, 'quebra: a física roda no servidor e as bolas se espalham', JSON.stringify({ moved: Object.keys(ps.shot.tracks).length, pocketed: ps.shot.pocketed.length }));
+  // Timeout (45 s = 2,25 s here) on whoever is on turn: a foul, ball in hand for the other.
+  const onTurn = T(A).turn;
+  await until(() => T(A)?.turn && T(A).turn !== onTurn && T(A).state.ballInHand, 15000, 200);
+  ok(T(A).state.ballInHand && T(A).turn !== onTurn, 'sinuca: tempo esgotado = falta, bola na mão pro outro');
+  const inHand = T(A).turn === A.me.id ? A : C;
+  const someBall = Object.entries(T(A).state.balls).find(([id, p]) => p && id !== '0')[1];
+  r = await G(inHand, 'game:move', { matchId: m, move: { angle: 0, power: 0.3, cue: someBall } });
+  ok(!r.ok && /lugar livre/.test(r.error), 'bola na mão em cima de outra bola: recusada', r.error);
+  r = await G(inHand, 'game:move', { matchId: m, move: { angle: 0, power: 0.3, cue: [99, 0] } });
+  ok(!r.ok, 'bola na mão fora da mesa: recusada');
+  await G(inHand, 'game:resign');
+  await until(() => T(A)?.result?.matchId === m);
+  ok(T(A).result.winners.length === 1 && T(A).result.ranked, 'sinuca: desistiu, o outro vence e conta no ranking');
+  rk = await rank('pool');
+  ok(Object.values(rk).reduce((a, x) => a + x.w, 0) === 1, 'ranking na aba Sinuca', JSON.stringify(rk));
+  await G(A, 'game:close');
+  await until(() => !T(A));
+  // Mata-mata with 3
+  await G(B, 'game:open', { game: 'pool', mode: 'killer' });
+  await G(A, 'game:sit'); await G(C, 'game:sit');
+  await until(() => T(A)?.seats?.length === 3);
+  await G(B, 'game:start');
+  await until(() => T(A)?.phase === 'playing');
+  ps = T(A).state;
+  ok(ps.mode === 'killer' && Object.keys(ps.balls).length === 3 && Object.values(ps.lives).every((n) => n === 3), 'mata-mata: 3 bolas, 3 vidas cada');
+  await G(B, 'game:close');
+  await until(() => !T(A));
+
   // ---- call privada: joga, não conta ----
   const dm = (await A.net.request('dm:open', { userId: C.me.id })).dm;
   for (const X of [A, C]) await X.net.request('voice:join', { roomId: dm.id, state: { muted: true } });

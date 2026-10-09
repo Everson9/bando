@@ -8,11 +8,20 @@ import { DurableObject } from 'cloudflare:workers';
 import { COURSES, MAX_STROKES, holePoints, teeSpot } from '../../app/renderer/games/golf-course.js';
 const courseOf = (st) => COURSES[st.course || 0] || COURSES[0];
 import { simulate } from '../../app/renderer/games/golf-sim.js';
+import { simulatePool } from '../../app/renderer/games/pool-sim.js';
+import { MODES, initPool, cueOf, applyShot, applyTimeout, applyLeave, placementOk } from '../../app/renderer/games/pool-rules.js';
+import { q as poolQ } from '../../app/renderer/games/pool-table.js';
 
 // 0.2.38: golf scores by points over the whole course; a 0.2.37 app would show the old strokes card.
 export const GAMES_MIN_VER = '0.2.38';
-const GAMES = { chess: { seats: 2, min: 2, name: 'Xadrez' }, damas: { seats: 2, min: 2, name: 'Damas' }, golf: { seats: 4, min: 1, name: 'Minigolfe' } };
+const GAMES = { chess: { seats: 2, min: 2, name: 'Xadrez' }, damas: { seats: 2, min: 2, name: 'Damas' }, pool: { seats: 5, min: 2, name: 'Sinuca' }, golf: { seats: 4, min: 1, name: 'Minigolfe' } };
 const HOLES = [3, 6, 9];
+// Seats: Sinuca depends on the mode (Bola 8 / Sinuquinha 2, Mata-mata up to 5).
+const seatsOf = (t) => (t.game === 'pool' ? MODES[t.mode]?.max || 2 : GAMES[t.game].seats);
+const minOf = (t) => (t.game === 'pool' ? MODES[t.mode]?.min || 2 : GAMES[t.game].min);
+// Games where the turn is a userId and everyone keeps their seat after a match (no "rei da mesa").
+const groupTable = (t) => t.game === 'golf' || (t.game === 'pool' && t.mode === 'killer');
+const byUser = (t) => t.game === 'golf' || t.game === 'pool';
 const SHOT_MS = 45_000; // golf: a turn with no stroke for this long costs a stroke and passes
 const CLOCKS = [0, 180, 300, 600]; // seconds per player; 0 = no clock
 const RECONNECT_MS = 60_000; // a dropped player keeps the seat this long
@@ -67,6 +76,11 @@ const RULES = {
 export class GolfSim extends DurableObject {
   async fetch(req) {
     const d = await req.json();
+    if (d.kind === 'pool') {
+      const t0 = performance.now();
+      const r = simulatePool(d.balls, d.cueId, d.angle, d.power);
+      return Response.json({ ...r, matchId: d.matchId, shotSeq: d.shotSeq, ms: performance.now() - t0 });
+    }
     const hole = (COURSES[d.course || 0] || COURSES[0]).holes[d.hole];
     if (!hole) return Response.json({ error: 'hole' }, { status: 400 });
     const t0 = performance.now();
@@ -146,7 +160,7 @@ export const gameMethods = {
   gameDeadline(t) {
     const d = [];
     if (t.phase === 'playing') {
-      if (t.game === 'golf') d.push(t.turnAt + this.gameT(SHOT_MS));
+      if (byUser(t)) d.push(t.turnAt + this.gameT(SHOT_MS));
       else if (t.clock) d.push(t.turnAt + t.clocks[COLORS.indexOf(t.turn)]);
       d.push(t.moveAt + this.gameT(STUCK_MS));
     } else d.push((t.moveAt || t.created) + this.gameT(STUCK_MS));
@@ -193,15 +207,15 @@ export const gameMethods = {
       // Rei da mesa: the winner stays, the loser goes to the end of the queue and the first in the
       // queue sits. A draw sends both out when two are waiting. No queue: a rematch with the same two.
       let seats = t.seats.map((s) => ({ ...s }));
-      if (t.game === 'golf') {
+      if (groupTable(t)) {
         const here = new Set(this.voiceList(roomId).map((p) => p.userId));
         seats = seats.filter((s) => here.has(s.userId) && !(t.left || []).includes(s.userId));
-        while (seats.length < GAMES.golf.seats && t.queue.length) {
+        while (seats.length < seatsOf(t) && t.queue.length) {
           const nxt = t.queue.shift(), sock = this.voiceList(roomId).find((p) => p.userId === nxt);
           if (sock) seats.push({ userId: nxt, sid: sock.socketId });
         }
       }
-      const out = t.game === 'golf' ? [] : draw ? (t.queue.length >= 2 ? [0, 1] : []) : seats.map((s, i) => (winners.includes(s.userId) ? -1 : i)).filter((i) => i >= 0 && t.queue.length);
+      const out = groupTable(t) ? [] : draw ? (t.queue.length >= 2 ? [0, 1] : []) : seats.map((s, i) => (winners.includes(s.userId) ? -1 : i)).filter((i) => i >= 0 && t.queue.length);
       for (const i of out) {
         const nxt = t.queue.shift();
         const sock = this.voiceList(roomId).find((p) => p.userId === nxt);
@@ -229,16 +243,21 @@ export const gameMethods = {
     const now = Date.now();
     const inRoom = this.voiceList(roomId).length > 0;
     if (t.phase === 'playing') {
+      if (t.game === 'pool' && now >= t.turnAt + this.gameT(SHOT_MS)) {
+        const r = applyTimeout(t.state);
+        r.st.notice = 'tempo';
+        return this.poolAfter(roomId, t, r, Date.now(), 0);
+      }
       if (t.game === 'golf' && now >= t.turnAt + this.gameT(SHOT_MS)) {
         // Took too long: one stroke of penalty, the next one plays.
         golfStroke(t.state, t.turn);
         return this.golfAfter(roomId, t, t.turn);
       }
       const cur = COLORS.indexOf(t.turn);
-      if (t.game !== 'golf' && t.clock && now >= t.turnAt + t.clocks[cur]) return this.gameFinish(roomId, t, { winners: [t.seats[1 - cur].userId], how: 'tempo' });
+      if (!byUser(t) && t.clock && now >= t.turnAt + t.clocks[cur]) return this.gameFinish(roomId, t, { winners: [t.seats[1 - cur].userId], how: 'tempo' });
       for (const [uid, at] of Object.entries(t.away || {})) {
         if (now < at) continue;
-        if (t.game === 'golf') { delete t.away[uid]; return this.gameOut(roomId, t, uid, 'caiu'); }
+        if (byUser(t)) { delete t.away[uid]; return this.gameOut(roomId, t, uid, 'caiu'); }
         const others = t.seats.filter((s) => s.userId !== uid);
         // Everyone dropped together: nobody wins on a network blip.
         if (others.every((s) => t.away[s.userId])) { this.gameFinish(roomId, t, { how: 'todos caíram' }); if (!inRoom) this.gameSet(roomId, null); return; }
@@ -273,6 +292,14 @@ export const gameMethods = {
   // A player gives the match up (left, fell for good, resigned). Board games: the other side wins.
   // Golf: the ball leaves the course and the rest keep playing; one left of 2+ wins, none: no result.
   gameOut(roomId, t, uid, how) {
+    if (t.game === 'pool') {
+      const r = applyLeave(t.state, uid);
+      if (r.end) return this.gameFinish(roomId, t, { ...r.end, how });
+      const turnChanged = r.st.turn !== t.state.turn;
+      t.state = r.st;
+      if (turnChanged) Object.assign(t, { turn: r.st.turn, turnAt: Date.now() });
+      return this.gameSet(roomId, t);
+    }
     if (t.game !== 'golf') return this.gameFinish(roomId, t, { winners: t.seats.filter((s) => s.userId !== uid).map((s) => s.userId), how });
     const st = t.state, b = st.balls[uid];
     if (!b || b.gone) return;
@@ -282,6 +309,43 @@ export const gameMethods = {
     if (act.length === 1 && st.order.length >= 2) return this.gameFinish(roomId, t, { winners: act, how });
     if (t.turn === uid) return this.golfAfter(roomId, t, uid);
     this.gameSet(roomId, t);
+  },
+  poolAfter(roomId, t, r, startMs, playMs) {
+    t.state = r.st;
+    if (r.end) return this.gameFinish(roomId, t, r.end);
+    Object.assign(t, { turn: r.st.turn, turnAt: Math.max(Date.now(), startMs + playMs), moveAt: Date.now() });
+    this.gameSet(roomId, t);
+  },
+  // One pool stroke: validate (turn, numbers, the white's spot with the ball in hand), simulate in the
+  // physics DO, apply the rules. The stroke's sequence is consumed inside the room's serial queue.
+  async poolShot(roomId, t, me, d) {
+    const angle = +d.move?.angle, power = +d.move?.power;
+    if (!Number.isFinite(angle) || !Number.isFinite(power) || power < 0 || power > 1 || Math.abs(angle) > 100) return { ok: false, error: 'Tacada inválida' };
+    const st = t.state, cueId = cueOf(st, me.id);
+    if (st.ballInHand && t.state.mode !== 'killer') {
+      const c = d.move?.cue, pos = Array.isArray(c) ? [poolQ(+c[0]), poolQ(+c[1])] : null;
+      if (!pos || !placementOk(st, pos)) return { ok: false, error: 'Põe a branca num lugar livre da mesa' };
+      st.balls[cueId] = pos;
+    }
+    if (!st.balls[cueId]) return { ok: false, error: 'Sem bola pra tacar' };
+    const now = Date.now(), at = +d.move?.at;
+    const seq = st.shotSeq + 1, startMs = Number.isFinite(at) ? Math.round(Math.min(now, Math.max(now - 250, at))) : now;
+    const balls = Object.fromEntries(Object.entries(st.balls).filter(([, p]) => p));
+    const req = { kind: 'pool', balls, cueId, angle, power, matchId: t.matchId, shotSeq: seq };
+    let r;
+    if (this.env?.GOLF) {
+      const stub = this.env.GOLF.get(this.env.GOLF.idFromName(roomId));
+      r = await (await stub.fetch('https://golf/sim', { method: 'POST', body: JSON.stringify(req) })).json();
+    } else r = simulatePool(balls, cueId, angle, power);
+    const cur = this.gameGet(roomId);
+    if (!cur || cur.matchId !== req.matchId || cur.state?.shotSeq !== st.shotSeq || (r.matchId && r.shotSeq !== seq)) return { ok: false, error: 'Partida já acabou' };
+    if (r.ms != null) this.poolMs = Math.max(this.poolMs || 0, r.ms);
+    const res = applyShot(st, r, me.id);
+    res.st.shotSeq = seq;
+    res.st.shot = { uid: me.id, seq, startMs, cueId, from: balls, tracks: r.tracks, events: r.events, frames: r.frames, pocketed: r.pocketed, foul: res.foul };
+    const playMs = (r.frames / 15) * 1000 + 600;
+    this.poolAfter(roomId, t, res, startMs, playMs);
+    return { ok: true, foul: res.foul };
   },
   golfAfter(roomId, t, after, delayMs = 0) {
     const r = golfAdvance(t.state, after);
@@ -368,12 +432,13 @@ export function gameHandlers(H) {
       return locked(this, att, d, (t) => {
         if (t) return { ok: false, error: 'Já tem uma mesa nesta sala' };
         if (!GAMES[d.game]) return { ok: false, error: 'Jogo desconhecido' };
+        if (d.game === 'pool' && !MODES[d.mode]) return { ok: false, error: 'Modo de sinuca desconhecido' };
         const clock = d.game === 'golf' ? 0 : CLOCKS.includes(+d.clock) ? +d.clock : 0;
         const holes = d.game === 'golf' ? COURSES[0].holes.length : null; // golf: always the whole course (owner, 08/10)
         const now = Date.now();
         this.gameStat('opened');
         const course = d.game === 'golf' && Number.isInteger(d.course) && d.course >= 0 && d.course < COURSES.length ? d.course : 0;
-        this.gameSet(d.roomId, { matchId: newId(), game: d.game, clock, holes: d.game === 'golf' ? COURSES[course].holes.length : holes, course, by: me.id, phase: 'open', seats: [{ userId: me.id, sid: att.sid }], queue: [], created: now, moveAt: now, away: {}, result: null });
+        this.gameSet(d.roomId, { matchId: newId(), game: d.game, clock, holes: d.game === 'golf' ? COURSES[course].holes.length : holes, course, mode: d.game === 'pool' ? d.mode : undefined, by: me.id, phase: 'open', seats: [{ userId: me.id, sid: att.sid }], queue: [], created: now, moveAt: now, away: {}, result: null });
         return { ok: true };
       });
     }),
@@ -381,7 +446,7 @@ export function gameHandlers(H) {
       return locked(this, att, d, (t) => {
         if (!t) return { ok: false, error: 'Não tem mesa aberta' };
         if (t.seats.some((s) => s.userId === me.id)) return { ok: true };
-        if (t.phase === 'open' && t.seats.length < GAMES[t.game].seats) {
+        if (t.phase === 'open' && t.seats.length < seatsOf(t)) {
           t.seats.push({ userId: me.id, sid: att.sid });
           t.queue = t.queue.filter((q) => q !== me.id);
         } else if (!t.queue.includes(me.id)) {
@@ -396,12 +461,12 @@ export function gameHandlers(H) {
     // "Jogar de novo" after a golf round: sit (if there's room) and mark me in; again = out.
     'game:ready': H(function ({ att, me, d }) {
       return locked(this, att, d, (t) => {
-        if (!t || t.phase !== 'open' || t.game !== 'golf') return { ok: false, error: 'Não tem rodada pra confirmar' };
+        if (!t || t.phase !== 'open' || !byUser(t)) return { ok: false, error: 'Não tem rodada pra confirmar' };
         t.ready ||= [];
         if (t.ready.includes(me.id)) t.ready = t.ready.filter((u) => u !== me.id);
         else {
           if (!t.seats.some((s) => s.userId === me.id)) {
-            if (t.seats.length >= GAMES.golf.seats) {
+            if (t.seats.length >= seatsOf(t)) {
               // Full of last round's players: the seat of one who hasn't confirmed goes to me.
               const i = t.seats.findIndex((s) => !t.ready.includes(s.userId) && s.userId !== t.by); // never the opener's seat
               if (i < 0) return { ok: false, error: 'Mesa cheia' };
@@ -452,15 +517,17 @@ export function gameHandlers(H) {
         if (!t || t.phase !== 'open') return { ok: false, error: 'Não tem mesa esperando' };
         if (t.by !== me.id && !isMod(this, me, d.roomId)) return { ok: false, error: 'Só quem abriu a mesa começa' };
         // Golf after a round: only who said "Jogar de novo" (and whoever starts it) keeps the seat.
-        if (t.game === 'golf' && t.result) t.seats = t.seats.filter((s) => s.userId === me.id || (t.ready || []).includes(s.userId));
-        if (t.seats.length < GAMES[t.game].min) return { ok: false, error: 'Falta gente na mesa' };
+        if (byUser(t) && t.result) t.seats = t.seats.filter((s) => s.userId === me.id || (t.ready || []).includes(s.userId));
+        if (t.seats.length < minOf(t)) return { ok: false, error: 'Falta gente na mesa' };
+        if (t.seats.length > seatsOf(t)) return { ok: false, error: 'Gente demais pra esse modo' };
         // Everyone seated must be in the call right now (a seat kept by a fall would hand out a win).
         const here = new Set(this.voiceList(d.roomId).map((p) => p.socketId));
         const missing = t.seats.find((s) => !here.has(s.sid));
         if (missing) return { ok: false, error: `${this.users[missing.userId]?.name || 'Alguém'} não está na call` };
         const now = Date.now();
-        const golf = t.game === 'golf';
-        Object.assign(t, { matchId: newId(), phase: 'playing', state: golf ? golfInit(t) : RULES[t.game].init(), turn: golf ? t.seats[0].userId : 'w', clocks: t.clock ? [this.gameT(t.clock * 1000), this.gameT(t.clock * 1000)] : null, turnAt: now, moveAt: now, startedAt: now, drawOffer: null, away: {}, result: null, settled: false });
+        const golf = t.game === 'golf', pool = t.game === 'pool';
+        const state = golf ? golfInit(t) : pool ? initPool(t.mode, t.seats.map((x) => x.userId)) : RULES[t.game].init();
+        Object.assign(t, { matchId: newId(), phase: 'playing', state, turn: golf || pool ? t.seats[0].userId : 'w', clocks: t.clock ? [this.gameT(t.clock * 1000), this.gameT(t.clock * 1000)] : null, turnAt: now, moveAt: now, startedAt: now, drawOffer: null, away: {}, result: null, settled: false });
         this.gameSet(d.roomId, t);
         return { ok: true };
       });
@@ -474,6 +541,12 @@ export function gameHandlers(H) {
           if (t.turn !== me.id || seat?.sid !== att.sid) return { ok: false, error: 'Não é a sua vez' };
           if (Date.now() < t.turnAt - 50) return { ok: false, error: 'Espera a bola parar' };
           return this.golfShot(d.roomId, t, me, d);
+        }
+        if (t.game === 'pool') {
+          const seat = t.seats.find((s) => s.userId === me.id);
+          if (t.turn !== me.id || seat?.sid !== att.sid) return { ok: false, error: 'Não é a sua vez' };
+          if (Date.now() < t.turnAt - 50) return { ok: false, error: 'Espera as bolas pararem' };
+          return this.poolShot(d.roomId, t, me, d);
         }
         const cur = COLORS.indexOf(t.turn), seat = t.seats[cur];
         if (seat.userId !== me.id || seat.sid !== att.sid) return { ok: false, error: 'Não é a sua vez' };
@@ -501,7 +574,7 @@ export function gameHandlers(H) {
     'game:draw': H(function ({ att, me, d }) {
       return locked(this, att, d, (t) => {
         if (!t || t.phase !== 'playing' || !t.seats.some((s) => s.userId === me.id)) return { ok: false, error: 'Você não está jogando' };
-        if (t.game === 'golf') return { ok: false, error: 'Golfe não tem empate combinado' };
+        if (byUser(t)) return { ok: false, error: 'Esse jogo não tem empate combinado' };
         if (t.drawOffer && t.drawOffer !== me.id) { this.gameFinish(d.roomId, t, { draw: true, how: 'acordo' }); return { ok: true, draw: true }; }
         t.drawOffer = me.id;
         this.gameSet(d.roomId, t);
@@ -511,7 +584,7 @@ export function gameHandlers(H) {
     // No clock and the other side hasn't moved in WO_MS: the waiting player takes the win.
     'game:wo': H(function ({ att, me, d }) {
       return locked(this, att, d, (t) => {
-        if (!t || t.phase !== 'playing' || t.clock || t.game === 'golf') return { ok: false, error: 'Não dá' };
+        if (!t || t.phase !== 'playing' || t.clock || byUser(t)) return { ok: false, error: 'Não dá' };
         const cur = COLORS.indexOf(t.turn);
         if (t.seats[1 - cur]?.userId !== me.id) return { ok: false, error: 'Só quem está esperando a vez' };
         if (Date.now() - t.turnAt < this.gameT(WO_MS)) return { ok: false, error: 'Ainda não deu 3 minutos' };
