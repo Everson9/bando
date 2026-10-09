@@ -1,5 +1,8 @@
 # STATE
 
+## ACUMULANDO pra próxima (não publicar sozinho, dono pediu)
+- 065379e: modal de confirmação (ex.: sair) não aparecia em tela cheia; agora entra dentro do elemento em tela cheia (vídeo puro sai da tela cheia antes).
+
 ## 0.2.43 PUBLICADA (09/10 ~16:35): servidor + Windows; Mac via Codemagic (ver linha abaixo). Tag v0.2.43 = 6c02966
 - Golfe: buraco voltou (gramado afunda no funil + sombra), buraco mais generoso, sons sem loop.
 - Golfe mapa 2 "Mundo Invertido" (6 buracos: portais, rio de lava, impulso, blocos que se mexem, chão de fogo, céu vermelho). Escolha de mapa ao abrir a mesa.
