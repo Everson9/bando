@@ -296,10 +296,10 @@ export const gameMethods = {
     if (!Number.isFinite(angle) || !Number.isFinite(power) || power < 0 || power > 1 || Math.abs(angle) > 100) return { ok: false, error: 'Tacada inválida' };
     const st = t.state, ball = st.balls[me.id];
     // The stroke starts when the mouse was let go (the shooter's PC already plays it from there):
-    // their server-clock time, at most 400 ms back: enough for the trip here, too little to shop for
-    // a windmill phase (Codex r6). Older: the server's time wins and its trajectory replaces the local one.
+    // their server-clock time, at most 250 ms back: about the trip here, too little to shop for a
+    // windmill phase (Codex r6/r7; a scripted client could still nudge it by a fraction of a turn). Older: the server's time wins and its trajectory replaces the local one.
     const now = Date.now(), at = +d.move?.at;
-    const seq = st.shotSeq + 1, startMs = Number.isFinite(at) ? Math.round(Math.min(now, Math.max(now - 400, at))) : now;
+    const seq = st.shotSeq + 1, startMs = Number.isFinite(at) ? Math.round(Math.min(now, Math.max(now - 250, at))) : now;
     const req = { course: st.course || 0, hole: st.hole, from: ball.pos, angle, power, startMs, matchId: t.matchId, shotSeq: seq };
     let r;
     if (this.env?.GOLF) {
@@ -391,7 +391,7 @@ export function gameHandlers(H) {
           if (!t.seats.some((s) => s.userId === me.id)) {
             if (t.seats.length >= GAMES.golf.seats) {
               // Full of last round's players: the seat of one who hasn't confirmed goes to me.
-              const i = t.seats.findIndex((s) => !t.ready.includes(s.userId));
+              const i = t.seats.findIndex((s) => !t.ready.includes(s.userId) && s.userId !== t.by); // never the opener's seat
               if (i < 0) return { ok: false, error: 'Mesa cheia' };
               t.seats.splice(i, 1);
             }
@@ -402,6 +402,23 @@ export function gameHandlers(H) {
         }
         t.moveAt = Date.now();
         this.gameSet(d.roomId, t);
+        return { ok: true };
+      });
+    }),
+    // "Sair do jogo": out of the seat, the queue and the rematch list; mid-match it gives the match up.
+    'game:leave': H(function ({ att, me, d }) {
+      return locked(this, att, d, (t) => {
+        if (!t) return { ok: true };
+        if (t.phase === 'playing' && t.seats.some((s) => s.userId === me.id) && !t.state?.balls?.[me.id]?.gone) this.gameOut(d.roomId, t, me.id, 'desistência');
+        const now = this.gameGet(d.roomId);
+        if (!now) return { ok: true };
+        now.queue = now.queue.filter((q) => q !== me.id);
+        if (now.ready) now.ready = now.ready.filter((u) => u !== me.id);
+        // Mid-golf the seat stays (the ball is out of play) so the round's scorecard keeps the player.
+        if (now.phase !== 'playing') now.seats = now.seats.filter((s) => s.userId !== me.id);
+        if (now.by === me.id) now.by = now.seats.find((s) => s.userId !== me.id)?.userId || null;
+        if (now.phase !== 'playing' && !now.seats.length) { this.gameSet(d.roomId, null); return { ok: true }; }
+        this.gameSet(d.roomId, now);
         return { ok: true };
       });
     }),

@@ -235,6 +235,28 @@ const until = async (fn, ms = 8000, step = 100) => { const t0 = Date.now(); whil
   await G(B, 'game:close');
   await until(() => !T(A));
 
+  // ---- Sair do jogo (dono pediu: sair sem ser dono estava confuso) ----
+  await G(B, 'game:open', { game: 'chess' });
+  await G(C, 'game:sit'); await G(D, 'game:sit');
+  await until(() => T(A)?.queue?.length === 1);
+  r = await G(D, 'game:leave');
+  await until(() => !T(A)?.queue?.length);
+  ok(r.ok && !T(A).queue.length, 'sair do jogo: quem estava na fila sai da fila');
+  r = await G(B, 'game:leave');
+  await until(() => T(A)?.by === C.me.id);
+  ok(r.ok && T(A).by === C.me.id && T(A).seats.length === 1, 'sair do jogo: quem abriu sai, a mesa passa pro outro sentado');
+  await G(A, 'game:sit');
+  await until(() => T(A)?.seats?.length === 2);
+  await G(C, 'game:start');
+  await until(() => T(A)?.phase === 'playing');
+  m = T(A).matchId;
+  r = await G(A, 'game:leave');
+  await until(() => T(A)?.result?.matchId === m);
+  ok(T(A).result.how === 'desistência' && T(A).result.winners.join() === C.me.id && !T(A).seats.some((x) => x.userId === A.me.id), 'sair no meio da partida = desistência, e sai da cadeira', JSON.stringify(T(A).result));
+  r = await G(C, 'game:leave');
+  await until(() => !T(A));
+  ok(!T(A), 'último a sair: a mesa some');
+
   // ---- minigolfe: 3 jogadores, um de cada vez, física no GolfSim ----
   await G(B, 'game:open', { game: 'golf', holes: 3 }); // holes is ignored now: always the whole course
   for (const X of [A, C]) await G(X, 'game:sit');

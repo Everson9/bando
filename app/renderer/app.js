@@ -2667,7 +2667,8 @@ function stageTiles() {
   // small card to come back.
   const wcur = watch.state?.current;
   if (wcur) tiles.push(watch.leftKey === wcur.key ? { key: 'watch-off', kind: 'watch-off' } : { key: 'watch', kind: 'watch' });
-  if (game.table) tiles.push({ key: 'game', kind: 'game' }); // the room's game table (joguinhos.md)
+  // The room's game table (joguinhos.md); "Esconder" leaves a small card to come back (until the next match).
+  if (game.table) tiles.push(game.hidden && game.hidden === game.table.matchId ? { key: 'game-off', kind: 'game-off' } : { key: 'game', kind: 'game' });
   for (const p of list) {
     const isMe = p.socketId === net.id;
     const u = isMe ? S.me : user(p.userId);
@@ -2986,6 +2987,14 @@ function renderStage() {
     }
     if (t.kind === 'game') {
       renderGameTile(el, body);
+      return;
+    }
+    if (t.kind === 'game-off') {
+      el.className = `tile watch-tile-wrap ${el.classList.contains('enter') ? 'enter' : ''}`;
+      $('.tag', el).hidden = true;
+      const tb = game.table;
+      const html = `<div class="watch-card">${icon('game')}<b>${GAME_NAMES[tb.game]} rolando</b><button class="btn primary" data-act="gshow">Ver o jogo</button></div>`;
+      if (body.dataset.sig !== html) { body.innerHTML = html; body.dataset.sig = html; body.dataset.kind = 'game-off'; }
       return;
     }
     if (t.kind === 'avatar') {
@@ -3379,7 +3388,7 @@ async function loadGame(roomId) {
   game.table = r.table;
   mark('stage');
 }
-function resetGame() { golfDrop(); Object.assign(game, { roomId: null, table: null, sel: null }); if (S.focusKey === 'game') S.focusKey = null; }
+function resetGame() { golfDrop(); Object.assign(game, { roomId: null, table: null, sel: null, hidden: null }); if (S.focusKey === 'game') S.focusKey = null; }
 // The 3D view (three.js, ~0.7 MB) loads only when a golf table shows up, and goes with it.
 function golfDrop() { game.golf?.destroy(); game.golf = null; game.golfHost = null; }
 net.on('game:update', ({ roomId, table, now }) => {
@@ -3393,7 +3402,7 @@ net.on('game:update', ({ roomId, table, now }) => {
   if (!before && table.by !== S.me.id) { toast(`${user(table.by).name} abriu uma mesa de ${GAME_NAMES[table.game]}`); sfx('open', gameVolume); }
   if (table.phase === 'playing' && before && before.phase !== 'playing') sfx('start', gameVolume);
   // A match starting takes the stage; a new turn drops a half-made selection.
-  if (table.phase === 'playing' && before?.phase !== 'playing') S.focusKey = 'game';
+  if (table.phase === 'playing' && before?.phase !== 'playing' && game.hidden !== table.matchId) S.focusKey = 'game';
   if (table.turn !== before?.turn || table.matchId !== before?.matchId) game.sel = null;
   if (table.game !== 'golf' && table.phase === 'playing') {
     if (before?.phase === 'playing' && table.turn !== before.turn) sfx(table.turn && gameSeatOf(table, S.me.id) === GAME_COLORS.indexOf(table.turn) ? 'myTurn' : 'move', gameVolume);
@@ -3472,13 +3481,13 @@ function renderGameTile(el, body) {
   const btns = [];
   if (me < 0 && !inQueue) btns.push(!playing && tb.seats.length < 2 ? ['gsit', 'Sentar', 'primary'] : ['gsit', 'Entrar na fila', 'primary']);
   if (inQueue) btns.push(['gstand', 'Sair da fila']);
-  if (me >= 0 && !playing) btns.push(['gstand', 'Levantar']);
   if (!playing && tb.seats.length === 2 && canManageGame(tb)) btns.push(['gstart', 'Começar', 'primary']);
   if (me >= 0 && playing) {
     btns.push(['gdraw', tb.drawOffer && tb.drawOffer !== S.me.id ? 'Aceitar empate' : 'Propor empate']);
     if (!tb.clock && !myTurn) btns.push(['gwo', 'Ganhar por W.O.']);
-    btns.push(['gresign', 'Desistir', 'danger']);
   }
+  if (me >= 0) btns.push(['gleave', 'Sair do jogo', playing ? 'danger' : '']);
+  btns.push(['ghide', 'Esconder', 'ghost']);
   if (canManageGame(tb)) btns.push(['gclose', 'Fechar mesa', 'ghost']);
   const inRoom = new Set((S.voice[engine.roomId] || []).map((p) => p.userId));
   const seated = new Set([...tb.seats.map((s) => s.userId), ...tb.queue]);
@@ -3550,9 +3559,9 @@ function renderGolfTile(body, tb) {
   if (!playing && res) btns.push(['gready', ready.includes(S.me.id) ? 'Não vou jogar' : 'Jogar de novo', ready.includes(S.me.id) ? '' : 'primary']);
   if (me < 0 && !inQueue && !(res && !playing)) btns.push(!playing && tb.seats.length < 4 ? ['gsit', 'Sentar', 'primary'] : ['gsit', 'Entrar na fila', 'primary']);
   if (inQueue) btns.push(['gstand', 'Sair da fila']);
-  if (me >= 0 && !playing) btns.push(['gstand', 'Levantar']);
   if (!playing && tb.seats.length >= 1 && canManageGame(tb)) btns.push(['gstart', 'Começar', 'primary']);
-  if (me >= 0 && playing && !st.balls[S.me.id]?.gone) btns.push(['gresign', 'Desistir', 'danger']);
+  if (me >= 0 && !(playing && st.balls[S.me.id]?.gone)) btns.push(['gleave', 'Sair do jogo', playing ? 'danger' : '']);
+  btns.push(['ghide', 'Esconder', 'ghost']);
   if (canManageGame(tb)) btns.push(['gclose', 'Fechar mesa', 'ghost']);
   const html = `<div class="gtitle">Minigolfe <small class="muted">· ${st ? `buraco ${st.hole + 1} de ${st.holes} · ${esc(hole.name)} · par ${hole.par}` : '9 buracos'}</small></div>
     ${rows}
@@ -3610,6 +3619,13 @@ function gameAction(act, e) {
   if (act === 'gdraw') return req('game:draw');
   if (act === 'gwo') return req('game:wo');
   if (act === 'gresign') return confirmAction('Desistir da partida?', 'Conta como derrota no ranking.', 'Desistir').then((y) => y && req('game:resign'));
+  if (act === 'gleave') {
+    const mid = tb.phase === 'playing' && gameSeatOf(tb, S.me.id) >= 0;
+    const go = () => req('game:leave').then((r) => { if (r?.ok) { game.hidden = tb.matchId; S.focusKey = null; mark('stage'); } });
+    return mid ? confirmAction('Sair do jogo?', 'A partida está rolando: sair conta como desistência.', 'Sair').then((y) => y && go()) : go();
+  }
+  if (act === 'ghide') { game.hidden = tb.matchId; if (S.focusKey === 'game') S.focusKey = null; return mark('stage'); }
+  if (act === 'gshow') { game.hidden = null; S.focusKey = 'game'; return mark('stage'); }
   if (act === 'gclose') return confirmAction('Fechar a mesa?', tb.phase === 'playing' ? 'A partida acaba sem resultado pra ninguém.' : 'A mesa e a fila somem.', 'Fechar').then((y) => y && req('game:close'));
 }
 // Small yes/no modal for the actions that can't be undone.

@@ -221,6 +221,14 @@ async function main() {
   ok(cam.d < 2 && cam.vis.length === 1 && cam.vis[0], 'depois da tacada, a câmera vai pra bola de quem joga agora (e só ela aparece)', JSON.stringify(cam));
   const camB = await js(beto, `const v = window.__bando.game.golf, t = window.__bando.game.table; const b = t.state.balls[t.turn]; return Math.hypot(v.camLook.x - b.pos[0], v.camLook.z - b.pos[1])`);
   ok(camB < 2, 'no PC do Beto (a vez dele) também', String(camB));
+  // Esconder: o jogo vira um cartãozinho só pra quem escondeu; "Ver o jogo" volta.
+  await btn(beto, 'ghide'); await wait(600);
+  const off = await js(beto, "return { off: !!document.querySelector('.tile[data-key=\"game-off\"]'), on: !!document.querySelector('.tile[data-key=\"game\"]') }");
+  const anaOn = await js(ana, "return !!document.querySelector('.tile[data-key=\"game\"] canvas')");
+  ok(off.off && !off.on && anaOn, 'esconder: Beto fica com o cartão, a Ana continua vendo o jogo', JSON.stringify(off));
+  await js(beto, "document.querySelector('.tile[data-key=\"game-off\"] [data-act=\"gshow\"]').click(); return 1");
+  const back2 = await gpoll(beto, (s2) => s2.canvas, 6000);
+  ok(back2?.canvas, 'ver o jogo: volta o 3D');
   // Fim da rodada: pódio nos dois, e "Jogar de novo".
   await js(beto, `return await window.__bandoNet.request('game:resign', { roomId: ${JSON.stringify(room)} })`);
   await wait(1500);
