@@ -1,5 +1,10 @@
 # STATE
 
+## SESSÃO ENCERRADA 09/10 ~19h45 — próximo: retorno da galera / nova feature
+- No ar: servidor 0.2.44, app 0.2.45 (Windows + Mac). Pendências do Bando: só os 2 e-mails que dependem de domínio.
+- Voz em rede ruim: acompanhar pelos relatórios (painel → "Voz minuto a minuto"); dono reporta quando uma voz ficar ruim.
+- Release: Codex revisa antes; Mac via `node scripts/mac-bitrise.js <versão>`.
+
 ## 0.2.45 PUBLICADA (09/10 ~19h15): Windows + Mac (só app; servidor = 0.2.44)
 - Retorno do dono 09/10 ~19h30, em call na 0.2.45: "call tá boa, sem vento" (corte por voz e supressão de ruído aprovados no uso real). Falta só o número do WDOBLIZ no relatório (voz minuto a minuto).
 - 784b93f: "demônios invisíveis" = blocos deslizantes do mundo de fogo nasciam na origem e caíam no grupo do mundo verde (invisíveis no fogo). Posicionados na criação; test/golf-mundos.js confere cada peça móvel no mundo certo. Codex revisou (nada).
