@@ -1,0 +1,24 @@
+# Mac installer on Codemagic (free macOS minutes), the same build as the `mac` job in
+# .github/workflows/build.yml. Started by hand in Codemagic (or by a v* tag); the .dmg comes out
+# as an artifact and goes to the bucket with `node scripts/publicar.js --only=mac --version=X`.
+workflows:
+  mac:
+    name: Bando Mac (dmg universal)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      node: 20
+      vars:
+        CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    triggering:
+      events:
+        - tag
+      tag_patterns:
+        - pattern: 'v*'
+    scripts:
+      - name: Install
+        script: npm ci
+      - name: Build
+        script: npx electron-builder --mac dmg --universal --publish never
+    artifacts:
+      - dist/Bando-Mac.dmg
