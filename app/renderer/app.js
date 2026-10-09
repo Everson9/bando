@@ -2945,7 +2945,7 @@ setInterval(async () => {
     while (h.length > 2 && now - h[1].t >= UPLINK_BAD.windowMs) h.shift();
     uplinkHist.set(x.key, h);
     const old = h[0], sent = x.sent - old.sent, lost = x.lost - old.lost;
-    if (now - old.t >= UPLINK_BAD.windowMs && sent >= UPLINK_BAD.minPackets) worst = Math.max(worst, (lost * 100) / (sent + lost));
+    if (now - old.t >= UPLINK_BAD.windowMs && sent >= UPLINK_BAD.minPackets) worst = Math.max(worst, (lost * 100) / sent); // packetsSent already counts the lost ones
   }
   for (const k of [...uplinkHist.keys()]) if (!list.some((x) => x.key === k)) uplinkHist.delete(k);
   if (worst > UPLINK_BAD.pct && now - uplinkWarnedAt > UPLINK_BAD.gapMs) {

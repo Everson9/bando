@@ -2775,10 +2775,10 @@ export class VoiceEngine extends EventTarget {
   // ones the other end says it lost (RTCP, cumulative). app.js turns it into "your internet is
   // losing packets" for the person whose Wi-Fi is the problem.
   async micUplink() {
-    const mine = this.mic?.getAudioTracks() || [];
     const senders = [];
     for (const [sid, p] of this.peers) for (const [s, k] of p.senderStreams) if (k === 'mic' && s.track) senders.push(['p2p:' + sid, s]);
-    for (const s of this.sfu?.pc?.getSenders() || []) if (s.track && mine.includes(s.track)) senders.push(['sfu', s]);
+    const sm = this.sfuMine?.mic?.sender; // published through sfuPub (this.sfu only pulls)
+    if (sm?.track) senders.push(['sfu', sm]);
     const out = [];
     for (const [key, s] of senders) {
       let sent = 0, lost = 0;
