@@ -137,3 +137,13 @@ esquema de mesa, fila, pódio e ranking que os outros jogos já têm.
    (posições e bolas na mesa) — nada ressuscita, tudo termina igual em todos os PCs.
 6. **Tempo esgotado** (45 s sem tacar): Bola 8 e Sinuquinha = falta (o outro tem bola na mão; na
    Sinuquinha ganha os pontos da bola da vez). Mata-mata = perde 1 vida e passa a vez.
+
+## Fechamentos da Codex r3 (última rodada)
+1. **Giro em toda colisão bola-bola** (qualquer modo, inclusive Mata-mata e choques em cadeia): cada
+   bola mantém o próprio `r` e as duas trocam só a componente normal de `v`. A que estava parada sai
+   deslizando (r = 0 ≠ v); a que vinha rolando continua com o giro (o "segue").
+2. **Tacada validada**: ângulo finito (|ângulo| < 100 rad), força finita entre 0 e 1 (v = força × 7 m/s);
+   fora disso é recusada antes de simular.
+3. **Trajetória compacta**: por bola, `[quadro inicial, x0, z0, dx1, dz1, dx2, dz2, ...]` em mm inteiros
+   (diferença do quadro anterior), só enquanto ela se mexe. Teto de 120 KB por tacada (medido no teste
+   com a quebra mais forte).
