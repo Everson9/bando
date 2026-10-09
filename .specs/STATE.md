@@ -2,6 +2,7 @@
 
 ## ACUMULANDO pra próxima (não publicar sozinho, dono pediu)
 - 065379e: modal de confirmação (ex.: sair) não aparecia em tela cheia; agora entra dentro do elemento em tela cheia (vídeo puro sai da tela cheia antes).
+- ad8bca6: Mundo Invertido v2 — mundos a 60 m (só o mundo da câmera é desenhado, céu/névoa próprios, clarão ao atravessar), portais de ida e volta em todo buraco (roxo leva pro fogo, ciano volta), demônios que andam e rebatem a bola, sons de portal/lava/impulso/bola/demônio (antes não existiam). **Muda a física do servidor: lançar servidor + app juntos; jogos exigem 0.2.44 (package.json já em 0.2.44).** Fotos: Desktop/fotos-joguinhos/mundo-invertido-v2.
 
 ## 0.2.43 PUBLICADA (09/10 ~16:35): servidor + Windows; Mac via Codemagic (ver linha abaixo). Tag v0.2.43 = 6c02966
 - Golfe: buraco voltou (gramado afunda no funil + sombra), buraco mais generoso, sons sem loop.
