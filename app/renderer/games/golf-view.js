@@ -338,7 +338,9 @@ export class GolfView {
     const r = simulate(courseOf(st).holes[st.hole], ball.pos, angle, power, at);
     this.anim = { uid: this.me, hole: st.hole, traj: r.traj, events: r.events, startMs: at, strokes: (ball.strokes[st.hole] || 0) + 1, result: r.result, played: 0, sounded: false, local: true };
     this.camYaw = 0; this.dirty = true;
-    this.onShot(angle, power, at);
+    Promise.resolve(this.onShot(angle, power, at)).then((ok) => {
+      if (ok === false && this.anim?.local && this.anim.startMs === at) { this.anim = null; this.dirty = true; this.camMoving = true; }
+    });
   }
   #aimAt(e) {
     const st = this.#state(), ball = st?.balls[this.me];

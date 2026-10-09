@@ -285,11 +285,22 @@ const until = async (fn, ms = 8000, step = 100) => { const t0 = Date.now(); whil
   m = T(A).matchId;
   const tturn = T(A).turn, TX = tturn === A.me.id ? A : B;
   await wait(400);
-  const atMs = Date.now() - 300;
-  r = await G(TX, 'game:move', { matchId: m, move: { angle: 0, power: 0.3, at: atMs } });
+  const atMs = Date.now() - 150;
+  r = await TX.net.request('game:move', { roomId: r1, matchId: m, move: { angle: 0, power: 0.3, at: atMs } });
   await until(() => T(A)?.state?.shotSeq === 1);
-  ok(r.ok && Math.abs(T(A).state.shot.startMs - atMs) < 1500, 'golfe: a tacada começa na hora em que o mouse foi solto', String(T(A).state.shot.startMs - atMs));
+  ok(r.ok && Math.abs(T(A).state.shot.startMs - atMs) < 120, 'golfe: a tacada começa na hora em que o mouse foi solto', String(T(A).state.shot.startMs - atMs));
   await G(TX, 'game:resign');
+  await until(() => T(A)?.phase === 'open');
+  // Ninguém confirmou "Jogar de novo": só quem começa joga (Codex r6, antes voltavam todos).
+  r = await G(B, 'game:start');
+  await until(() => T(A)?.phase === 'playing');
+  ok(r.ok && T(A).seats.map((x) => x.userId).join() === B.me.id, 'golfe: sem confirmação, a nova rodada não arrasta ninguém', JSON.stringify(T(A).seats.map((x) => x.userId)));
+  m = T(A).matchId;
+  const old = Date.now() - 1400;
+  r = await G(B, 'game:move', { matchId: m, move: { angle: 0, power: 0.3, at: old } });
+  await until(() => T(A)?.state?.shotSeq === 1);
+  ok(T(A).state.shot.startMs - old >= 900, 'golfe: hora de soltar muito antiga é cortada (não dá pra escolher a fase do moinho)', String(T(A).state.shot.startMs - old));
+  await G(B, 'game:resign');
   await until(() => T(A)?.phase === 'open');
   // Sozinho: treino, não conta.
   await G(B, 'game:close');

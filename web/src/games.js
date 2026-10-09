@@ -296,9 +296,10 @@ export const gameMethods = {
     if (!Number.isFinite(angle) || !Number.isFinite(power) || power < 0 || power > 1 || Math.abs(angle) > 100) return { ok: false, error: 'Tacada inválida' };
     const st = t.state, ball = st.balls[me.id];
     // The stroke starts when the mouse was let go (the shooter's PC already plays it from there):
-    // their server-clock time, at most 1.5 s back (a later or older one is clamped).
+    // their server-clock time, at most 400 ms back: enough for the trip here, too little to shop for
+    // a windmill phase (Codex r6). Older: the server's time wins and its trajectory replaces the local one.
     const now = Date.now(), at = +d.move?.at;
-    const seq = st.shotSeq + 1, startMs = Number.isFinite(at) ? Math.round(Math.min(now, Math.max(now - 1500, at))) : now;
+    const seq = st.shotSeq + 1, startMs = Number.isFinite(at) ? Math.round(Math.min(now, Math.max(now - 400, at))) : now;
     const req = { course: st.course || 0, hole: st.hole, from: ball.pos, angle, power, startMs, matchId: t.matchId, shotSeq: seq };
     let r;
     if (this.env?.GOLF) {
@@ -388,7 +389,12 @@ export function gameHandlers(H) {
         if (t.ready.includes(me.id)) t.ready = t.ready.filter((u) => u !== me.id);
         else {
           if (!t.seats.some((s) => s.userId === me.id)) {
-            if (t.seats.length >= GAMES.golf.seats) return { ok: false, error: 'Mesa cheia' };
+            if (t.seats.length >= GAMES.golf.seats) {
+              // Full of last round's players: the seat of one who hasn't confirmed goes to me.
+              const i = t.seats.findIndex((s) => !t.ready.includes(s.userId));
+              if (i < 0) return { ok: false, error: 'Mesa cheia' };
+              t.seats.splice(i, 1);
+            }
             t.seats.push({ userId: me.id, sid: att.sid });
             t.queue = t.queue.filter((q) => q !== me.id);
           }
@@ -415,7 +421,7 @@ export function gameHandlers(H) {
         if (!t || t.phase !== 'open') return { ok: false, error: 'Não tem mesa esperando' };
         if (t.by !== me.id && !isMod(this, me, d.roomId)) return { ok: false, error: 'Só quem abriu a mesa começa' };
         // Golf after a round: only who said "Jogar de novo" (and whoever starts it) keeps the seat.
-        if (t.game === 'golf' && t.result && t.ready?.length) t.seats = t.seats.filter((s) => s.userId === me.id || t.ready.includes(s.userId));
+        if (t.game === 'golf' && t.result) t.seats = t.seats.filter((s) => s.userId === me.id || (t.ready || []).includes(s.userId));
         if (t.seats.length < GAMES[t.game].min) return { ok: false, error: 'Falta gente na mesa' };
         // Everyone seated must be in the call right now (a seat kept by a fall would hand out a win).
         const here = new Set(this.voiceList(d.roomId).map((p) => p.socketId));

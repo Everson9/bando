@@ -3513,7 +3513,7 @@ function renderGolfTile(body, tb) {
         now: () => Date.now() + game.offset,
         nameOf: (u) => user(u).name, volume: gameVolume,
         onGone: (v) => { if (game.golf === v) { game.golf = null; game.golfHost = null; } },
-        onShot: (angle, power, at) => net.request('game:move', { roomId: engine.roomId, matchId: game.table?.matchId, move: { angle, power, at } }).then((r) => { if (!r?.ok) toast(r?.error || 'Não deu', true); }),
+        onShot: (angle, power, at) => net.request('game:move', { roomId: engine.roomId, matchId: game.table?.matchId, move: { angle, power, at } }).then((r) => { if (!r?.ok) toast(r?.error || 'Não deu', true); return !!r?.ok; }),
       });
       if (game.table) game.golf.update(game.table, S.me.id);
     }).catch((e) => toast('O minigolfe não abriu: ' + e.message, true));
