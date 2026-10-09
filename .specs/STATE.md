@@ -1,5 +1,11 @@
 # STATE
 
+## EM ANDAMENTO (2026-10-08 ~23:40) — golfe rodada 3, commitado NAO lancado (v0.2.40 no package.json, sem tag)
+- Feito: previsao local da tacada (move.at), funil/borda/queda no buraco, folga 45 cm nas pistas, podio + game:ready. Testes verdes.
+- Codex r1 (revisar), corrigir antes de lancar: (1) move.at deixa escolher fase do moinho -> limitar a ~250 ms ou usar so pra animacao; (2) start com ready vazio reabre todos -> exigir ready apos resultado; (3) espectador nao confirma com 4 assentos herdados; (4) tacada recusada/erro de rede deixa animacao fantasma -> cancelar previsao no erro.
+- Depois: rodar testes, Codex r2, deploy servidor (call vazia ou dono ok), tag v0.2.40, build win + Codemagic mac, publicar.
+
+
 ## 0.2.39 PUBLISHED — Windows + Mac (2026-10-08 ~23:00), app only: golf camera holds still while aiming, softer wheel, sounds for table opened / match started
 
 ## 0.2.38 PUBLISHED — Windows + Mac (2026-10-08 ~22:40) + server eb52dd61
