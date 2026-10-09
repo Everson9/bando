@@ -7,10 +7,11 @@
 // blades, and a fast ball over the cup hits the rim and spins out. Fixed step 1/120 s, 15 s at most.
 // 09/10 (owner): the other players' balls stay on the green and get knocked around (ball-ball hits),
 // and the "Mundo Invertido" course adds portals, lava, boost pads and sliding blocks.
-import { heightAt, spinnerAngle, sliderOffset, BALL_R, CUP_R, MAX_SPEED } from './golf-course.js';
+import { heightAt, spinnerAngle, sliderOffset, demonAt, DEMON_R, BALL_R, CUP_R, MAX_SPEED } from './golf-course.js';
 
 const DT = 1 / 120, MAX_STEPS = 120 * 15, SAMPLE = 4; // 30 Hz samples
 const G = 9.8, ROLL = 1.1, WALL_E = 0.7, POST_E = 0.85, BALL_E = 0.9;
+const DEMON_KICK = 4; // m/s: a demon throws the ball away at least this fast
 // The ball drops once its edge hangs over the cup (centre within CUP_R + 3 cm), when slower than
 // this; off-centre it must be slower (it only clips the cup). Owner, 09/10: slow balls rolled over.
 const CATCH_R = CUP_R + 0.03;
@@ -77,7 +78,7 @@ export function simulate(hole, from, angle, power, startMs, others = []) {
   const me = balls[0];
   me.moved = true;
   const events = [], hits = [];
-  // Sound cues for the app: { f: trajectory frame, k: wall | post | spin | ball | rim | cup | portal | lava | boost, v }.
+  // Sound cues for the app: { f: trajectory frame, k: wall | post | spin | ball | rim | cup | portal | lava | boost | demon, v }.
   const last = {};
   const cue = (k, v, step, frame) => {
     if (!v) return;
@@ -88,7 +89,7 @@ export function simulate(hole, from, angle, power, startMs, others = []) {
   const sample = () => { for (const b of balls) if (b.live) b.traj.push([mm(b.x), mm((heightAt(hole, b.x, b.z) ?? 0) + BALL_R), mm(b.z)]); };
   sample();
   let still = 0, step = 0;
-  const portals = hole.portals || [], lava = hole.lava || [], boosts = hole.boosts || [], sliders = hole.sliders || [];
+  const portals = hole.portals || [], lava = hole.lava || [], boosts = hole.boosts || [], sliders = hole.sliders || [], demons = hole.demons || [];
   for (; step < MAX_STEPS; step++) {
     const frame = me.traj.length;
     let vmax = 0;
@@ -121,6 +122,18 @@ export function simulate(hole, from, angle, power, startMs, others = []) {
           const [ox, oz, vx, vz] = sliderOffset(sl, ms), [x0, z0, x1, z1] = sl.r;
           const X0 = x0 + ox, Z0 = z0 + oz, X1 = x1 + ox, Z1 = z1 + oz;
           for (const w of [[X0, Z0, X1, Z0], [X1, Z0, X1, Z1], [X1, Z1, X0, Z1], [X0, Z1, X0, Z0]]) cue('wall', hitSegment(b, w[0], w[1], w[2], w[3], WALL_E, vx, vz), step, frame);
+        }
+        for (const d of demons) {
+          // Touching a demon: out of its body and thrown straight away from it, hard.
+          const [dx, dz, dvx, dvz] = demonAt(d, ms);
+          let nx = b.x - dx, nz = b.z - dz;
+          const dist = Math.sqrt(nx * nx + nz * nz), min = DEMON_R + BALL_R;
+          if (dist >= min) continue;
+          if (dist === 0) { nx = 0; nz = -1; } else { nx /= dist; nz /= dist; }
+          b.x = dx + nx * min; b.z = dz + nz * min;
+          const v = Math.max(DEMON_KICK, Math.sqrt(b.vx * b.vx + b.vz * b.vz));
+          b.vx = nx * v + dvx; b.vz = nz * v + dvz;
+          cue('demon', 1, step, frame);
         }
       }
       // Ball-ball, in a fixed order (same result on every PC).

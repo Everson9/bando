@@ -33,6 +33,12 @@ const SOUNDS = {
   wall: (v, s) => { noise(0.08, { gain: 0.35 * s, freq: 500, q: 1.5 }, v); tone(180, 0.09, { type: 'triangle', gain: 0.12 * s, slide: 0.7 }, v); },
   post: (v, s) => tone(420, 0.25, { type: 'sine', gain: 0.18 * s, slide: 1.6 }, v),
   spin: (v, s) => { noise(0.1, { gain: 0.3 * s, freq: 900, q: 3 }, v); tone(260, 0.12, { type: 'square', gain: 0.05 * s, slide: 0.8 }, v); },
+  ball: (v, s) => { tone(1500, 0.05, { type: 'sine', gain: 0.2 * s, slide: 0.7 }, v); noise(0.03, { gain: 0.25 * s, freq: 4200, q: 3 }, v); },
+  portal: (v) => { tone(220, 0.35, { type: 'sine', gain: 0.14, slide: 4 }, v); tone(330, 0.3, { type: 'triangle', gain: 0.06, slide: 3, at: 0.05 }, v); },
+  lava: (v) => { noise(0.45, { gain: 0.4, freq: 700, q: 0.7 }, v); tone(160, 0.4, { type: 'sawtooth', gain: 0.05, slide: 0.4 }, v); },
+  boost: (v) => { tone(300, 0.22, { type: 'square', gain: 0.05, slide: 2.6 }, v); noise(0.18, { gain: 0.2, freq: 2400, q: 1 }, v); },
+  // The demon swats the ball: a low growl and a thwack.
+  demon: (v) => { tone(90, 0.45, { type: 'sawtooth', gain: 0.09, slide: 0.6 }, v); tone(70, 0.4, { type: 'square', gain: 0.05, slide: 0.8, at: 0.03 }, v); noise(0.09, { gain: 0.45, freq: 900, q: 1.2 }, v); },
   cup: (v) => { tone(300, 0.12, { type: 'sine', gain: 0.2, slide: 0.5 }, v); [660, 830, 990].forEach((f, i) => tone(f, 0.25, { type: 'triangle', gain: 0.12, at: 0.12 + i * 0.09 }, v)); },
   ace: (v) => [660, 830, 990, 1320].forEach((f, i) => tone(f, 0.35, { type: 'triangle', gain: 0.14, at: i * 0.09 }, v)),
   myTurn: (v) => { tone(740, 0.16, { type: 'triangle', gain: 0.13 }, v); tone(988, 0.22, { type: 'triangle', gain: 0.13, at: 0.12 }, v); },
@@ -46,7 +52,7 @@ const SOUNDS = {
 };
 // A sound never repeats faster than this (owner, 09/10: at the end of a game one kept repeating):
 // hits may come quickly, notices and fanfares can't loop.
-const IMPACT = new Set(['wall', 'post', 'spin', 'rim', 'stroke', 'move']);
+const IMPACT = new Set(['wall', 'post', 'spin', 'rim', 'stroke', 'move', 'ball']);
 const lastAt = {};
 // strength 0..1 scales the impact sounds by how hard the ball hit.
 export function sfx(name, volume, strength = 1) {

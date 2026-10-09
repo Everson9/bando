@@ -2,7 +2,7 @@
 // the trajectories the server returns; the app has no physics. Loaded only when a golf table opens.
 // The player on turn aims by pulling back from the ball and letting go (slingshot): onShot(angle, power).
 import * as THREE from '../vendor/three.module.min.js';
-import { COURSES, heightAt, spinnerAngle, sliderOffset, BALL_R, CUP_R, BOWL_R, holePoints } from './golf-course.js';
+import { COURSES, heightAt, spinnerAngle, sliderOffset, demonAt, worldOf, areaOf, DEMON_R, BALL_R, CUP_R, BOWL_R, holePoints } from './golf-course.js';
 import { sfx } from './sfx.js';
 import { simulate } from './golf-sim.js';
 const courseOf = (st) => COURSES[st?.course || 0] || COURSES[0];
@@ -76,6 +76,8 @@ export class GolfView {
     this.walls = []; this.camYaw = 0; this.banners = []; this.lastTurn = null;
     // Big centred notices: "Sua vez!", "Buraco!", the next hole.
     this.bannerEl = document.createElement('div'); this.bannerEl.className = 'golf-banner'; host.append(this.bannerEl);
+    // Crossing a portal: a short flash of the destination world's colour over the view.
+    this.flashEl = document.createElement('div'); this.flashEl.className = 'golf-flash'; host.append(this.flashEl);
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'low-power' });
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.1;
@@ -164,6 +166,11 @@ export class GolfView {
     this.renderer.dispose(); this.renderer.domElement.remove();
   }
 
+  #flash(world) {
+    const el = this.flashEl;
+    el.className = 'golf-flash'; void el.offsetWidth; // restart the animation
+    el.className = `golf-flash go ${world}`;
+  }
   #queue(at, text, kind, sound) { this.banners.push({ at, text, kind, sound }); this.banners.sort((a, b) => a.at - b.at); this.dirty = true; }
   #banner(text, kind) {
     const el = this.bannerEl;
@@ -277,7 +284,7 @@ export class GolfView {
       this.spinners.push({ s, blade });
     }
     // Mundo Invertido pieces. Animated ones live in this.fx and move in #frame.
-    this.fx = { lava: [], boosts: [], portals: [], sliders: [], flames: [], embers: null, fireBox: null };
+    this.fx = { lava: [], boosts: [], portals: [], sliders: [], flames: [], demons: [], embers: null, fireBox: null };
     const surf = (x, z) => heightAt({ floor: hole.floor }, x, z) ?? 0;
     for (const r of hole.lava || []) {
       const [x0, z0, x1, z1] = r, tex = lavaTexture();
@@ -299,17 +306,24 @@ export class GolfView {
       pad.position.set((x0 + x1) / 2, surf((x0 + x1) / 2, (z0 + z1) / 2) + 0.007, (z0 + z1) / 2);
       this.course.add(pad); this.fx.boosts.push(tex);
     }
+    // Portals: the mouth swirls (purple on the green = into the fire; cyan in the fire = back to the
+    // green); the exit on the other side is just a glowing ring.
     for (const po of hole.portals || []) {
-      for (const [end, hue] of [[po.a, '#B05CFF'], [po.b, '#FF3B2E']]) {
-        const y = surf(end[0], end[1]);
-        const ring = new THREE.Mesh(new THREE.TorusGeometry(po.r, 0.045, 10, 40), new THREE.MeshStandardMaterial({ color: hue, emissive: hue, emissiveIntensity: 1.6 }));
+      const hue = worldOf(po.a[0]) === 'fire' ? '#3BE0FF' : '#B05CFF';
+      for (const [end, mouth] of [[po.a, true], [po.b, false]]) {
+        const y = surf(end[0], end[1]), r = mouth ? po.r : 0.32;
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(r, mouth ? 0.05 : 0.03, 10, 40), new THREE.MeshStandardMaterial({ color: hue, emissive: hue, emissiveIntensity: mouth ? 1.6 : 0.9 }));
         ring.rotation.x = -Math.PI / 2; ring.position.set(end[0], y + 0.03, end[1]);
-        const disc = new THREE.Mesh(new THREE.CircleGeometry(po.r * 0.95, 40), new THREE.MeshBasicMaterial({ map: swirlTexture(hue), transparent: true, depthWrite: false }));
+        this.course.add(ring);
+        if (!mouth) continue;
+        const disc = new THREE.Mesh(new THREE.CircleGeometry(r * 0.95, 40), new THREE.MeshBasicMaterial({ map: swirlTexture(hue), transparent: true, depthWrite: false }));
         disc.rotation.x = -Math.PI / 2; disc.position.set(end[0], y + 0.012, end[1]);
         const light = new THREE.PointLight(hue, 1.4, 2.2, 1.6); light.position.set(end[0], y + 0.4, end[1]);
-        this.course.add(ring, disc, light); this.fx.portals.push(disc);
+        this.course.add(disc, light); this.fx.portals.push(disc);
       }
     }
+    // Demons walking their paths (moved in #frame).
+    for (const d of hole.demons || []) { const g = this.#demon(); g.position.set(d.path[0][0], 0, d.path[0][1]); this.course.add(g); this.fx.demons.push({ d, g, y: surf(d.path[0][0], d.path[0][1]) }); }
     for (const sl of hole.sliders || []) {
       const [x0, z0, x1, z1] = sl.r;
       const block = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, 0.28, z1 - z0), new THREE.MeshStandardMaterial({ color: '#3B2F38', emissive: '#FF4A1A', emissiveIntensity: 0.25, roughness: 0.4, metalness: 0.3 }));
@@ -354,7 +368,8 @@ export class GolfView {
     {
       const c = document.createElement('canvas'); c.width = c.height = 128;
       const g = c.getContext('2d'), grad = g.createRadialGradient(64, 64, 0, 64, 64, 64);
-      grad.addColorStop(0, 'rgba(6,40,14,0.75)'); grad.addColorStop(CUP_R / BOWL_R, 'rgba(6,40,14,0.62)'); grad.addColorStop(1, 'rgba(6,40,14,0)');
+      const sh = worldOf(hole.cup[0]) === 'fire' ? '20,4,4' : '6,40,14';
+      grad.addColorStop(0, `rgba(${sh},0.75)`); grad.addColorStop(CUP_R / BOWL_R, `rgba(${sh},0.62)`); grad.addColorStop(1, `rgba(${sh},0)`);
       g.fillStyle = grad; g.fillRect(0, 0, 128, 128);
       const ringG = new THREE.RingGeometry(0.001, BOWL_R, 48, 12);
       ringG.rotateX(-Math.PI / 2);
@@ -378,6 +393,18 @@ export class GolfView {
     tee.receiveShadow = true;
     this.course.add(cup, pole, flag, tee);
     this.#scenery(hole, i);
+    // The two worlds never share the screen (owner, 09/10: "verde junto com o invertido não faz
+    // sentido", and the other world showed in the distance): each goes in its own group and only the
+    // one the camera is in is drawn.
+    this.worlds = { green: new THREE.Group(), fire: new THREE.Group() };
+    const box = new THREE.Box3(), mid = new THREE.Vector3();
+    for (const o of [...this.course.children]) {
+      box.setFromObject(o);
+      const x = box.isEmpty() ? o.position.x : box.getCenter(mid).x;
+      this.worlds[worldOf(x)].add(o);
+    }
+    this.course.add(this.worlds.green, this.worlds.fire);
+    this.shownWorld = null;
     // Camera starts behind the tee looking at the cup.
     this.camPos.set(hole.tee[0], ty + 4, hole.tee[1] - 4);
     this.camLook.set(hole.tee[0], ty, hole.tee[1] + 3);
@@ -386,38 +413,72 @@ export class GolfView {
   // Where the camera looks from a ball: the cup, unless the ball is outside the burning world and the
   // cup is in it — then the nearest portal's mouth (it's the way there).
   #target(hole, x, z) {
-    const fb = this.fx?.fireBox, inside = (px, pz) => fb && px > fb[0] - 0.5 && px < fb[2] + 0.5 && pz > fb[1] - 0.5 && pz < fb[3] + 0.5;
-    const ps = hole.portals || [];
-    if (ps.length && !inside(x, z) && inside(hole.cup[0], hole.cup[1])) {
-      let best = ps[0];
-      for (const p of ps) if (Math.hypot(p.a[0] - x, p.a[1] - z) < Math.hypot(best.a[0] - x, best.a[1] - z)) best = p;
-      return best.a;
-    }
-    return hole.cup;
+    const here = areaOf(hole, x, z);
+    if (here === areaOf(hole, hole.cup[0], hole.cup[1])) return hole.cup;
+    let best = null;
+    for (const p of hole.portals || []) if (areaOf(hole, p.a[0], p.a[1]) === here && (!best || Math.hypot(p.a[0] - x, p.a[1] - z) < Math.hypot(best.a[0] - x, best.a[1] - z))) best = p;
+    return best ? best.a : hole.cup;
+  }
+  // A cartoon demon: red body, belly, horns, glowing eyes, arms (they swing when a ball comes near) and
+  // a pitchfork. Faces +z; #frame turns it along its walk.
+  #demon() {
+    const g = new THREE.Group(), red = this.#mat('#C21A22'), dark = this.#mat('#5A0A10'), bone = this.#mat('#F2E6C8');
+    const body = new THREE.Mesh(new THREE.SphereGeometry(DEMON_R, 20, 14), red); body.scale.set(1, 1.15, 0.9); body.position.y = DEMON_R * 1.1; body.castShadow = true;
+    const belly = new THREE.Mesh(new THREE.SphereGeometry(DEMON_R * 0.62, 16, 10), this.#mat('#E8584A')); belly.position.set(0, DEMON_R * 1.0, DEMON_R * 0.45); belly.scale.set(1, 1.1, 0.5);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(DEMON_R * 0.62, 18, 12), red); head.position.y = DEMON_R * 2.45; head.castShadow = true;
+    const eyeM = new THREE.MeshBasicMaterial({ color: '#FFE14A' });
+    const eyes = [-1, 1].map((sx) => { const e = new THREE.Mesh(new THREE.SphereGeometry(0.05, 10, 8), eyeM); e.position.set(sx * 0.09, DEMON_R * 2.55, DEMON_R * 0.5); return e; });
+    const horns = [-1, 1].map((sx) => { const h = new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.3, 10), bone); h.position.set(sx * 0.13, DEMON_R * 3.05, 0); h.rotation.z = -sx * 0.5; return h; });
+    const arms = [-1, 1].map((sx) => {
+      const pivot = new THREE.Group(); pivot.position.set(sx * DEMON_R * 0.95, DEMON_R * 1.55, 0);
+      const arm = new THREE.Mesh(new THREE.CapsuleGeometry(0.045, 0.24, 4, 8), red); arm.position.y = -0.14; pivot.add(arm);
+      return pivot;
+    });
+    // Pitchfork in the right hand.
+    const fork = new THREE.Group();
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.75, 6), dark); fork.add(shaft);
+    for (const dx of [-0.05, 0, 0.05]) { const t = new THREE.Mesh(new THREE.ConeGeometry(0.018, 0.12, 6), this.#mat('#9AA0A8')); t.position.set(dx, 0.42, 0); fork.add(t); }
+    fork.position.set(0, -0.28, 0.06); arms[1].add(fork);
+    const tail = new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.3, 8), dark); tail.position.set(0, DEMON_R * 0.7, -DEMON_R * 0.95); tail.rotation.x = -2.2;
+    const glow = new THREE.PointLight('#FF3A1A', 0.9, 1.6, 1.6); glow.position.y = DEMON_R * 1.6;
+    g.add(body, belly, head, ...eyes, ...horns, ...arms, tail, glow);
+    g.userData = { arms, body, head };
+    return g;
   }
   #scenery(hole, i) {
-    let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
-    for (const f of hole.floor) { x0 = Math.min(x0, f.r[0]); z0 = Math.min(z0, f.r[1]); x1 = Math.max(x1, f.r[2]); z1 = Math.max(z1, f.r[3]); }
+    // One island per world: green with trees, or charred rock over a sea of lava.
+    for (const world of ['green', 'fire']) {
+      const fl = hole.floor.filter((f) => worldOf(f.r[0]) === world);
+      if (!fl.length) continue;
+      const x0 = Math.min(...fl.map((f) => f.r[0])), z0 = Math.min(...fl.map((f) => f.r[1])), x1 = Math.max(...fl.map((f) => f.r[2])), z1 = Math.max(...fl.map((f) => f.r[3]));
+      const onCourse = (x, z) => fl.some((f) => x > f.r[0] - 1.2 && x < f.r[2] + 1.2 && z > f.r[1] - 1.2 && z < f.r[3] + 1.2);
+      this.#island(x0, z0, x1, z1, world === 'fire', onCourse, seeded(97 + i * 131 + (world === 'fire' ? 7 : 0)));
+    }
+  }
+  #island(x0, z0, x1, z1, fire, onCourse, rnd) {
     const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, R = Math.hypot(x1 - x0, z1 - z0) / 2 + 7;
-    const island = new THREE.Mesh(new THREE.CircleGeometry(R, 48), this.#mat(C.island));
+    const island = new THREE.Mesh(new THREE.CircleGeometry(R, 48), this.#mat(fire ? '#1E0C0C' : C.island));
     island.rotation.x = -Math.PI / 2; island.position.set(cx, -0.36, cz); island.receiveShadow = true;
-    const cliff = new THREE.Mesh(new THREE.CylinderGeometry(R, R * 0.92, 1.4, 48, 1, true), this.#mat('#5B4636'));
+    const cliff = new THREE.Mesh(new THREE.CylinderGeometry(R, R * 0.92, 1.4, 48, 1, true), this.#mat(fire ? '#3A1210' : '#5B4636'));
     cliff.position.set(cx, -1.06, cz);
     this.course.add(island, cliff);
-    // Under the burning world the island is scorched.
-    const fb = this.fx?.fireBox;
-    if (fb) {
-      const scorch = new THREE.Mesh(new THREE.CircleGeometry(Math.hypot(fb[2] - fb[0], fb[3] - fb[1]) / 2 + 2.5, 40), this.#mat('#1E0C0C'));
-      scorch.rotation.x = -Math.PI / 2; scorch.position.set((fb[0] + fb[2]) / 2, -0.355, (fb[1] + fb[3]) / 2); scorch.receiveShadow = true;
-      this.course.add(scorch);
+    if (fire) {
+      const sea = new THREE.Mesh(new THREE.CircleGeometry(R + 30, 48), new THREE.MeshBasicMaterial({ color: '#FF4A0A' }));
+      sea.rotation.x = -Math.PI / 2; sea.position.set(cx, -1.8, cz);
+      this.course.add(sea);
     }
-    const rnd = seeded(97 + i * 131);
     for (let k = 0; k < 34; k++) {
       const a = rnd() * Math.PI * 2, d = R * (0.55 + rnd() * 0.4);
       const x = cx + Math.cos(a) * d, z = cz + Math.sin(a) * d;
-      if (x > x0 - 1.2 && x < x1 + 1.2 && z > z0 - 1.2 && z < z1 + 1.2) continue; // keep off the course
-      const fb = this.fx?.fireBox;
-      if (fb && x > fb[0] - 2.5 && x < fb[2] + 2.5 && z > fb[1] - 2.5 && z < fb[3] + 2.5) continue; // no trees in the burning world
+      if (onCourse(x, z)) continue; // keep off the course
+      if (fire) {
+        // Black rock spikes with a faint glow.
+        const h = 0.5 + rnd() * 1.2;
+        const spike = new THREE.Mesh(new THREE.ConeGeometry(0.18 + rnd() * 0.2, h, 6), new THREE.MeshStandardMaterial({ color: '#1A0E10', emissive: '#FF3A0A', emissiveIntensity: 0.15, roughness: 0.6 }));
+        spike.position.set(x, -0.36 + h / 2, z); spike.rotation.z = (rnd() - 0.5) * 0.4; spike.castShadow = true;
+        this.course.add(spike);
+        continue;
+      }
       if (rnd() < 0.75) {
         const s = 0.7 + rnd() * 0.8;
         const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.08 * s, 0.12 * s, 0.6 * s, 8), this.#mat(C.trunk));
@@ -559,6 +620,16 @@ export class GolfView {
     for (const tex of fx.boosts || []) tex.offset.y = -sec * 1.2;
     for (const d of fx.portals || []) d.rotation.z = -sec * 2.4;
     for (const o of fx.sliders || []) { const [ox, oz] = sliderOffset(o.sl, now); o.block.position.set(o.cx + ox, o.y, o.cz + oz); }
+    for (const o of fx.demons || []) {
+      const [x, z, vx, vz] = demonAt(o.d, now), u = o.g.userData;
+      o.g.position.set(x, o.y + Math.abs(Math.sin(sec * 6)) * 0.03, z);
+      if (vx || vz) o.g.rotation.y = Math.atan2(vx, vz);
+      // Arms up when a ball comes near (it's about to swat it); a lazy swing while walking.
+      const near = [...this.balls.values()].some((m) => m.visible && Math.hypot(m.position.x - x, m.position.z - z) < 0.9);
+      const lift = near ? -2.2 : 0;
+      u.arms.forEach((a, k) => { a.rotation.x += ((lift + Math.sin(sec * 6 + k * Math.PI) * 0.35) - a.rotation.x) * 0.3; });
+      u.head.rotation.z = Math.sin(sec * 3) * 0.12;
+    }
     for (const o of fx.flames || []) { const k = 0.85 + 0.25 * Math.sin(sec * 9 + o.ph) + 0.1 * Math.sin(sec * 23 + o.ph); o.flame.scale.set(1, k, 1); }
     if (fx.embers) {
       const a = fx.embers.geometry.attributes.position, dt = Math.min(0.1, (now - (this.lastFx || now)) / 1000);
@@ -603,7 +674,10 @@ export class GolfView {
             sfx(ace ? 'ace' : 'cup', this.volume);
             const pts = holePoints(this.anim.strokes || 1, true);
             this.#banner(ace ? `Na primeira! +${pts}` : `Buraco! +${pts}`, 'cup');
-          } else sfx(e.k, this.volume, e.v / 4);
+          } else {
+            if (e.k === 'demon') this.#banner('O demônio rebateu!', 'demon');
+            sfx(e.k, this.volume, e.v / 4);
+          }
         }
         const [x, y, z] = at(tr, f);
         m.position.set(x, y, z);
@@ -638,12 +712,25 @@ export class GolfView {
       const want = new THREE.Vector3(focus.x - dir.x * 2.9, focus.y + 2.7, focus.z - dir.z * 2.9);
       const look = new THREE.Vector3(focus.x + dir.x * 1.2, focus.y, focus.z + dir.z * 1.2);
       const k = this.anim ? 0.2 : 0.1;
+      // Through a portal (another world or far away): cut to the ball, don't fly across the void.
+      if (worldOf(focus.x) !== worldOf(this.camLook.x) || this.camLook.distanceTo(look) > 12) {
+        this.camPos.copy(want); this.camLook.copy(look);
+        if (this.shownWorld) this.#flash(worldOf(focus.x));
+      }
       this.camPos.lerp(want, k); this.camLook.lerp(look, k);
       this.camMoving = this.camPos.distanceToSquared(want) > 0.0004;
     } else if (!this.aim) this.camMoving = false;
     this.camera.position.copy(this.camPos); this.camera.lookAt(this.camLook);
-    const fb = this.fx?.fireBox, inFire = !!fb && this.camLook.x > fb[0] - 1 && this.camLook.x < fb[2] + 1 && this.camLook.z > fb[1] - 1 && this.camLook.z < fb[3] + 1;
-    if (inFire !== this.inFire) { this.inFire = inFire; this.host.classList.toggle('fire', inFire); this.scene.fog.color.set(inFire ? '#3A0E10' : C.fog); }
+    // Only the world the camera is in is drawn, with its own sky and fog; balls in the other world hide.
+    const world = worldOf(this.camLook.x);
+    if (world !== this.shownWorld) {
+      this.shownWorld = world;
+      if (this.worlds) { this.worlds.green.visible = world === 'green'; this.worlds.fire.visible = world === 'fire'; }
+      const inFire = world === 'fire';
+      this.host.classList.toggle('fire', inFire); this.scene.fog.color.set(inFire ? '#3A0E10' : C.fog);
+    }
+    for (const m of this.balls.values()) if (m.visible && worldOf(m.position.x) !== world) m.visible = false;
+    if (this.marker.visible && worldOf(this.marker.position.x) !== world) this.marker.visible = false;
     // A wall between the camera and the ball goes see-through.
     if (focus) {
       const to = new THREE.Vector3().subVectors(focus, this.camPos), dist = to.length();

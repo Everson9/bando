@@ -12,7 +12,7 @@ const rng = (seed) => () => { seed |= 0; seed = (seed + 0x6d2b79f5) | 0; let t =
 
 (async () => {
   const root = path.join(__dirname, '..');
-  const { COURSES, heightAt, CUP_R, BOWL_R, sliderOffset } = await import(pathToFileURL(path.join(root, 'app/renderer/games/golf-course.js')).href);
+  const { COURSES, heightAt, CUP_R, BOWL_R, sliderOffset, demonAt, DEMON_R, worldOf, areaOf } = await import(pathToFileURL(path.join(root, 'app/renderer/games/golf-course.js')).href);
   const { simulate } = await import(pathToFileURL(path.join(root, 'app/renderer/games/golf-sim.js')).href);
   const dist = (h, p) => Math.hypot(p[0] - h.cup[0], p[1] - h.cup[1]);
   let worstMs = 0, worstBytes = 0;
@@ -113,6 +113,21 @@ const rng = (seed) => () => { seed |= 0; seed = (seed + 0x6d2b79f5) | 0; let t =
       const corners = [[r[0], r[1]], [r[2], r[1]], [r[0], r[3]], [r[2], r[3]]];
       if (Math.min(...corners.map((c) => Math.min(...h.walls.map((w) => segDist(c[0], c[1], w))))) < 0.4) { bad.push(`${tag}: bloco encosta na parede`); break; }
     }
+    // Demons walk on their floor, never over the cup, a portal's mouth or exit, and leave room at the walls.
+    for (const d of h.demons || []) for (let ms = 0; ms < 60000; ms += 250) {
+      const [x, z] = demonAt(d, ms);
+      if (heightAt(h, x, z) == null) { bad.push(`${tag}: demônio fora da pista`); break; }
+      if (Math.hypot(x - h.cup[0], z - h.cup[1]) < DEMON_R + BOWL_R + 0.2) { bad.push(`${tag}: demônio em cima do buraco`); break; }
+      if ((h.portals || []).some((po) => Math.hypot(x - po.b[0], z - po.b[1]) < DEMON_R + 0.6 || Math.hypot(x - po.a[0], z - po.a[1]) < DEMON_R + po.r + 0.2)) { bad.push(`${tag}: demônio em cima de portal`); break; }
+      if (Math.min(...h.walls.map((w) => segDist(x, z, w))) < DEMON_R + 0.15) { bad.push(`${tag}: demônio raspando a parede`); break; }
+    }
+  }
+  // Mundo Invertido (owner, 09/10): the two worlds never share a lane; every hole starts on the green
+  // and its portals go from one world to the other.
+  for (const { h, tag } of ALL.filter((x) => x.tag.startsWith('Mundo'))) {
+    if (worldOf(h.tee[0]) !== 'green') bad.push(`${tag}: começa fora do verde`);
+    for (const f of h.floor) if ((f.theme === 'fire') !== (worldOf(f.r[0]) === 'fire') || worldOf(f.r[0]) !== worldOf(f.r[2])) bad.push(`${tag}: pedaço de pista no mundo errado`);
+    for (const po of h.portals || []) if (worldOf(po.a[0]) === worldOf(po.b[0]) && areaOf(h, po.a[0], po.a[1]) === areaOf(h, po.b[0], po.b[1])) bad.push(`${tag}: portal que não leva a lugar nenhum`);
   }
   ok(!bad.length, 'pistas: tudo com folga (45 cm) pra bola passar, nada em rampa, buraco livre', bad.join('; '));
 
@@ -141,6 +156,13 @@ const rng = (seed) => () => { seed |= 0; seed = (seed + 0x6d2b79f5) | 0; let t =
   const slH = { floor: [{ r: [-2, 0, 2, 10], h: 0 }], walls: [], bumpers: [], spinners: [], cup: [0, 50], sliders: [{ r: [-2, 4, 2, 4.6], axis: 'x', amp: 0.01, period: 3, phase: 0 }] };
   const blocked = simulate(slH, [0, 1], 0, 0.6, 0);
   ok(blocked.end[1] < 4, 'bloco: a bola bate no bloco e não passa', blocked.end[1].toFixed(2));
+  const demonH = { floor: [{ r: [-2, 0, 2, 10], h: 0 }], walls: [], bumpers: [], spinners: [], cup: [0, 50], demons: [{ path: [[0, 4], [0, 4.01]], speed: 0.001 }] };
+  const kicked = simulate(demonH, [0, 1], 0, 0.45, 0);
+  ok(kicked.events.some((e) => e.k === 'demon') && kicked.end[1] < 2, 'demônio: a bola chega perto e ele joga ela de volta, com força', JSON.stringify([kicked.result, kicked.end]));
+  const passBy = simulate(demonH, [1.5, 1], 0, 0.45, 0);
+  ok(!passBy.events.some((e) => e.k === 'demon'), 'longe do demônio a bola passa');
+  const walker = { path: [[0, 0], [2, 0]], speed: 1 };
+  ok(Math.abs(demonAt(walker, 1000)[0] - 1) < 1e-9 && Math.abs(demonAt(walker, 3000)[0] - 1) < 1e-9 && demonAt(walker, 3000)[2] < 0, 'demônio anda até o fim do caminho e volta');
   const R = rng(42);
   let out = 0, outside = 0;
   for (let k = 0; k < 1000; k++) {

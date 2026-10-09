@@ -112,65 +112,112 @@ export const spinnerAngle = (s, ms) => (s.w * (ms % 600000)) / 1000;
 // MAX_SPEED with ROLL 1.1 m/s2 in golf-sim.js: a full stroke rolls ~19 m on the flat (the holes are 12-18 m).
 export const BALL_R = 0.07, CUP_R = 0.16, MAX_SPEED = 6.5, MAX_STROKES = 6;
 // Every course the tables can play; a new match goes to the next one (owner, 08/10). One for now.
-// "Mundo Invertido" (owner, 09/10: "um mapa com uns bagulhos mais divertidos"): each hole starts on
-// the normal green and goes through a portal (or straight) into the burning world, theme 'fire' —
-// lava pits (fall in = back where you were, +1 stroke), boost pads, sliding blocks.
+// "Mundo Invertido" (owner, 09/10: "um mapa com uns bagulhos mais divertidos"; same day: "verde junto
+// com o invertido não faz sentido... vários portais pra ficar entrando/saindo do mundo"). Two worlds
+// that never share the screen: the normal green near x = 0 and the burning world from x = FIRE_X on
+// (60 m away, drawn one at a time). Every hole starts on the green and goes back and forth through portals.
 //   portals: { a: [x, z], b: [x, z], r, dir }   in at a (centre within r), out at b heading dir (rad, 0 = +z)
 //   lava:    [x0, z0, x1, z1]                    rectangles; the ball's centre in one = lava
 //   boosts:  { r: [x0, z0, x1, z1], dir, speed } pushes the ball along dir up to speed (m/s)
 //   sliders: { r: [x0, z0, x1, z1], axis, amp, period, phase }  a block sliding back and forth
-const F = 'fire';
+//   floor theme 'fire': the burning ground (only past FIRE_X)
+//   demons:  { path: [[x, z], ...], speed }       a demon walking the path back and forth (owner, 09/10: "um
+//            demônio que jogue a bola de volta se chegar perto"): touching it throws the ball away hard
+export const FIRE_X = 40;
+export const worldOf = (x) => (x >= FIRE_X ? 'fire' : 'green');
+const F = 'fire', W = 60; // W: where the burning world starts
+const PR = 0.5; // portal mouth radius
 export const COURSE2 = {
   name: 'Mundo Invertido',
   holes: [
-    { // 1: a portal at the end of the lane drops you into the fire
-      name: 'Portal', par: 3, tee: [0, 1], cup: [12, 10.5],
-      floor: [{ r: [-1.2, 0, 1.2, 9], h: 0 }, { r: [10.8, 0, 13.2, 12], h: 0, theme: F }],
-      walls: [...box(-1.2, 0, 1.2, 9), ...box(10.8, 0, 13.2, 12)],
+    { // 1: the lane ends in a portal; the cup is on the other side
+      name: 'Portal', par: 3, tee: [0, 1], cup: [W, 10.5],
+      floor: [{ r: [-1.2, 0, 1.2, 9], h: 0 }, { r: [W - 1.2, 0, W + 1.2, 12], h: 0, theme: F }],
+      walls: [...box(-1.2, 0, 1.2, 9), ...box(W - 1.2, 0, W + 1.2, 12)],
       bumpers: [], spinners: [],
-      portals: [{ a: [0, 8.2], b: [12, 1], r: 0.35, dir: 0 }],
-      lava: [[10.8, 4.5, 11.5, 6.5], [12.5, 7, 13.2, 9]],
+      portals: [{ a: [0, 8.2], b: [W, 1], r: PR, dir: 0 }],
+      lava: [[W - 1.2, 4.5, W - 0.5, 6.5], [W + 0.5, 7, W + 1.2, 9]],
+      demons: [{ path: [[W - 0.6, 3.2], [W + 0.6, 3.2]], speed: 0.7 }],
     },
-    { // 2: a river of lava with two narrow bridges
-      name: 'Rio de Lava', par: 3, tee: [0, 1], cup: [0, 12.8],
-      floor: [{ r: [-2, 0, 2, 14], h: 0, theme: F }],
-      walls: box(-2, 0, 2, 14), bumpers: [], spinners: [],
-      lava: [[-2, 5, -0.45, 6.4], [0.45, 5, 2, 6.4], [-2, 9, 0.9, 10.2], [1.7, 9, 2, 10.2]],
+    { // 2: into the fire, over the lava river, and back to the green for the cup
+      name: 'Ida e Volta', par: 4, tee: [0, 1], cup: [10, 7.6],
+      floor: [{ r: [-1.2, 0, 1.2, 8], h: 0 }, { r: [W - 1.6, 0, W + 1.6, 10], h: 0, theme: F }, { r: [8.8, 0, 11.2, 9], h: 0 }],
+      walls: [...box(-1.2, 0, 1.2, 8), ...box(W - 1.6, 0, W + 1.6, 10), ...box(8.8, 0, 11.2, 9)],
+      bumpers: [{ c: [-0.45, 4.2], r: 0.2 }], spinners: [],
+      portals: [{ a: [0, 7.2], b: [W, 1], r: PR, dir: 0 }, { a: [W, 9.2], b: [10, 1], r: PR, dir: 0 }],
+      lava: [[W - 1.6, 4.4, W - 0.45, 5.6], [W + 0.45, 4.4, W + 1.6, 5.6]],
+      demons: [{ path: [[W - 1, 7.4], [W + 1, 7.4]], speed: 0.9 }],
     },
-    { // 3: a boost pad throws you up the ramp to the burning plateau
-      name: 'Impulso', par: 3, tee: [0, 1], cup: [0, 12.5],
-      floor: [{ r: [-1.4, 0, 1.4, 6], h: 0 }, { r: [-1.4, 6, 1.4, 9], h0: 0, h1: 0.9, axis: 'z' }, { r: [-1.4, 9, 1.4, 14], h: 0.9, theme: F }],
-      walls: box(-1.4, 0, 1.4, 14), bumpers: [{ c: [-0.7, 11], r: 0.2 }], spinners: [],
-      boosts: [{ r: [-0.6, 3.4, 0.6, 5.4], dir: 0, speed: 5.5 }],
-      lava: [[0.6, 10.2, 1.4, 11.4]],
+    { // 3: the boost pad throws you up the ramp into the portal on the plateau
+      name: 'Impulso', par: 3, tee: [0, 1], cup: [W, 10.5],
+      floor: [{ r: [-1.4, 0, 1.4, 6], h: 0 }, { r: [-1.4, 6, 1.4, 9], h0: 0, h1: 0.9, axis: 'z' }, { r: [-1.4, 9, 1.4, 12], h: 0.9 },
+        { r: [W - 1.4, 0, W + 1.4, 12], h: 0, theme: F }],
+      walls: [...box(-1.4, 0, 1.4, 12), ...box(W - 1.4, 0, W + 1.4, 12)],
+      bumpers: [{ c: [W - 0.7, 7.4], r: 0.2 }], spinners: [],
+      boosts: [{ r: [-0.6, 2.4, 0.6, 4.4], dir: 0, speed: 5.5 }],
+      portals: [{ a: [0, 10.8], b: [W, 1], r: PR, dir: 0 }],
+      lava: [[W + 0.6, 5.2, W + 1.4, 6.4], [W - 1.4, 9, W - 0.8, 10]],
+      demons: [{ path: [[W - 0.8, 3], [W + 0.8, 3], [W + 0.4, 8.6], [W - 0.4, 8.6]], speed: 0.8 }],
     },
-    { // 4: two blocks slide across the lane
-      name: 'Blocos', par: 3, tee: [0, 1], cup: [0, 12.6],
-      floor: [{ r: [-1.8, 0, 1.8, 14], h: 0, theme: F }],
-      walls: box(-1.8, 0, 1.8, 14), bumpers: [], spinners: [],
-      sliders: [{ r: [-0.4, 5, 0.4, 5.6], axis: 'x', amp: 0.9, period: 3, phase: 0 }, { r: [-0.4, 9, 0.4, 9.6], axis: 'x', amp: 0.9, period: 2.2, phase: 1.6 }],
-      lava: [[-1.8, 7, -1.2, 8], [1.2, 7, 1.8, 8]],
+    { // 4: a sliding block on the green, two in the fire, back to the green
+      name: 'Blocos', par: 4, tee: [0, 1], cup: [10, 6],
+      floor: [{ r: [-1.6, 0, 1.6, 9], h: 0 }, { r: [W - 1.8, 0, W + 1.8, 12], h: 0, theme: F }, { r: [8.8, 0, 11.2, 7.5], h: 0 }],
+      walls: [...box(-1.6, 0, 1.6, 9), ...box(W - 1.8, 0, W + 1.8, 12), ...box(8.8, 0, 11.2, 7.5)],
+      bumpers: [], spinners: [],
+      sliders: [{ r: [-0.4, 4.4, 0.4, 5], axis: 'x', amp: 0.7, period: 2.6, phase: 0 },
+        { r: [W - 0.4, 4, W + 0.4, 4.6], axis: 'x', amp: 0.9, period: 3, phase: 0.8 }, { r: [W - 0.4, 7.6, W + 0.4, 8.2], axis: 'x', amp: 0.9, period: 2.2, phase: 2.2 }],
+      portals: [{ a: [0, 8.2], b: [W, 1], r: PR, dir: 0 }, { a: [W, 11.2], b: [10, 1], r: PR, dir: 0 }],
+      lava: [[W - 1.8, 5.8, W - 1.2, 6.8], [W + 1.2, 5.8, W + 1.8, 6.8]],
     },
-    { // 5: two portals — left is short but full of lava, right is long and safe
-      name: 'Dois Portais', par: 4, tee: [0, 1], cup: [14, 9],
-      floor: [{ r: [-2.5, 0, 2.5, 6], h: 0 }, { r: [10, 0, 18, 11], h: 0, theme: F }],
-      walls: [...box(-2.5, 0, 2.5, 6), ...box(10, 0, 18, 11), [14, 0, 14, 6.5]],
-      bumpers: [{ c: [16, 7.4], r: 0.25 }], spinners: [],
-      portals: [{ a: [-1.5, 5], b: [11, 1], r: 0.35, dir: 0 }, { a: [1.5, 5], b: [17, 1], r: 0.35, dir: 0 }],
-      lava: [[10, 3, 11.6, 4.2], [12.4, 4.8, 14, 6], [10, 7.6, 11.4, 8.6]],
+    { // 5: two portals — left is short but full of lava, right is long and safe; a trap sends you back to the start
+      name: 'Dois Portais', par: 4, tee: [0, 1], cup: [W + 4, 9],
+      floor: [{ r: [-2.5, 0, 2.5, 6], h: 0 }, { r: [W, 0, W + 8, 11], h: 0, theme: F }],
+      walls: [...box(-2.5, 0, 2.5, 6), ...box(W, 0, W + 8, 11), [W + 4, 0, W + 4, 6.5]],
+      bumpers: [{ c: [W + 6, 7.4], r: 0.25 }], spinners: [],
+      portals: [{ a: [-1.5, 5], b: [W + 1, 1], r: 0.4, dir: 0 }, { a: [1.5, 5], b: [W + 7, 1], r: 0.4, dir: 0 }, { a: [W + 0.7, 10.3], b: [0, 1.6], r: 0.4, dir: 0 }],
+      lava: [[W, 3, W + 1.6, 4.2], [W + 2.4, 4.8, W + 4, 6], [W + 2.2, 7.6, W + 3.4, 8.4]],
+      demons: [{ path: [[W + 5, 3.4], [W + 7.2, 3.4]], speed: 0.8 }, { path: [[W + 5.4, 10.3], [W + 2, 10.3]], speed: 0.6 }],
     },
-    { // 6: everything at once
-      name: 'Inferno', par: 4, tee: [0, 1], cup: [12, 12.5],
-      floor: [{ r: [-1.4, 0, 1.4, 8], h: 0 }, { r: [10, 0, 14, 14], h: 0, theme: F }],
-      walls: [...box(-1.4, 0, 1.4, 8), ...box(10, 0, 14, 14)],
-      bumpers: [], spinners: [{ c: [12, 5], len: 1.0, w: 1.4 }],
+    { // 6: three crossings: green, fire (windmill), green (posts), fire (sliding block and the cup)
+      name: 'Inferno', par: 5, tee: [0, 1], cup: [W + 10, 8.8],
+      floor: [{ r: [-1.2, 0, 1.2, 8], h: 0 }, { r: [W - 2, 0, W + 2, 9], h: 0, theme: F }, { r: [8.6, 0, 11.4, 9], h: 0 }, { r: [W + 8, 0, W + 12, 10.5], h: 0, theme: F }],
+      walls: [...box(-1.2, 0, 1.2, 8), ...box(W - 2, 0, W + 2, 9), ...box(8.6, 0, 11.4, 9), ...box(W + 8, 0, W + 12, 10.5)],
+      bumpers: [{ c: [9.6, 4.4], r: 0.22 }, { c: [10.6, 6.2], r: 0.22 }], spinners: [{ c: [W, 4.4], len: 1.0, w: 1.4 }],
       boosts: [{ r: [-0.5, 2.2, 0.5, 3.6], dir: 0, speed: 4.5 }],
-      portals: [{ a: [0, 7.2], b: [12, 1], r: 0.35, dir: 0 }],
-      sliders: [{ r: [11.6, 9, 12.4, 9.6], axis: 'x', amp: 1.1, period: 2.6, phase: 0.5 }],
-      lava: [[10, 2.4, 10.6, 3.6], [13.4, 2.4, 14, 3.6], [10, 11, 10.8, 12], [13.2, 11, 14, 12]],
+      portals: [{ a: [0, 7.2], b: [W, 1], r: PR, dir: 0 }, { a: [W, 8.2], b: [10, 1], r: PR, dir: 0 }, { a: [10, 8.2], b: [W + 10, 1], r: PR, dir: 0 }],
+      sliders: [{ r: [W + 9.6, 5.2, W + 10.4, 5.8], axis: 'x', amp: 1.1, period: 2.6, phase: 0.5 }],
+      lava: [[W - 2, 2, W - 1.4, 3], [W + 1.4, 2, W + 2, 3], [W + 8, 7.6, W + 8.8, 8.6], [W + 11.2, 7.6, W + 12, 8.6]],
+      demons: [{ path: [[W + 8.7, 3], [W + 11.3, 3]], speed: 1 }],
     },
   ],
 };
+// A demon's spot at a server time, walking its path to the end and back: [x, z, velX, velZ].
+export const DEMON_R = 0.3;
+export function demonAt(d, ms) {
+  const segs = [];
+  for (let i = 0; i + 1 < d.path.length; i++) segs.push([d.path[i], d.path[i + 1]]);
+  for (let i = d.path.length - 1; i > 0; i--) segs.push([d.path[i], d.path[i - 1]]);
+  const lens = segs.map(([a, b]) => Math.hypot(b[0] - a[0], b[1] - a[1])), total = lens.reduce((x, y) => x + y, 0);
+  let s = ((d.speed * ms) / 1000) % total;
+  for (let i = 0; i < segs.length; i++) {
+    if (s <= lens[i] || i === segs.length - 1) {
+      const [a, b] = segs[i], u = lens[i] ? Math.min(1, s / lens[i]) : 0, ux = (b[0] - a[0]) / (lens[i] || 1), uz = (b[1] - a[1]) / (lens[i] || 1);
+      return [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u, ux * d.speed, uz * d.speed];
+    }
+    s -= lens[i];
+  }
+  return [d.path[0][0], d.path[0][1], 0, 0];
+}
+// Which part of the hole a point is in: floor pieces that touch make one area (the lanes the portals
+// join are separate areas). -1 = off the course.
+export function areaOf(hole, x, z) {
+  const fl = hole.floor, n = fl.length, root = [...Array(n).keys()];
+  const find = (i) => (root[i] === i ? i : (root[i] = find(root[i])));
+  const touch = (a, b) => a.r[0] <= b.r[2] + 1e-6 && b.r[0] <= a.r[2] + 1e-6 && a.r[1] <= b.r[3] + 1e-6 && b.r[1] <= a.r[3] + 1e-6;
+  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) if (touch(fl[i], fl[j])) root[find(i)] = find(j);
+  for (let i = n - 1; i >= 0; i--) { const r = fl[i].r; if (x >= r[0] && x <= r[2] && z >= r[1] && z <= r[3]) return find(i); }
+  return -1;
+}
 // Sliding block position and velocity at a server time: [offsetX, offsetZ, velX, velZ].
 export function sliderOffset(sl, ms) {
   const w = (2 * Math.PI) / sl.period, t = ms / 1000;
