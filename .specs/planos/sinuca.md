@@ -106,3 +106,34 @@ esquema de mesa, fila, pódio e ranking que os outros jogos já têm.
   prazo recusada, ranking na aba Sinuca.
 - `npx electron test/sim-jogos.js`: sinuca aberta, taco recua e bate, bolas andam nos dois PCs,
   bola na mão de cima, pódio. Fotos da mesa e do taco.
+
+## Fechamentos da Codex r2
+1. **Teto de 15 s**: ao bater 15 s simulados, toda bola ainda em movimento é parada onde está (fim
+   forçado); caçapas/faltas/vez saem desse estado final. Tacadas reais terminam bem antes.
+2. **Tacada única**: o servidor só aceita `game:move` do jogador da vez, na fase "esperando tacada"
+   (mesa parada: `now >= turnAt`), com `matchId` e `shotSeq` iguais aos da mesa; a sequência é
+   consumida dentro da fila serial da sala (uma tacada por `shotSeq`, duplicata recusada).
+3. **Formações e reposição** (mesa de comprimento L no eixo x, largura W no z, origem no centro):
+   - Branca: no ponto da cabeça (x = -L/4, z = 0).
+   - Bola 8: triângulo de 15 com o ápice no ponto do pé (x = +L/4), fileiras de 1 a 5 viradas pra +x,
+     bolas encostadas com folga de 0,1 mm; ordem fixa: ápice 1, 8 no centro da 3ª fileira, cantos de
+     trás 9 (listrada) e 2 (lisa), o resto numa ordem fixa escrita no código.
+   - Sinuquinha: fileiras 1-2-3 (6 bolas) + a 7ª atrás do meio; ápice 1 no ponto do pé.
+   - Mata-mata: pontos de saída fixos — (-L/4, 0), (+L/4, 0), (0, -W/4), (0, +W/4), (0, 0) — na ordem
+     dos assentos.
+   - Reposição determinística: tenta o ponto; senão anda pra trás no eixo x (rumo à cabeça) em passos
+     de 1 diâmetro + 2 mm; acabou a mesa, repete as tentativas deslocando ±1 diâmetro em z (primeiro
+     +z, depois -z, depois ±2...). Primeiro lugar livre e válido vence.
+4. **Giro na física**: cada bola tem velocidade `v` e "velocidade de rolamento" `r` (velocidade do
+   ponto de contato que o giro dá). Deslizando (|v - r| > 1 mm/s): `v` perde μs·g na direção de
+   (v - r) e `r` ganha 5/2·μs·g nela, até casarem (rolamento puro, como na física de sólido). Rolando:
+   v = r, perde μr·g. Choque bola-bola (massas iguais): troca a componente normal de `v`; `r` de cada
+   bola fica — a branca mantém o giro pra frente e "segue", a acertada sai deslizando. Tabela: inverte
+   a componente normal de `v` (×0,75) e corta a mesma componente de `r` pela metade. Tacada no centro
+   da branca: `v` = V, `r` = 0.
+5. **Reconciliação**: quadro k da trajetória = `startMs + k/15 s` no relógio do servidor (que o app já
+   acompanha). Chegando a trajetória do servidor, o app toca a partir do quadro do agora (pula o que
+   passou, sem tocar sons de eventos já passados) e, no fim, **encaixa no estado final do servidor**
+   (posições e bolas na mesa) — nada ressuscita, tudo termina igual em todos os PCs.
+6. **Tempo esgotado** (45 s sem tacar): Bola 8 e Sinuquinha = falta (o outro tem bola na mão; na
+   Sinuquinha ganha os pontos da bola da vez). Mata-mata = perde 1 vida e passa a vez.
