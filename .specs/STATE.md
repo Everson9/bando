@@ -1,6 +1,7 @@
 # STATE
 
 ## 0.2.45 PUBLICADA (09/10 ~19h15): Windows + Mac (só app; servidor = 0.2.44)
+- Retorno do dono 09/10 ~19h30, em call na 0.2.45: "call tá boa, sem vento" (corte por voz e supressão de ruído aprovados no uso real). Falta só o número do WDOBLIZ no relatório (voz minuto a minuto).
 - 784b93f: "demônios invisíveis" = blocos deslizantes do mundo de fogo nasciam na origem e caíam no grupo do mundo verde (invisíveis no fogo). Posicionados na criação; test/golf-mundos.js confere cada peça móvel no mundo certo. Codex revisou (nada).
 - **Mac agora sai pelo Bitrise** (fila grátis do Codemagic travou horas em 09/10; Bitrise começou em segundos): `node scripts/mac-bitrise.js <versão>` dispara o workflow 'mac' na tag, espera, baixa e publica. Token em scripts/.bitrise-token (gitignored, token de workspace 'Claudio'); chave SSH só-leitura "Bitrise (read-only)" no repo; config em bitrise.yml (enviar com --sync-config se mudar). Codemagic fica de reserva. CircleCI descartado.
 
