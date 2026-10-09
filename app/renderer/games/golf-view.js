@@ -21,7 +21,8 @@ const canvasTex = (w, h, draw, repeat = true) => {
 };
 let fireTex = null;
 function fireGround() {
-  return (fireTex ||= canvasTex(256, 256, (g, w, h) => {
+  if (fireTex) return fireTex;
+  return (fireTex = Object.assign(canvasTex(256, 256, (g, w, h) => {
     g.fillStyle = '#2A1416'; g.fillRect(0, 0, w, h);
     for (let k = 0; k < 2600; k++) { g.fillStyle = `rgba(${Math.random() < 0.5 ? '70,20,18' : '20,8,10'},0.5)`; g.fillRect(Math.random() * w, Math.random() * h, 2, 2); }
     // glowing cracks
@@ -33,7 +34,7 @@ function fireGround() {
       for (let q = 0; q < 6; q++) { x += (Math.random() - 0.5) * 50; y += (Math.random() - 0.5) * 50; g.lineTo(x, y); }
       g.stroke();
     }
-  }));
+  }), { userData: { shared: true } }));
 }
 const lavaTexture = () => canvasTex(128, 128, (g, w, h) => {
   const grd = g.createLinearGradient(0, 0, w, h); grd.addColorStop(0, '#FF4A00'); grd.addColorStop(0.5, '#FFB200'); grd.addColorStop(1, '#FF3300');
@@ -59,6 +60,7 @@ function grassTexture() {
   for (let i = 0; i < 4; i++) { g.fillStyle = i % 2 ? C.grass2 : C.grass; g.fillRect(0, i * 64, 256, 64); }
   for (let k = 0; k < 2200; k++) { g.fillStyle = `rgba(${Math.random() < 0.5 ? '255,255,255' : '0,40,0'},${0.04 + Math.random() * 0.05})`; g.fillRect(Math.random() * 256, Math.random() * 256, 2, 2); }
   grassTex = new THREE.CanvasTexture(c);
+  grassTex.userData.shared = true;
   grassTex.wrapS = grassTex.wrapT = THREE.RepeatWrapping;
   grassTex.colorSpace = THREE.SRGBColorSpace;
   grassTex.anisotropy = 4;
@@ -180,7 +182,9 @@ export class GolfView {
   }
   #mat(color) { return new THREE.MeshStandardMaterial({ color, roughness: 0.85, metalness: 0 }); }
   #buildHole(i) {
-    for (const o of [...this.course.children]) { this.course.remove(o); o.traverse((x) => { x.geometry?.dispose(); x.material?.dispose?.(); }); }
+    // Free the old hole: geometry, materials and their own textures (lava, arrows, portals); the shared
+    // grass and burnt-ground textures stay (Codex r9: rebuilding holes leaked GPU memory).
+    for (const o of [...this.course.children]) { this.course.remove(o); o.traverse((x) => { x.geometry?.dispose(); for (const m of [].concat(x.material || [])) { if (m.map && !m.map.userData.shared) m.map.dispose(); m.dispose(); } }); }
     this.spinners = []; this.walls = [];
     const hole = courseOf(this.#state()).holes[i];
     this.holeIdx = i;

@@ -106,6 +106,24 @@ function preferH264(transceiver) {
   } catch {}
 }
 
+// Voice on a direct link: RED (each packet also carries the previous Opus frame) first, so a short
+// Wi-Fi burst doesn't turn into the robotic sound. Opus FEC alone only covers one isolated loss;
+// call reports of 09/10 had 29% of a friend's voice concealed with 3% real loss. About doubles the
+// voice upload (~64 -> ~128 kbps per friend). Anything else (the live's PC sound) gets plain Opus
+// first, also when it reuses a transceiver that carried the mic. Plan: .specs/planos/voz-rede-ruim.md.
+export function audioCodecOrder(codecs, red) {
+  const t = (c) => c.mimeType.toLowerCase();
+  if (red && !codecs.some((c) => t(c) === 'audio/red')) return null; // no RED here: leave it as is
+  const rank = (c) => (t(c) === 'audio/red' ? (red ? 0 : 2) : t(c) === 'audio/opus' ? 1 : 3);
+  return [...codecs].sort((a, b) => rank(a) - rank(b));
+}
+function preferAudio(transceiver, red) {
+  try {
+    const order = audioCodecOrder(RTCRtpReceiver.getCapabilities('audio')?.codecs || [], red);
+    if (order) transceiver.setCodecPreferences(order);
+  } catch {}
+}
+
 // Experimental (off by default, settings.gpuLive = true): re-emit screen frames through a
 // generated track hoping Chromium uses the GPU encoder. Measured 2026-10-06: works (no more black
 // tile) but Chromium still picks OpenH264 for it, even with camera-like params — no gain, so off.
@@ -1946,6 +1964,7 @@ export class VoiceEngine extends EventTarget {
       }
       p.senderStreams.set(tr.sender, kind);
       if (track.kind === 'video') kind === 'screen' ? this.#preferLive(tr) : preferH264(tr);
+      else preferAudio(tr, kind === 'mic');
     }
     this.#tune(p);
   }

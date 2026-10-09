@@ -13,7 +13,7 @@ import { MODES, initPool, cueOf, applyShot, applyTimeout, applyLeave, placementO
 import { q as poolQ } from '../../app/renderer/games/pool-table.js';
 
 // 0.2.38: golf scores by points over the whole course; a 0.2.37 app would show the old strokes card.
-export const GAMES_MIN_VER = '0.2.38';
+export const GAMES_MIN_VER = '0.2.43'; // 0.2.43: Sinuca, the golf's second course and balls that collide (Codex r9)
 const GAMES = { chess: { seats: 2, min: 2, name: 'Xadrez' }, damas: { seats: 2, min: 2, name: 'Damas' }, pool: { seats: 5, min: 2, name: 'Sinuca' }, golf: { seats: 4, min: 1, name: 'Minigolfe' } };
 const HOLES = [3, 6, 9];
 // Seats: Sinuca depends on the mode (Bola 8 / Sinuquinha 2, Mata-mata up to 5).
@@ -540,12 +540,14 @@ export function gameHandlers(H) {
           const seat = t.seats.find((s) => s.userId === me.id);
           if (t.turn !== me.id || seat?.sid !== att.sid) return { ok: false, error: 'Não é a sua vez' };
           if (Date.now() < t.turnAt - 50) return { ok: false, error: 'Espera a bola parar' };
+          if (Date.now() >= t.turnAt + this.gameT(SHOT_MS)) return { ok: false, error: 'Acabou o seu tempo' }; // the alarm applies the timeout
           return this.golfShot(d.roomId, t, me, d);
         }
         if (t.game === 'pool') {
           const seat = t.seats.find((s) => s.userId === me.id);
           if (t.turn !== me.id || seat?.sid !== att.sid) return { ok: false, error: 'Não é a sua vez' };
           if (Date.now() < t.turnAt - 50) return { ok: false, error: 'Espera as bolas pararem' };
+          if (Date.now() >= t.turnAt + this.gameT(SHOT_MS)) return { ok: false, error: 'Acabou o seu tempo' };
           return this.poolShot(d.roomId, t, me, d);
         }
         const cur = COLORS.indexOf(t.turn), seat = t.seats[cur];
