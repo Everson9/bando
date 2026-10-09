@@ -298,12 +298,12 @@ function alertUser(title, body) {
 function copyText(text) {
   return (window.bando.copy ? window.bando.copy(text) : navigator.clipboard.writeText(text)).catch(() => navigator.clipboard?.writeText(text));
 }
-function toast(text, bad) {
+function toast(text, bad, ms = 3200) {
   const el = document.createElement('div');
   el.className = 'toast' + (bad ? ' bad' : '');
   el.textContent = text;
   $('#toasts').append(el);
-  setTimeout(() => el.remove(), 3200);
+  setTimeout(() => el.remove(), ms);
 }
 
 let modalStack = [];
@@ -2924,6 +2924,34 @@ setInterval(async () => {
     if (!u.done && now - u.since >= 8000) { u.done = true; sendCallReport('unheard', { uid: x.userId, via: x.via, state: x.state }); }
   }
   for (const id of [...heardBy.keys()]) if (!list.some((x) => x.userId === id)) heardBy.delete(id);
+}, 4000);
+
+// "Your internet is losing packets": friends hear the robotic voice, but the person whose Wi-Fi drops
+// the packets never knew (call of 09/10). Over ~20 s, more than 5% of my voice lost on the way to
+// someone (what their end reports back), with enough packets to mean it: one toast, then 10 min quiet.
+const UPLINK_BAD = { windowMs: 20000, pct: 5, minPackets: 400, gapMs: 600000 };
+const uplinkHist = new Map(); // path key -> [{ t, sent, lost }]
+let uplinkWarnedAt = 0;
+setInterval(async () => {
+  if (!engine.roomId || engine.muted) { uplinkHist.clear(); return; }
+  const list = await engine.micUplink().catch(() => []);
+  const now = Date.now();
+  let worst = 0;
+  for (const x of list) {
+    const h = uplinkHist.get(x.key) || [];
+    // Counters went back (new link): start over.
+    if (h.length && (x.sent < h[h.length - 1].sent || x.lost < h[h.length - 1].lost)) h.length = 0;
+    h.push({ t: now, sent: x.sent, lost: x.lost });
+    while (h.length > 2 && now - h[1].t >= UPLINK_BAD.windowMs) h.shift();
+    uplinkHist.set(x.key, h);
+    const old = h[0], sent = x.sent - old.sent, lost = x.lost - old.lost;
+    if (now - old.t >= UPLINK_BAD.windowMs && sent >= UPLINK_BAD.minPackets) worst = Math.max(worst, (lost * 100) / (sent + lost));
+  }
+  for (const k of [...uplinkHist.keys()]) if (!list.some((x) => x.key === k)) uplinkHist.delete(k);
+  if (worst > UPLINK_BAD.pct && now - uplinkWarnedAt > UPLINK_BAD.gapMs) {
+    uplinkWarnedAt = now;
+    toast('Sua internet tá perdendo pacotes: sua voz pode chegar picotada pros amigos. Cabo ou Wi-Fi 5 GHz ajudam.', true, 9000);
+  }
 }, 4000);
 
 // Inside an SFU call there is no direct link to fall back to: retry once, and if the sharer still

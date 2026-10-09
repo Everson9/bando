@@ -2771,6 +2771,26 @@ export class VoiceEngine extends EventTarget {
     return out;
   }
 
+  // My voice's upload, per path that carries it (each direct link, the SFU): packets sent and the
+  // ones the other end says it lost (RTCP, cumulative). app.js turns it into "your internet is
+  // losing packets" for the person whose Wi-Fi is the problem.
+  async micUplink() {
+    const mine = this.mic?.getAudioTracks() || [];
+    const senders = [];
+    for (const [sid, p] of this.peers) for (const [s, k] of p.senderStreams) if (k === 'mic' && s.track) senders.push(['p2p:' + sid, s]);
+    for (const s of this.sfu?.pc?.getSenders() || []) if (s.track && mine.includes(s.track)) senders.push(['sfu', s]);
+    const out = [];
+    for (const [key, s] of senders) {
+      let sent = 0, lost = 0;
+      (await s.getStats().catch(() => null))?.forEach((r) => {
+        if (r.type === 'outbound-rtp' && r.kind === 'audio') sent += r.packetsSent || 0;
+        if (r.type === 'remote-inbound-rtp' && r.kind === 'audio') lost += Math.max(0, r.packetsLost || 0);
+      });
+      out.push({ key, sent, lost });
+    }
+    return out;
+  }
+
   // What each friend's voice comes through right now (tests; later the call report).
   audioPaths() {
     const out = [];
