@@ -9,16 +9,16 @@ const out = process.argv[2] || path.join(require('os').tmpdir(), 'golfe-fotos');
 app.whenReady().then(async () => {
   fs.mkdirSync(out, { recursive: true });
   const w = quietShow(new BrowserWindow(quiet({ width: 900, height: 560, show: true, backgroundColor: '#0E0F12', webPreferences: { contextIsolation: true } })));
-  const page = `<!doctype html><html><body style="margin:0;background:#0E0F12;overflow:hidden"><div id="h" class="golf-host" style="width:900px;height:560px;background:linear-gradient(180deg,#1B2550 0%,#3B3A78 48%,#C9806E 100%)"></div>
+  const page = `<!doctype html><html><body style="margin:0;background:#0E0F12;overflow:hidden"><link rel="stylesheet" href="styles.css"><div id="h" class="golf-host" style="width:900px;height:560px;flex:none"></div>
     <script type="module">
       import { GolfView } from './games/golf-view.js';
-      import { COURSE } from './games/golf-course.js';
+      import { COURSES } from './games/golf-course.js';
       const v = new GolfView(document.getElementById('h'), { now: () => Date.now(), onShot: () => {} });
       window.show = (i) => {
-        const tee = COURSE.holes[i].tee, cup = COURSE.holes[i].cup;
+        const C = COURSES[window.CI || 0], tee = C.holes[i].tee, cup = C.holes[i].cup;
         const at = window.NEAR ? [cup[0], cup[1] - 1.1] : tee;
         const balls = { a: { pos: at, strokes: [], done: false }, b: { pos: [tee[0] + 0.3, tee[1] + 0.2], strokes: [], done: false } };
-        v.update({ phase: 'playing', turn: 'a', turnAt: 0, state: { holes: 9, hole: i, order: ['a', 'b'], balls, shot: null } }, 'a');
+        v.update({ phase: 'playing', turn: 'a', turnAt: 0, state: { course: window.CI || 0, holes: C.holes.length, hole: i, order: ['a', 'b'], balls, shot: null } }, 'a');
       };
     </script></body></html>`;
   const file = path.join(__dirname, '..', 'app', 'renderer', '_golf-fotos.html');
@@ -26,10 +26,11 @@ app.whenReady().then(async () => {
   try {
     await w.loadFile(file);
     await new Promise((r) => setTimeout(r, 1500));
-    for (let i = 0; i < 9; i++) {
-      await w.webContents.executeJavaScript(`window.NEAR = ${!!process.env.NEAR}; window.show(${i})`);
+    const CI = +(process.env.CI_COURSE || 0), N = CI ? 6 : 9;
+    for (let i = 0; i < N; i++) {
+      await w.webContents.executeJavaScript(`window.NEAR = ${!!process.env.NEAR}; window.CI = ${CI}; window.show(${i})`);
       await new Promise((r) => setTimeout(r, 2500));
-      fs.writeFileSync(path.join(out, `golfe-buraco-${i + 1}.png`), (await w.webContents.capturePage()).toPNG());
+      fs.writeFileSync(path.join(out, `golfe${CI ? '-invertido' : ''}-buraco-${i + 1}.png`), (await w.webContents.capturePage()).toPNG());
     }
   } finally { fs.rmSync(file, { force: true }); }
   console.log('fotos em', out);

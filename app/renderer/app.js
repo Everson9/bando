@@ -3404,14 +3404,19 @@ net.on('game:update', ({ roomId, table, now }) => {
   if (!table) { game.sel = null; golfDrop(); if (S.focusKey === 'game') S.focusKey = null; mark('stage'); return; }
   if (table.game !== 'golf') golfDrop();
   else game.golf?.update(table, S.me.id);
-  if (!before && table.by !== S.me.id) { toast(`${user(table.by).name} abriu uma mesa de ${GAME_NAMES[table.game]}`); sfx('open', gameVolume); }
-  if (table.phase === 'playing' && before && before.phase !== 'playing') sfx('start', gameVolume);
+  // Sounds only for what just happened, once per app session: joining a call where a table is already
+  // open (or the stage being rebuilt) used to play them again out of nowhere (owner, 09/10).
+  const nowS = Date.now() + game.offset;
+  if (!before && table.by !== S.me.id && nowS - (table.created || 0) < 8000 && firstTime('open:' + roomId + ':' + table.created)) {
+    toast(`${user(table.by).name} abriu uma mesa de ${GAME_NAMES[table.game]}`); sfx('open', gameVolume);
+  }
+  if (table.phase === 'playing' && before && before.phase !== 'playing' && nowS - (table.startedAt || 0) < 8000) sfx('start', gameVolume);
   // A match starting takes the stage; a new turn drops a half-made selection.
   if (table.phase === 'playing' && before?.phase !== 'playing' && game.hidden !== table.matchId) S.focusKey = 'game';
   if (table.turn !== before?.turn || table.matchId !== before?.matchId) game.sel = null;
   if (table.game !== 'golf' && table.phase === 'playing') {
     if (before?.phase === 'playing' && table.turn !== before.turn) sfx(table.turn && gameSeatOf(table, S.me.id) === GAME_COLORS.indexOf(table.turn) ? 'myTurn' : 'move', gameVolume);
-    else if (before?.phase !== 'playing' && gameSeatOf(table, S.me.id) === 0) sfx('myTurn', gameVolume);
+    else if (before && before.phase !== 'playing' && gameSeatOf(table, S.me.id) === 0) sfx('myTurn', gameVolume);
   }
   if (table.game !== 'golf' && table.phase === 'playing' && (table.turn !== before?.turn || before?.phase !== 'playing')) {
     const mine = gameSeatOf(table, S.me.id) === GAME_COLORS.indexOf(table.turn);
@@ -3426,6 +3431,7 @@ net.on('game:update', ({ roomId, table, now }) => {
 });
 const gameSeatOf = (t, uid) => t.seats.findIndex((s) => s.userId === uid);
 const gameOnce = new Set(); // end-of-match notices already shown in this app session (a new 3D view must not replay them)
+const firstTime = (k) => (gameOnce.has(k) ? false : (gameOnce.add(k), true));
 // "Sua vez!" / "Vez de X" over the board for a moment (after the redraw that the update triggers).
 let gameBannerT = 0;
 function gameBanner(text, mine) {
@@ -3526,7 +3532,7 @@ function renderGolfTile(body, tb) {
       if (game.golfHost !== host || !host.isConnected) return;
       game.golf = new GolfView(host, {
         now: () => Date.now() + game.offset,
-        nameOf: (u) => user(u).name, volume: gameVolume, once: (k) => (gameOnce.has(k) ? false : !!gameOnce.add(k)),
+        nameOf: (u) => user(u).name, volume: gameVolume, once: firstTime,
         onGone: (v) => { if (game.golf === v) { game.golf = null; game.golfHost = null; } },
         onShot: (angle, power, at) => net.request('game:move', { roomId: engine.roomId, matchId: game.table?.matchId, move: { angle, power, at } }).then((r) => { if (!r?.ok) toast(r?.error || 'Não deu', true); return !!r?.ok; }),
       });
@@ -3569,7 +3575,7 @@ function renderGolfTile(body, tb) {
   if (me >= 0 && !(playing && st.balls[S.me.id]?.gone)) btns.push(['gleave', 'Sair do jogo', playing ? 'danger' : '']);
   btns.push(['ghide', 'Esconder', 'ghost']);
   if (canManageGame(tb)) btns.push(['gclose', 'Fechar mesa', 'ghost']);
-  const html = `<div class="gtitle">Minigolfe <small class="muted">· ${st ? `buraco ${st.hole + 1} de ${st.holes} · ${esc(hole.name)} · par ${hole.par}` : '9 buracos'}</small></div>
+  const html = `<div class="gtitle">Minigolfe <small class="muted">· ${esc((GOLF_COURSES[(st ? st.course : tb.course) || 0] || GOLF_COURSES[0]).name)} · ${st ? `buraco ${st.hole + 1} de ${st.holes} · ${esc(hole.name)} · par ${hole.par}` : `${tb.holes || 9} buracos`}</small></div>
     ${rows}
     <div class="gstatus">${status}</div>
     <div class="gbtns">${btns.map(([a, l, k]) => `<button class="btn ${k || ''}" data-act="${a}">${l}</button>`).join('')}</div>
@@ -3646,11 +3652,12 @@ function confirmAction(title, text, yes) {
 function openGameAdd() {
   if (!engine.roomId) return toast('Entre numa call pra jogar');
   if (game.table) { S.focusKey = 'game'; return renderStage(); }
-  const pick = { game: 'chess', clock: 0 };
+  const pick = { game: 'chess', clock: 0, course: 0 };
   const m = modal(`
     <div class="modal-head"><h2>Abrir mesa</h2><p>Quem está na call senta ou entra na fila; o resto assiste no quadrado.</p></div>
     <div class="modal-body">
       <div class="field"><span>Jogo</span><div class="seg" data-k="game"><button class="on" data-v="chess">Xadrez</button><button data-v="damas">Damas</button><button data-v="golf">Minigolfe</button></div></div>
+      <div class="field" data-only="golf" hidden><span>Mapa</span><div class="seg" data-k="course">${GOLF_COURSES.map((c, i) => `<button class="${i ? '' : 'on'}" data-v="${i}">${esc(c.name)}</button>`).join('')}</div><small class="muted">A próxima partida na mesa vai pro outro mapa.</small></div>
       <div class="field" data-only="board"><span>Tempo de cada jogador</span><div class="seg" data-k="clock"><button class="on" data-v="0">Sem tempo</button><button data-v="180">3 min</button><button data-v="300">5 min</button><button data-v="600">10 min</button></div></div>
       <p class="form-error"></p>
     </div>
@@ -3659,6 +3666,7 @@ function openGameAdd() {
     $$('button', seg).forEach((x) => x.classList.toggle('on', x === b));
     pick[seg.dataset.k] = seg.dataset.k === 'game' ? b.dataset.v : +b.dataset.v;
     $('[data-only="board"]', m.el).hidden = pick.game === 'golf';
+    $('[data-only="golf"]', m.el).hidden = pick.game !== 'golf';
   })));
   $('[data-x]', m.el).onclick = () => m.close();
   $('[data-go]', m.el).onclick = async () => {

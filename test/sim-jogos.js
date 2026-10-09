@@ -198,11 +198,11 @@ async function main() {
   const CAM = 'const c = window.__bando.game.golf.camPos; return [c.x, c.y, c.z]';
   const cam0 = await js(ana, CAM);
   ana.webContents.sendInputEvent({ type: 'mouseDown', x: rect.x, y: rect.y, button: 'left', clickCount: 1 });
-  for (let k = 1; k <= 6; k++) { ana.webContents.sendInputEvent({ type: 'mouseMove', x: rect.x, y: rect.y + k * 15, button: 'left' }); await wait(30); }
+  for (let k = 1; k <= 6; k++) { ana.webContents.sendInputEvent({ type: 'mouseMove', x: rect.x, y: rect.y + k * 7, button: 'left' }); await wait(30); }
   await shot(ana, 'golfe-mira');
   const cam1 = await js(ana, CAM);
   ok(Math.hypot(cam1[0] - cam0[0], cam1[1] - cam0[1], cam1[2] - cam0[2]) < 0.05, 'mirando, a câmera fica parada (antes girava sem parar)', JSON.stringify([cam0, cam1].map((c) => c.map((x) => +x.toFixed(2)))));
-  ana.webContents.sendInputEvent({ type: 'mouseUp', x: rect.x, y: rect.y + 90, button: 'left', clickCount: 1 });
+  ana.webContents.sendInputEvent({ type: 'mouseUp', x: rect.x, y: rect.y + 42, button: 'left', clickCount: 1 });
   await wait(120);
   const instant = await js(ana, 'const v = window.__bando.game.golf; return !!(v.anim && v.anim.uid === window.__bando.S.me.id)');
   ok(instant, 'soltou: a bola sai na hora no PC de quem tacou (sem esperar o servidor)');
@@ -218,9 +218,17 @@ async function main() {
   // Owner's prints (0.2.37): after a stroke ended, the camera stayed where that ball stopped and never
   // went to the next player's ball. Now it must end up looking at the ball in play.
   const cam = await js(ana, `const v = window.__bando.game.golf, t = window.__bando.game.table; const b = t.state.balls[t.turn]; return { d: Math.hypot(v.camLook.x - b.pos[0], v.camLook.z - b.pos[1]), vis: [...v.balls.entries()].filter(([u, m]) => m.visible).map(([u]) => u === t.turn) }`);
-  ok(cam.d < 2 && cam.vis.length === 1 && cam.vis[0], 'depois da tacada, a câmera vai pra bola de quem joga agora (e só ela aparece)', JSON.stringify(cam));
+  ok(cam.d < 2 && cam.vis.includes(true), 'depois da tacada, a câmera vai pra bola de quem joga agora (as outras bolas ficam na pista)', JSON.stringify(cam));
   const camB = await js(beto, `const v = window.__bando.game.golf, t = window.__bando.game.table; const b = t.state.balls[t.turn]; return Math.hypot(v.camLook.x - b.pos[0], v.camLook.z - b.pos[1])`);
   ok(camB < 2, 'no PC do Beto (a vez dele) também', String(camB));
+  // Bolas na pista (09/10): o Beto mira na bola da Ana e empurra ela.
+  const aim = await js(beto, "const t = window.__bando.game.table, st = t.state, me = window.__bando.S.me.id; const a = Object.keys(st.balls).find((u) => u !== me); const pa = st.balls[a].pos, pb = st.balls[me].pos; return { a, before: pa, angle: Math.atan2(pa[0] - pb[0], pa[1] - pb[1]), dist: Math.hypot(pa[0] - pb[0], pa[1] - pb[1]), done: st.balls[a].done, matchId: t.matchId }");
+  if (!aim.done) {
+    await js(beto, `return await window.__bandoNet.request('game:move', { roomId: ${JSON.stringify(room)}, matchId: ${JSON.stringify(aim.matchId)}, move: { angle: ${aim.angle}, power: ${Math.min(0.9, 0.25 + aim.dist * 0.08)} } })`);
+    await wait(4000);
+    const after = await js(ana, `return window.__bando.game.table.state.balls[${JSON.stringify(aim.a)}].pos`);
+    ok(Math.hypot(after[0] - aim.before[0], after[1] - aim.before[1]) > 0.05, 'a bola da Ana foi empurrada pela do Beto (nos dois PCs)', JSON.stringify([aim.before, after]));
+  } else ok(true, 'a bola da Ana já tinha caído (sem alvo pra empurrar)');
   // Esconder: o jogo vira um cartãozinho só pra quem escondeu; "Ver o jogo" volta.
   await btn(beto, 'ghide'); await wait(600);
   const off = await js(beto, "return { off: !!document.querySelector('.tile[data-key=\"game-off\"]'), on: !!document.querySelector('.tile[data-key=\"game\"]') }");

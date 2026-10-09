@@ -2,7 +2,7 @@
 // the trajectories the server returns; the app has no physics. Loaded only when a golf table opens.
 // The player on turn aims by pulling back from the ball and letting go (slingshot): onShot(angle, power).
 import * as THREE from '../vendor/three.module.min.js';
-import { COURSES, heightAt, spinnerAngle, BALL_R, CUP_R, BOWL_R, holePoints } from './golf-course.js';
+import { COURSES, heightAt, spinnerAngle, sliderOffset, BALL_R, CUP_R, BOWL_R, holePoints } from './golf-course.js';
 import { sfx } from './sfx.js';
 import { simulate } from './golf-sim.js';
 const courseOf = (st) => COURSES[st?.course || 0] || COURSES[0];
@@ -10,6 +10,47 @@ const courseOf = (st) => COURSES[st?.course || 0] || COURSES[0];
 export const BALL_COLORS = ['#FFFFFF', '#FFD23F', '#5BC0EB', '#FF7AB6'];
 const C = { grass: '#5CC86A', grass2: '#4DB85C', island: '#21582B', wall: '#C98A4B', wallTop: '#EDB574', post: '#FF5C61', blade: '#F4F5F7', flag: '#C8F25A', cup: '#07080A', tee: '#E8EFE4', fog: '#6B5A86', trunk: '#7A5233', leaves: ['#2F9E4B', '#3DB35A', '#27874A'], rock: '#8A90A0' };
 // Mowed-lawn stripes, drawn once: two greens in bands with a little grain.
+// The burning world ("Mundo Invertido"): charred ground with glowing cracks, lava, boost arrows.
+const canvasTex = (w, h, draw, repeat = true) => {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  draw(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c);
+  if (repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+};
+let fireTex = null;
+function fireGround() {
+  return (fireTex ||= canvasTex(256, 256, (g, w, h) => {
+    g.fillStyle = '#2A1416'; g.fillRect(0, 0, w, h);
+    for (let k = 0; k < 2600; k++) { g.fillStyle = `rgba(${Math.random() < 0.5 ? '70,20,18' : '20,8,10'},0.5)`; g.fillRect(Math.random() * w, Math.random() * h, 2, 2); }
+    // glowing cracks
+    g.lineCap = 'round';
+    for (let k = 0; k < 14; k++) {
+      let x = Math.random() * w, y = Math.random() * h;
+      g.strokeStyle = `rgba(255,${90 + Math.random() * 80},20,${0.55 + Math.random() * 0.4})`; g.lineWidth = 1 + Math.random() * 1.6;
+      g.beginPath(); g.moveTo(x, y);
+      for (let q = 0; q < 6; q++) { x += (Math.random() - 0.5) * 50; y += (Math.random() - 0.5) * 50; g.lineTo(x, y); }
+      g.stroke();
+    }
+  }));
+}
+const lavaTexture = () => canvasTex(128, 128, (g, w, h) => {
+  const grd = g.createLinearGradient(0, 0, w, h); grd.addColorStop(0, '#FF4A00'); grd.addColorStop(0.5, '#FFB200'); grd.addColorStop(1, '#FF3300');
+  g.fillStyle = grd; g.fillRect(0, 0, w, h);
+  for (let k = 0; k < 40; k++) { g.fillStyle = `rgba(${Math.random() < 0.5 ? '120,10,0' : '255,240,120'},${0.25 + Math.random() * 0.35})`; g.beginPath(); g.arc(Math.random() * w, Math.random() * h, 3 + Math.random() * 12, 0, 7); g.fill(); }
+});
+const arrowTexture = () => canvasTex(64, 128, (g, w, h) => {
+  g.fillStyle = 'rgba(10,30,40,0.85)'; g.fillRect(0, 0, w, h);
+  g.fillStyle = '#5BF3FF';
+  for (const y0 of [8, 72]) { g.beginPath(); g.moveTo(8, y0 + 40); g.lineTo(32, y0 + 10); g.lineTo(56, y0 + 40); g.lineTo(56, y0 + 54); g.lineTo(32, y0 + 24); g.lineTo(8, y0 + 54); g.fill(); }
+});
+const swirlTexture = (hue) => canvasTex(128, 128, (g, w, h) => {
+  const grd = g.createRadialGradient(64, 64, 4, 64, 64, 64); grd.addColorStop(0, '#FFFFFF'); grd.addColorStop(0.35, hue); grd.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = grd; g.fillRect(0, 0, w, h);
+  g.strokeStyle = 'rgba(255,255,255,0.55)'; g.lineWidth = 3;
+  for (let a = 0; a < 4; a++) { g.beginPath(); for (let t = 0; t < 1; t += 0.02) { const r = 6 + t * 56, an = a * Math.PI / 2 + t * 5; g.lineTo(64 + Math.cos(an) * r, 64 + Math.sin(an) * r); } g.stroke(); }
+}, false);
 let grassTex = null;
 function grassTexture() {
   if (grassTex) return grassTex;
@@ -93,7 +134,11 @@ export class GolfView {
     }
     // Turn notices, shown when the ball in flight has stopped (turnAt is in the future meanwhile).
     const turnKey = table.matchId + ':' + table.turn + ':' + (st.shotSeq || 0) + ':' + st.hole;
-    if (table.phase === 'playing' && turnKey !== this.lastTurn) {
+    // Only for a turn that is happening now and wasn't announced yet in this app session: a 3D view made
+    // again (joining the call, coming back to the stage) must not replay old notices and sounds (owner, 09/10).
+    const fresh = (table.turnAt || 0) > this.now() - 5000;
+    if (table.phase === 'playing' && turnKey !== this.lastTurn && !fresh) { this.lastTurn = turnKey; this.lastTurnInfo = { turn: table.turn, seq: st.shotSeq || 0, hole: st.hole, match: table.matchId }; }
+    if (table.phase === 'playing' && turnKey !== this.lastTurn && this.once('turn:' + turnKey)) {
       const prev = this.lastTurnInfo;
       this.lastTurn = turnKey;
       this.lastTurnInfo = { turn: table.turn, seq: st.shotSeq || 0, hole: st.hole, match: table.matchId };
@@ -104,7 +149,7 @@ export class GolfView {
       } else if (!prev) { const h = courseOf(st).holes[st.hole]; this.#queue(at, `Buraco ${st.hole + 1} · ${h.name} · par ${h.par}`, 'hole', null); }
       this.#queue(at + 300, table.turn === this.me ? 'Sua vez!' : `Vez de ${this.nameOf(table.turn)}`, table.turn === this.me ? 'mine' : 'turn', table.turn === this.me ? 'myTurn' : 'turn');
     }
-    if (table.phase !== 'playing' && table.result && table.result.matchId !== this.shownResult && this.once('end:' + table.result.matchId)) {
+    if (table.phase !== 'playing' && table.result && table.result.matchId !== this.shownResult && (table.result.at || 0) > this.now() - 10000 && this.once('end:' + table.result.matchId)) {
       this.shownResult = table.result.matchId;
       const r = table.result, w = r.winners.map((u) => this.nameOf(u)).join(' e ');
       this.#queue(this.now() + 1500, w ? `${w} venceu!` : 'Fim de jogo', 'win', 'win');
@@ -170,7 +215,9 @@ export class GolfView {
       g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
       g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
       g.computeVertexNormals();
-      const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: grassTexture(), vertexColors: true, roughness: 0.9, side: THREE.DoubleSide }));
+      const m = new THREE.Mesh(g, f.theme === 'fire'
+        ? new THREE.MeshStandardMaterial({ map: fireGround(), emissive: '#FF5A1A', emissiveMap: fireGround(), emissiveIntensity: 0.55, vertexColors: true, roughness: 0.95, side: THREE.DoubleSide })
+        : new THREE.MeshStandardMaterial({ map: grassTexture(), vertexColors: true, roughness: 0.9, side: THREE.DoubleSide }));
       m.receiveShadow = true;
       this.course.add(m);
     }
@@ -201,7 +248,8 @@ export class GolfView {
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
       g.computeVertexNormals();
-      const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: C.wall, roughness: 0.75, side: THREE.DoubleSide, transparent: true }));
+      const fire = hole.floor.some((f) => f.theme === 'fire' && (ax + bx) / 2 >= f.r[0] - 0.1 && (ax + bx) / 2 <= f.r[2] + 0.1 && (az + bz) / 2 >= f.r[1] - 0.1 && (az + bz) / 2 <= f.r[3] + 0.1);
+      const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: fire ? '#2B2024' : C.wall, emissive: fire ? '#3A0A00' : '#000000', roughness: fire ? 0.45 : 0.75, side: THREE.DoubleSide, transparent: true }));
       m.castShadow = true; m.receiveShadow = true;
       this.course.add(m); this.walls.push(m);
     }
@@ -223,6 +271,65 @@ export class GolfView {
       cap.position.set(s.c[0], y + 1.05, s.c[1]);
       this.course.add(post, blade, cap);
       this.spinners.push({ s, blade });
+    }
+    // Mundo Invertido pieces. Animated ones live in this.fx and move in #frame.
+    this.fx = { lava: [], boosts: [], portals: [], sliders: [], flames: [], embers: null, fireBox: null };
+    const surf = (x, z) => heightAt({ floor: hole.floor }, x, z) ?? 0;
+    for (const r of hole.lava || []) {
+      const [x0, z0, x1, z1] = r, tex = lavaTexture();
+      tex.repeat.set((x1 - x0) / 0.8, (z1 - z0) / 0.8);
+      const lava = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, z1 - z0), new THREE.MeshBasicMaterial({ map: tex }));
+      lava.rotation.x = -Math.PI / 2; lava.position.set((x0 + x1) / 2, surf((x0 + x1) / 2, (z0 + z1) / 2) + 0.006, (z0 + z1) / 2);
+      this.course.add(lava); this.fx.lava.push(tex);
+    }
+    if ((hole.lava || []).length) {
+      const [x0, z0, x1, z1] = hole.lava[0], glow = new THREE.PointLight('#FF6A1A', 2.2, 4, 1.6);
+      glow.position.set((x0 + x1) / 2, surf((x0 + x1) / 2, (z0 + z1) / 2) + 0.5, (z0 + z1) / 2);
+      this.course.add(glow);
+    }
+    for (const bo of hole.boosts || []) {
+      const [x0, z0, x1, z1] = bo.r, tex = arrowTexture();
+      tex.repeat.set(1, (z1 - z0) / 0.6);
+      const pad = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, z1 - z0), new THREE.MeshBasicMaterial({ map: tex, transparent: true }));
+      pad.rotation.order = 'YXZ'; pad.rotation.y = bo.dir; pad.rotation.x = -Math.PI / 2;
+      pad.position.set((x0 + x1) / 2, surf((x0 + x1) / 2, (z0 + z1) / 2) + 0.007, (z0 + z1) / 2);
+      this.course.add(pad); this.fx.boosts.push(tex);
+    }
+    for (const po of hole.portals || []) {
+      for (const [end, hue] of [[po.a, '#B05CFF'], [po.b, '#FF3B2E']]) {
+        const y = surf(end[0], end[1]);
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(po.r, 0.045, 10, 40), new THREE.MeshStandardMaterial({ color: hue, emissive: hue, emissiveIntensity: 1.6 }));
+        ring.rotation.x = -Math.PI / 2; ring.position.set(end[0], y + 0.03, end[1]);
+        const disc = new THREE.Mesh(new THREE.CircleGeometry(po.r * 0.95, 40), new THREE.MeshBasicMaterial({ map: swirlTexture(hue), transparent: true, depthWrite: false }));
+        disc.rotation.x = -Math.PI / 2; disc.position.set(end[0], y + 0.012, end[1]);
+        const light = new THREE.PointLight(hue, 1.4, 2.2, 1.6); light.position.set(end[0], y + 0.4, end[1]);
+        this.course.add(ring, disc, light); this.fx.portals.push(disc);
+      }
+    }
+    for (const sl of hole.sliders || []) {
+      const [x0, z0, x1, z1] = sl.r;
+      const block = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, 0.28, z1 - z0), new THREE.MeshStandardMaterial({ color: '#3B2F38', emissive: '#FF4A1A', emissiveIntensity: 0.25, roughness: 0.4, metalness: 0.3 }));
+      block.castShadow = true;
+      this.course.add(block); this.fx.sliders.push({ sl, block, cx: (x0 + x1) / 2, cz: (z0 + z1) / 2, y: surf((x0 + x1) / 2, (z0 + z1) / 2) + 0.14 });
+    }
+    // Embers rising out of the burning ground ("invertido": they fall upwards), and the fire area box.
+    const fires = hole.floor.filter((f) => f.theme === 'fire');
+    if (fires.length) {
+      const bx0 = Math.min(...fires.map((f) => f.r[0])), bz0 = Math.min(...fires.map((f) => f.r[1])), bx1 = Math.max(...fires.map((f) => f.r[2])), bz1 = Math.max(...fires.map((f) => f.r[3]));
+      this.fx.fireBox = [bx0, bz0, bx1, bz1];
+      const n = 220, pos = new Float32Array(n * 3), rnd = seeded(7 + i);
+      for (let k = 0; k < n; k++) { pos[k * 3] = bx0 - 1 + rnd() * (bx1 - bx0 + 2); pos[k * 3 + 1] = rnd() * 3; pos[k * 3 + 2] = bz0 - 1 + rnd() * (bz1 - bz0 + 2); }
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      const embers = new THREE.Points(g, new THREE.PointsMaterial({ color: '#FF8A2A', size: 0.06, transparent: true, opacity: 0.85, depthWrite: false }));
+      this.course.add(embers); this.fx.embers = embers;
+      // Flames along the edges of the burning ground.
+      for (let k = 0; k < 10; k++) {
+        const side = k % 4, t = rnd();
+        const x = side === 0 ? bx0 - 0.5 : side === 1 ? bx1 + 0.5 : bx0 + t * (bx1 - bx0), z = side === 2 ? bz0 - 0.5 : side === 3 ? bz1 + 0.5 : bz0 + t * (bz1 - bz0);
+        const flame = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.8, 8), new THREE.MeshBasicMaterial({ color: k % 2 ? '#FF7A1A' : '#FFB21A', transparent: true, opacity: 0.85 }));
+        flame.position.set(x, -0.36 + 0.4, z);
+        this.course.add(flame); this.fx.flames.push({ flame, ph: rnd() * 6 });
+      }
     }
     for (const t of hole.tunnels || []) {
       const [x0, z0, x1, z1] = t.r;
@@ -272,6 +379,18 @@ export class GolfView {
     this.camLook.set(hole.tee[0], ty, hole.tee[1] + 3);
   }
   // The course sits on a little island with trees and rocks around it (seeded per hole).
+  // Where the camera looks from a ball: the cup, unless the ball is outside the burning world and the
+  // cup is in it — then the nearest portal's mouth (it's the way there).
+  #target(hole, x, z) {
+    const fb = this.fx?.fireBox, inside = (px, pz) => fb && px > fb[0] - 0.5 && px < fb[2] + 0.5 && pz > fb[1] - 0.5 && pz < fb[3] + 0.5;
+    const ps = hole.portals || [];
+    if (ps.length && !inside(x, z) && inside(hole.cup[0], hole.cup[1])) {
+      let best = ps[0];
+      for (const p of ps) if (Math.hypot(p.a[0] - x, p.a[1] - z) < Math.hypot(best.a[0] - x, best.a[1] - z)) best = p;
+      return best.a;
+    }
+    return hole.cup;
+  }
   #scenery(hole, i) {
     let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
     for (const f of hole.floor) { x0 = Math.min(x0, f.r[0]); z0 = Math.min(z0, f.r[1]); x1 = Math.max(x1, f.r[2]); z1 = Math.max(z1, f.r[3]); }
@@ -281,11 +400,20 @@ export class GolfView {
     const cliff = new THREE.Mesh(new THREE.CylinderGeometry(R, R * 0.92, 1.4, 48, 1, true), this.#mat('#5B4636'));
     cliff.position.set(cx, -1.06, cz);
     this.course.add(island, cliff);
+    // Under the burning world the island is scorched.
+    const fb = this.fx?.fireBox;
+    if (fb) {
+      const scorch = new THREE.Mesh(new THREE.CircleGeometry(Math.hypot(fb[2] - fb[0], fb[3] - fb[1]) / 2 + 2.5, 40), this.#mat('#1E0C0C'));
+      scorch.rotation.x = -Math.PI / 2; scorch.position.set((fb[0] + fb[2]) / 2, -0.355, (fb[1] + fb[3]) / 2); scorch.receiveShadow = true;
+      this.course.add(scorch);
+    }
     const rnd = seeded(97 + i * 131);
     for (let k = 0; k < 34; k++) {
       const a = rnd() * Math.PI * 2, d = R * (0.55 + rnd() * 0.4);
       const x = cx + Math.cos(a) * d, z = cz + Math.sin(a) * d;
       if (x > x0 - 1.2 && x < x1 + 1.2 && z > z0 - 1.2 && z < z1 + 1.2) continue; // keep off the course
+      const fb = this.fx?.fireBox;
+      if (fb && x > fb[0] - 2.5 && x < fb[2] + 2.5 && z > fb[1] - 2.5 && z < fb[3] + 2.5) continue; // no trees in the burning world
       if (rnd() < 0.75) {
         const s = 0.7 + rnd() * 0.8;
         const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.08 * s, 0.12 * s, 0.6 * s, 8), this.#mat(C.trunk));
@@ -362,8 +490,9 @@ export class GolfView {
     const st = this.#state(), ball = st?.balls[this.me];
     if (!ball) return;
     const at = Math.round(this.now());
-    const r = simulate(courseOf(st).holes[st.hole], ball.pos, angle, power, at);
-    this.anim = { uid: this.me, hole: st.hole, traj: r.traj, events: r.events, startMs: at, strokes: (ball.strokes[st.hole] || 0) + 1, result: r.result, played: 0, sounded: false, local: true };
+    const others = st.order.filter((u) => u !== this.me && !st.balls[u].gone && !st.balls[u].done).map((u) => ({ id: u, pos: st.balls[u].pos }));
+    const r = simulate(courseOf(st).holes[st.hole], ball.pos, angle, power, at, others);
+    this.anim = { uid: this.me, hole: st.hole, traj: r.traj, events: r.events, others: r.others, startMs: at, strokes: (ball.strokes[st.hole] || 0) + 1, result: r.result, played: 0, sounded: false, local: true };
     this.camYaw = 0; this.dirty = true;
     Promise.resolve(this.onShot(angle, power, at)).then((ok) => {
       if (ok === false && this.anim?.local && this.anim.startMs === at) { this.anim = null; this.dirty = true; this.camMoving = true; }
@@ -400,13 +529,15 @@ export class GolfView {
     if (document.hidden) return;
     while (this.banners.length && this.banners[0].at <= this.now()) {
       const b = this.banners.shift();
+      if (this.now() - b.at > 3000) continue; // stale (the window was hidden): never a burst of old sounds
       this.#banner(b.text, b.kind);
       if (b.sound) sfx(b.sound, this.volume);
     }
-    const busy = !!this.anim || !!this.aim || this.spinners.length > 0 || this.camMoving || this.banners.length > 0;
+    const alive = this.spinners.length > 0 || !!(this.fx && (this.fx.lava.length || this.fx.portals.length || this.fx.sliders.length || this.fx.embers));
+    const busy = !!this.anim || !!this.aim || alive || this.camMoving || this.banners.length > 0;
     // Idle with nothing moving: draw only when something changed. Spinners alone: 30 fps.
     if (!busy && !this.dirty) return;
-    if (!this.anim && !this.aim && !this.camMoving && this.spinners.length && ts - (this.lastDraw || 0) < 33) return;
+    if (!this.anim && !this.aim && !this.camMoving && alive && ts - (this.lastDraw || 0) < 33) return;
     this.lastDraw = ts;
     this.dirty = false;
     this.#frame();
@@ -418,16 +549,47 @@ export class GolfView {
     if (holeI !== this.holeIdx) this.#buildHole(holeI);
     const hole = courseOf(st).holes[holeI], now = this.now();
     for (const { s, blade } of this.spinners) blade.rotation.y = -spinnerAngle(s, now);
+    const fx = this.fx || {};
+    const sec = now / 1000;
+    for (const tex of fx.lava || []) { tex.offset.set(sec * 0.05, sec * 0.03); }
+    for (const tex of fx.boosts || []) tex.offset.y = -sec * 1.2;
+    for (const d of fx.portals || []) d.rotation.z = -sec * 2.4;
+    for (const o of fx.sliders || []) { const [ox, oz] = sliderOffset(o.sl, now); o.block.position.set(o.cx + ox, o.y, o.cz + oz); }
+    for (const o of fx.flames || []) { const k = 0.85 + 0.25 * Math.sin(sec * 9 + o.ph) + 0.1 * Math.sin(sec * 23 + o.ph); o.flame.scale.set(1, k, 1); }
+    if (fx.embers) {
+      const a = fx.embers.geometry.attributes.position, dt = Math.min(0.1, (now - (this.lastFx || now)) / 1000);
+      for (let k = 0; k < a.count; k++) { let y = a.getY(k) + dt * (0.35 + (k % 7) * 0.08); if (y > 3) y = 0; a.setY(k, y); }
+      a.needsUpdate = true;
+    }
+    this.lastFx = now;
     // Balls: everyone still on this hole at their spot; the stroke in flight follows its trajectory.
     const seen = new Set();
     let focus = null;
     this.marker.visible = false;
+    // A trajectory frame at time f (30 per second): interpolated, except across a portal jump (4th value).
+    const at = (tr, f) => {
+      const k = Math.min(tr.length - 1, Math.floor(f)), k2 = Math.min(tr.length - 1, k + 1), u = f - Math.floor(f);
+      const p = tr[k], q = tr[k2], w = q[3] ? 0 : u;
+      return [(p[0] + (q[0] - p[0]) * w) / 1000, (p[1] + (q[1] - p[1]) * w) / 1000, (p[2] + (q[2] - p[2]) * w) / 1000];
+    };
+    const animF = this.anim ? Math.max(0, ((now - this.anim.startMs) / 1000) * 30) : 0;
+    if (this.anim) {
+      const lens = [this.anim.traj.length, ...Object.values(this.anim.others || {}).map((o) => o.traj.length)];
+      if (animF >= Math.max(...lens) + 12) { this.anim = null; this.dirty = true; this.camMoving = true; } // a beat at the end, then the camera goes to the next ball
+    }
     st.order.forEach((uid, i) => {
       const b = st.balls[uid];
       const m = this.#ball(uid, BALL_COLORS[i % BALL_COLORS.length]);
       seen.add(uid);
+      const knocked = this.anim?.others?.[uid];
+      if (knocked && this.anim.hole === holeI) {
+        // Hit by the stroke in flight: follows its own trajectory (into the cup, or back if it burned).
+        const [x, y, z] = at(knocked.traj, animF);
+        m.position.set(x, y, z); m.visible = !b.gone;
+        return;
+      }
       if (this.anim && this.anim.uid === uid) {
-        const tr = this.anim.traj, f = Math.max(0, ((now - this.anim.startMs) / 1000) * 30);
+        const tr = this.anim.traj, f = animF;
         if (!this.anim.sounded && now >= this.anim.startMs) { this.anim.sounded = true; sfx('stroke', this.volume, 0.5 + (Math.hypot(tr[1]?.[0] - tr[0][0], tr[1]?.[2] - tr[0][2]) || 0) / 400); }
         const evs = this.anim.events || [];
         while (this.anim.played < evs.length && evs[this.anim.played].f <= f) {
@@ -439,18 +601,17 @@ export class GolfView {
             this.#banner(ace ? `Na primeira! +${pts}` : `Buraco! +${pts}`, 'cup');
           } else sfx(e.k, this.volume, e.v / 4);
         }
-        const k = Math.min(tr.length - 1, Math.floor(f)), k2 = Math.min(tr.length - 1, k + 1), u = f - Math.floor(f);
-        const p = tr[k], q = tr[k2];
-        m.position.set((p[0] + (q[0] - p[0]) * u) / 1000, (p[1] + (q[1] - p[1]) * u) / 1000, (p[2] + (q[2] - p[2]) * u) / 1000);
+        const [x, y, z] = at(tr, f);
+        m.position.set(x, y, z);
         m.visible = true; focus = m.position;
-        if (f >= tr.length + 12) { this.anim = null; this.dirty = true; this.camMoving = true; } // a beat at the end, then the camera goes to the next ball
         return;
       }
-      // Only the ball in play shows (owner, 08/10): each stroke is its own, balls never touch.
+      // Every ball still on this hole stays on the green (owner, 09/10: so they can be hit); a ball that
+      // holed out or left the match goes. During a stroke on the previous hole, the next hole's balls wait.
       const onHole = !this.anim || this.anim.hole === st.hole;
-      m.visible = !this.anim && uid === t.turn && t.phase === 'playing' && !b.gone && !b.done && onHole;
+      m.visible = t.phase === 'playing' && !b.gone && !b.done && onHole;
       m.position.set(b.pos[0], (heightAt(hole, b.pos[0], b.pos[1]) ?? 0) + BALL_R, b.pos[1]);
-      if (m.visible) { this.marker.visible = true; this.marker.position.set(m.position.x, m.position.y - BALL_R + 0.006, m.position.z); }
+      if (m.visible && uid === t.turn && !this.anim) { this.marker.visible = true; this.marker.position.set(m.position.x, m.position.y - BALL_R + 0.006, m.position.z); }
       if (uid === t.turn && !focus) focus = m.position;
     });
     for (const [uid, m] of this.balls) if (!seen.has(uid)) { this.scene.remove(m); m.geometry.dispose(); m.material.dispose(); this.balls.delete(uid); }
@@ -459,9 +620,16 @@ export class GolfView {
     // round and round (owner, 08/10). Only the arrow moves; the camera follows the ball afterwards.
     if (focus && !this.aim) {
       let dir;
-      if (this.anim) { const tr = this.anim.traj, a = tr[0], z = tr[tr.length - 1]; dir = new THREE.Vector3(z[0] - a[0], 0, z[2] - a[2]); }
-      else dir = new THREE.Vector3(hole.cup[0] - focus.x, 0, hole.cup[1] - focus.z);
+      if (this.anim) {
+        const tr = this.anim.traj, k = Math.min(tr.length - 1, Math.floor(animF));
+        let j = Math.max(0, k - 8);
+        for (let q = k; q > j; q--) if (tr[q][3]) { j = q; break; } // not across a portal
+        dir = new THREE.Vector3(tr[k][0] - tr[j][0], 0, tr[k][2] - tr[j][2]);
+        if (dir.lengthSq() < 4) dir = this.lastDir ? this.lastDir.clone() : new THREE.Vector3(hole.cup[0] - focus.x, 0, hole.cup[1] - focus.z);
+      }
+      else { const tg = this.#target(hole, focus.x, focus.z); dir = new THREE.Vector3(tg[0] - focus.x, 0, tg[1] - focus.z); }
       if (dir.lengthSq() < 0.0001) dir.set(0, 0, 1);
+      this.lastDir = dir.clone();
       dir.normalize().applyAxisAngle(new THREE.Vector3(0, 1, 0), this.camYaw);
       const want = new THREE.Vector3(focus.x - dir.x * 2.9, focus.y + 2.7, focus.z - dir.z * 2.9);
       const look = new THREE.Vector3(focus.x + dir.x * 1.2, focus.y, focus.z + dir.z * 1.2);
@@ -470,6 +638,8 @@ export class GolfView {
       this.camMoving = this.camPos.distanceToSquared(want) > 0.0004;
     } else if (!this.aim) this.camMoving = false;
     this.camera.position.copy(this.camPos); this.camera.lookAt(this.camLook);
+    const fb = this.fx?.fireBox, inFire = !!fb && this.camLook.x > fb[0] - 1 && this.camLook.x < fb[2] + 1 && this.camLook.z > fb[1] - 1 && this.camLook.z < fb[3] + 1;
+    if (inFire !== this.inFire) { this.inFire = inFire; this.host.classList.toggle('fire', inFire); this.scene.fog.color.set(inFire ? '#3A0E10' : C.fog); }
     // A wall between the camera and the ball goes see-through.
     if (focus) {
       const to = new THREE.Vector3().subVectors(focus, this.camPos), dist = to.length();

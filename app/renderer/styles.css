@@ -749,6 +749,8 @@ svg.i { width: 20px; height: 20px; flex: none; stroke: currentColor; fill: none;
 .gplayer .gclock { white-space: nowrap; }
 .golf-host { flex: 1; min-width: 0; height: 100%; position: relative; background: linear-gradient(180deg, #1B2550 0%, #3B3A78 48%, #C9806E 100%); cursor: crosshair; }
 .golf-host canvas { display: block; }
+/* Over the burning world (Mundo Invertido) the sky goes red-black. */
+.golf-host.fire { background: linear-gradient(180deg, #120406 0%, #3A0A0C 50%, #9A2A10 100%); }
 .game-box.golf .game-side { flex: 0 0 210px; padding: 10px; }
 .gplayer .gstrokes { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
 .gplayer .gstrokes + .gclock { margin-left: 10px; }

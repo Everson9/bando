@@ -308,7 +308,7 @@ const until = async (fn, ms = 8000, step = 100) => { const t0 = Date.now(); whil
   await G(B, 'game:resign');
   await until(() => T(A)?.result?.matchId === m);
   ok(T(A).result.winners.join() === A.me.id && T(A).result.ranked, 'golfe: sobrou só a Ana, ela vence e conta no ranking', JSON.stringify(T(A).result));
-  ok(T(A).course === 0, 'golfe: com um mapa só, a próxima partida segue nele (com mais mapas, vai pro seguinte)', String(T(A).course));
+  ok(T(A).course === 1 && T(A).holes === 6, 'golfe: acabou o Parque, a próxima partida vai pro Mundo Invertido', JSON.stringify([T(A).course, T(A).holes]));
   rk = await rank('golf');
   ok(d('w', A.me.id) === 1 && d('p', C.me.id) === 1 && d('p', B.me.id) === 1, 'golfe: ranking soma os três (quem saiu conta partida)', JSON.stringify(rk));
   ok(T(A).seats.length === 3, 'golfe: depois da partida todo mundo que está na sala continua sentado', String(T(A).seats.length));
@@ -340,6 +340,17 @@ const until = async (fn, ms = 8000, step = 100) => { const t0 = Date.now(); whil
   ok(T(A).state.shot.startMs - old >= 900, 'golfe: hora de soltar muito antiga é cortada (não dá pra escolher a fase do moinho)', String(T(A).state.shot.startMs - old));
   await G(B, 'game:resign');
   await until(() => T(A)?.phase === 'open');
+  // Mundo Invertido e bolas na pista (09/10).
+  await G(B, 'game:close');
+  await until(() => !T(A));
+  await G(B, 'game:open', { game: 'golf', course: 1 });
+  await G(A, 'game:sit'); await G(D, 'game:sit');
+  await until(() => T(A)?.seats?.length === 3);
+  await G(B, 'game:start');
+  await until(() => T(A)?.phase === 'playing');
+  const gs = T(A).state, pos = Object.values(gs.balls).map((b) => b.pos.join());
+  ok(gs.course === 1 && gs.holes === 6 && new Set(pos).size === 3, 'Mundo Invertido: 6 buracos, cada bola num lugar da saída (não nascem uma em cima da outra)', JSON.stringify(pos));
+  m = T(A).matchId;
   // Sozinho: treino, não conta.
   await G(B, 'game:close');
   await until(() => !T(A));

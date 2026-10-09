@@ -178,5 +178,15 @@ export function sliderOffset(sl, ms) {
   return sl.axis === 'x' ? [o, 0, v, 0] : [0, o, 0, v];
 }
 export const COURSES = [COURSE, COURSE2];
+// Where player i's ball starts on a hole: side by side around the tee (the balls collide now, so they
+// can't share one spot), skipping spots off the green.
+export function teeSpot(hole, i) {
+  const offs = [0, -0.3, 0.3, -0.6, 0.6], [tx, tz] = hole.tee;
+  for (let k = i; k < i + offs.length; k++) {
+    const x = tx + offs[k % offs.length];
+    if (heightAt(hole, x, tz) != null && !(hole.lava || []).some((r) => x >= r[0] && x <= r[2] && tz >= r[1] && tz <= r[3])) return [x, tz];
+  }
+  return [tx, tz];
+}
 // Points for a hole: in the cup with fewer strokes = more (hole-in-one = 6); not in after the limit = 0.
 export const holePoints = (strokes, holed) => (holed ? Math.max(1, MAX_STROKES + 1 - strokes) : 0);
