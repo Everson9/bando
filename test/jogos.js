@@ -79,6 +79,7 @@ const until = async (fn, ms = 8000, step = 100) => { const t0 = Date.now(); whil
   r = await G(A, 'game:open', { game: 'chess', clock: 0 });
   ok(r.ok && T(B)?.game === 'chess' && T(B).seats[0].userId === A.me.id, 'Ana abre mesa de xadrez e já senta', JSON.stringify(r));
   ok(!E.games.length, 'game:update só pra quem está na sala');
+  ok(!F.games.length && !(await G(F, 'game:get')).table, 'app velho na sala não recebe a mesa (regras que ele não conhece)');
   r = await G(B, 'game:open', { game: 'damas' });
   ok(!r.ok, 'um jogo por sala', r.error);
   r = await G(C, 'game:start');

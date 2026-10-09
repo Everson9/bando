@@ -140,7 +140,8 @@ export const gameMethods = {
   },
   gameBroadcast(roomId, t) {
     const out = { roomId, table: this.gameView(t), now: Date.now() };
-    for (const p of this.voiceList(roomId)) this.toSid(p.socketId, 'game:update', out);
+    // Older apps get nothing: they would draw this table with rules they don't know (Codex r5).
+    for (const p of this.voiceList(roomId)) if (verAtLeast(p.ver, GAMES_MIN_VER)) this.toSid(p.socketId, 'game:update', out);
   },
   gameDeadline(t) {
     const d = [];
@@ -345,6 +346,7 @@ export function gameHandlers(H) {
   return {
     'game:get': H(function ({ att, d }) {
       if (att.voice?.roomId !== d.roomId) return { ok: false, error: 'Só quem está na call' };
+      if (!verAtLeast(att.ver, GAMES_MIN_VER)) return { ok: true, table: null, now: Date.now() };
       return { ok: true, table: this.gameView(this.gameGet(d.roomId)), now: Date.now() };
     }),
     'game:open': H(function ({ att, me, d }) {
