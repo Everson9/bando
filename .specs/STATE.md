@@ -1,10 +1,9 @@
 # STATE
 
-## EM ANDAMENTO (2026-10-08 ~23:40) — golfe rodada 3, commitado NAO lancado (v0.2.40 no package.json, sem tag)
-- Feito: previsao local da tacada (move.at), funil/borda/queda no buraco, folga 45 cm nas pistas, podio + game:ready. Testes verdes.
-- Codex r1 (revisar), corrigir antes de lancar: (1) move.at deixa escolher fase do moinho -> limitar a ~250 ms ou usar so pra animacao; (2) start com ready vazio reabre todos -> exigir ready apos resultado; (3) espectador nao confirma com 4 assentos herdados; (4) tacada recusada/erro de rede deixa animacao fantasma -> cancelar previsao no erro.
-- Depois: rodar testes, Codex r2, deploy servidor (call vazia ou dono ok), tag v0.2.40, build win + Codemagic mac, publicar.
-
+## 0.2.40 PRONTA, lancamento automatico quando a call esvaziar (dono pediu esperar, 2026-10-08 ~23:40)
+- Tag v0.2.40 pushada, instalador Win em dist/, Mac no Codemagic (build 6ac85d13...). Script scratchpad/release40.sh confere a cada 5 min: call vazia -> wrangler deploy (SFU vars) -> 7 min -> publicar win -> baixa dmg -> publicar mac.
+- Conteudo: tacada sai na hora (previsao local + move.at ate 250 ms), funil/borda/queda no buraco, obstaculos com folga 45 cm (testado), podio + Jogar de novo (game:ready), Sair do jogo (game:leave) / Esconder / Fechar mesa. Codex 3 rodadas (r6-r8), todos os achados corrigidos.
+- Se a sessao morrer antes: rodar o script de novo ou fazer os passos na mao.
 
 ## 0.2.39 PUBLISHED — Windows + Mac (2026-10-08 ~23:00), app only: golf camera holds still while aiming, softer wheel, sounds for table opened / match started
 
