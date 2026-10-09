@@ -318,7 +318,11 @@ function modal(html, { wide = false, onClose } = {}) {
     onClose?.();
   };
   ov.addEventListener('mousedown', (e) => { if (e.target === ov) close(); });
-  $('#layer').append(ov);
+  // In full screen only the full-screen element is drawn: a modal in #layer stayed invisible until
+  // the owner left full screen (09/10). Put it inside; a bare <video> can't hold it, so leave full screen.
+  const fs = document.fullscreenElement;
+  if (fs && fs.tagName !== 'VIDEO') fs.append(ov);
+  else { if (fs) document.exitFullscreen().catch(() => {}); $('#layer').append(ov); }
   modalStack.push({ ov, close });
   setTimeout(() => $('input:not([type=hidden]):not([type=file]), textarea', ov)?.focus(), 30);
   return { el: $('.modal', ov), close };
