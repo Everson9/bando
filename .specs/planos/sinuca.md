@@ -147,3 +147,8 @@ esquema de mesa, fila, pódio e ranking que os outros jogos já têm.
 3. **Trajetória compacta**: por bola, `[quadro inicial, x0, z0, dx1, dz1, dx2, dz2, ...]` em mm inteiros
    (diferença do quadro anterior), só enquanto ela se mexe. Teto de 120 KB por tacada (medido no teste
    com a quebra mais forte).
+
+## Medido na construção (09/10)
+- Quebra: mediana 34 ms, pior 78 ms no Node (alvo de 25 ms não bateu). Aceito porque a física roda no
+  DO `GolfSim`, separado do DO da call (não trava voz nem mensagens); no PC de quem taca é uma pausa de
+  ~0,05 s ao soltar. Sub-passo ficou em 5 mm (8 mm deixou bolas sobrepostas em 2 de 200 quebras).
