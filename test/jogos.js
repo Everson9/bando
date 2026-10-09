@@ -256,8 +256,24 @@ const until = async (fn, ms = 8000, step = 100) => { const t0 = Date.now(); whil
   r = await G(C, 'game:leave');
   await until(() => !T(A));
   ok(!T(A), 'último a sair: a mesa some');
+  // Golfe: sair no meio tira a bola na hora e a cadeira no fim da rodada (Codex r8).
+  await G(B, 'game:open', { game: 'golf' });
+  await G(A, 'game:sit'); await G(C, 'game:sit');
+  await until(() => T(A)?.seats?.length === 3);
+  await G(B, 'game:start');
+  await until(() => T(A)?.phase === 'playing');
+  m = T(A).matchId;
+  await G(C, 'game:leave');
+  await until(() => T(A)?.state?.balls?.[C.me.id]?.gone);
+  ok(T(A).phase === 'playing' && T(A).state.balls[C.me.id].gone, 'golfe: Caio saiu no meio, a bola dele sai e o jogo segue');
+  await G(B, 'game:resign');
+  await until(() => T(A)?.result?.matchId === m);
+  ok(!T(A).seats.some((x) => x.userId === C.me.id) && T(A).seats.some((x) => x.userId === B.me.id), 'golfe: no fim da rodada, quem saiu não volta sentado (quem só desistiu continua)', JSON.stringify(T(A).seats.map((x) => x.userId)));
+  await G(B, 'game:close');
+  await until(() => !T(A));
 
   // ---- minigolfe: 3 jogadores, um de cada vez, física no GolfSim ----
+  const rk0 = await rank('golf'), d = (k, u) => (rk[u]?.[k] || 0) - (rk0[u]?.[k] || 0);
   await G(B, 'game:open', { game: 'golf', holes: 3 }); // holes is ignored now: always the whole course
   for (const X of [A, C]) await G(X, 'game:sit');
   await until(() => T(A)?.seats?.length === 3);
@@ -294,7 +310,7 @@ const until = async (fn, ms = 8000, step = 100) => { const t0 = Date.now(); whil
   ok(T(A).result.winners.join() === A.me.id && T(A).result.ranked, 'golfe: sobrou só a Ana, ela vence e conta no ranking', JSON.stringify(T(A).result));
   ok(T(A).course === 0, 'golfe: com um mapa só, a próxima partida segue nele (com mais mapas, vai pro seguinte)', String(T(A).course));
   rk = await rank('golf');
-  ok(rk[A.me.id]?.w === 1 && rk[C.me.id]?.p === 1 && rk[B.me.id]?.p === 1, 'golfe: ranking soma os três (quem saiu conta partida)', JSON.stringify(rk));
+  ok(d('w', A.me.id) === 1 && d('p', C.me.id) === 1 && d('p', B.me.id) === 1, 'golfe: ranking soma os três (quem saiu conta partida)', JSON.stringify(rk));
   ok(T(A).seats.length === 3, 'golfe: depois da partida todo mundo que está na sala continua sentado', String(T(A).seats.length));
   // Jogar de novo: só quem confirmou (e quem começa) fica pra próxima rodada.
   r = await G(A, 'game:ready');

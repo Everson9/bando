@@ -195,7 +195,7 @@ export const gameMethods = {
       let seats = t.seats.map((s) => ({ ...s }));
       if (t.game === 'golf') {
         const here = new Set(this.voiceList(roomId).map((p) => p.userId));
-        seats = seats.filter((s) => here.has(s.userId));
+        seats = seats.filter((s) => here.has(s.userId) && !(t.left || []).includes(s.userId));
         while (seats.length < GAMES.golf.seats && t.queue.length) {
           const nxt = t.queue.shift(), sock = this.voiceList(roomId).find((p) => p.userId === nxt);
           if (sock) seats.push({ userId: nxt, sid: sock.socketId });
@@ -210,7 +210,7 @@ export const gameMethods = {
         seats[i] = { userId: nxt, sid: sock.socketId };
       }
       if (t.game === 'golf') t.course = ((t.course || 0) + 1) % COURSES.length;
-      Object.assign(t, { phase: 'open', seats, ready: [], lastState: t.state, state: null, turn: null, clocks: null, turnAt: null, drawOffer: null, away: {}, moveAt: Date.now() });
+      Object.assign(t, { phase: 'open', seats, ready: [], left: [], lastState: t.state, state: null, turn: null, clocks: null, turnAt: null, drawOffer: null, away: {}, moveAt: Date.now() });
       t.rev = (t.rev || 0) + 1;
       this.sql.exec('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', 'game:' + roomId, JSON.stringify(t));
     });
@@ -414,8 +414,10 @@ export function gameHandlers(H) {
         if (!now) return { ok: true };
         now.queue = now.queue.filter((q) => q !== me.id);
         if (now.ready) now.ready = now.ready.filter((u) => u !== me.id);
-        // Mid-golf the seat stays (the ball is out of play) so the round's scorecard keeps the player.
+        // Mid-golf the seat stays (the ball is out of play) so the round's scorecard keeps the player;
+        // they're marked as gone and the seat goes when the round ends (Codex r8).
         if (now.phase !== 'playing') now.seats = now.seats.filter((s) => s.userId !== me.id);
+        else (now.left ||= []).includes(me.id) || now.left.push(me.id);
         if (now.by === me.id) now.by = now.seats.find((s) => s.userId !== me.id)?.userId || null;
         if (now.phase !== 'playing' && !now.seats.length) { this.gameSet(d.roomId, null); return { ok: true }; }
         this.gameSet(d.roomId, now);
