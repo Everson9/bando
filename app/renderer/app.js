@@ -661,6 +661,7 @@ function dedupeVoice(list) {
   }
   return list.filter((p) => best.get(p.userId) === p);
 }
+const leaveSoon = new Map(); // roomId+userId -> pending "left the call" sound
 net.on('voice:update', ({ roomId, participants: raw }) => {
   const participants = dedupeVoice(raw);
   for (const p of participants) p.rtc = parseRtc(p.sfu); // SFU-call info each client advertises (rtc.js)
@@ -681,12 +682,22 @@ net.on('voice:update', ({ roomId, participants: raw }) => {
   for (const p of participants) engine.bindUser(p.socketId, p.userId);
   if (roomId === engine.roomId) engine.syncRoom(participants); // P2P <-> SFU decision and SFU pulls
   if (roomId === engine.roomId) {
-    const was = new Set(before.map((p) => p.socketId));
-    const now = new Set(participants.map((p) => p.socketId));
-    const joined = participants.some((p) => !was.has(p.socketId) && p.socketId !== net.id);
-    const left = before.some((p) => !now.has(p.socketId) && p.socketId !== net.id);
+    // By person, not by socket: a reconnect (theirs or mine, a flaky Wi-Fi) swaps the socket id and
+    // used to ring "someone left/joined" out of nowhere.
+    const was = new Set(before.map((p) => p.userId));
+    const now = new Set(participants.map((p) => p.userId));
+    // A dropped connection first takes the person off the list and brings them back a few seconds
+    // later: the "left" sound waits 4 s and a comeback in that window is silent both ways.
+    let joined = false;
+    for (const p of participants) {
+      if (was.has(p.userId) || p.userId === S.me.id) continue;
+      if (leaveSoon.has(roomId + p.userId)) { clearTimeout(leaveSoon.get(roomId + p.userId)); leaveSoon.delete(roomId + p.userId); } else joined = true;
+    }
+    for (const p of before) {
+      if (now.has(p.userId) || p.userId === S.me.id || leaveSoon.has(roomId + p.userId)) continue;
+      leaveSoon.set(roomId + p.userId, setTimeout(() => { leaveSoon.delete(roomId + p.userId); if (engine.roomId === roomId) sound.otherLeave(); }, 4000));
+    }
     if (joined) sound.otherJoin();
-    else if (left) sound.otherLeave();
     // Friend lives: decide once per stream whether we receive it (opt-in unless auto-watch is on).
     for (const p of participants) {
       if (p.socketId === net.id) continue;
