@@ -2971,12 +2971,17 @@ function renderStage() {
     }
     el._tile = t;
     const acts = [];
-    if (!t.isMe && t.kind === 'screen') acts.push(['svol', 'volume', 'Volume da live'], ['unwatch', 'eyeOff', 'Parar de assistir']);
+    if (!t.isMe && t.kind === 'screen') acts.push(['svol', 'volume', 'Volume da live']);
     if (!t.isMe && (t.kind === 'avatar' || t.kind === 'cam')) acts.push(['uvol', 'volume', `Volume de ${t.u.name}`]);
     if (t.kind === 'screen' || t.kind === 'cam') acts.push(['fs', 'max', 'Tela cheia']); // the video has it in its own bar
     const actsHTML = acts.map(([a, i, title]) => `<button data-act="${a}" title="${esc(title)}">${icon(i)}</button>`).join('');
     const actsBox = $('.tile-actions', el);
     if (actsBox.dataset.sig !== actsHTML) { actsBox.innerHTML = actsHTML; actsBox.dataset.sig = actsHTML; }
+    // Leaving a live is always in sight, with words (owner, 09/10: the hover-only eye was hard to find).
+    let leave = $('.tile-leave', el);
+    if (!t.isMe && t.kind === 'screen') {
+      if (!leave) { leave = document.createElement('button'); leave.className = 'tile-leave'; leave.dataset.act = 'unwatch'; leave.innerHTML = `${icon('eyeOff')}Sair da live`; el.append(leave); }
+    } else leave?.remove();
     el.className = `tile ${t.kind === 'cam' ? 'cam' : ''} ${t.isMe && t.kind === 'cam' ? 'self-cam' : ''} ${el.classList.contains('enter') ? 'enter' : ''}`;
     el.dataset.sid = t.kind === 'avatar' || t.kind === 'cam' ? (t.isMe ? 'me' : t.sid) : '';
     const body = $('.tile-body', el);
@@ -3318,7 +3323,7 @@ function renderWatchTile(el, body, t) {
     ${q.length ? `<button data-act="wskip" title="Próximo vídeo da fila">${icon('skip')}</button>` : ''}` : ''}
     ${q.length ? `<button data-act="wqueue" title="Fila">+${q.length}</button>` : ''}
     <button data-act="wvol" title="Volume do vídeo">${icon('volume')}</button>
-    <button data-act="wleave" title="Sair do vídeo (só pra você)">${icon('eyeOff')}</button>
+    <button class="watch-leave" data-act="wleave" title="Sair do vídeo (só pra você; ele continua pros outros)">${icon('eyeOff')}Sair do vídeo</button>
     <button data-act="wfs" title="Tela cheia">${icon('max')}</button>
     ${can ? `<button class="watch-stop" data-act="wstop" title="Encerrar o vídeo pra todo mundo">${icon('stop')}Encerrar</button>` : ''}</div>`;
   const barEl = $('.watch-bar', body);
