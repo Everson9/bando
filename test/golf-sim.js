@@ -12,11 +12,12 @@ const rng = (seed) => () => { seed |= 0; seed = (seed + 0x6d2b79f5) | 0; let t =
 
 (async () => {
   const root = path.join(__dirname, '..');
-  const { COURSE, heightAt, CUP_R, BOWL_R } = await import(pathToFileURL(path.join(root, 'app/renderer/games/golf-course.js')).href);
+  const { COURSES, heightAt, CUP_R, BOWL_R, sliderOffset } = await import(pathToFileURL(path.join(root, 'app/renderer/games/golf-course.js')).href);
   const { simulate } = await import(pathToFileURL(path.join(root, 'app/renderer/games/golf-sim.js')).href);
   const dist = (h, p) => Math.hypot(p[0] - h.cup[0], p[1] - h.cup[1]);
   let worstMs = 0, worstBytes = 0;
-  for (const [i, hole] of COURSE.holes.entries()) {
+  const ALL = COURSES.flatMap((c, ci) => c.holes.map((h, i) => ({ h, tag: `${c.name} ${i + 1}` })));
+  for (const { h: hole, tag } of ALL) {
     // Beam search: keep the 6 positions closest to the cup after each stroke.
     let beam = [{ pos: hole.tee, strokes: 0 }], done = null;
     for (let s = 0; s < hole.par + 3 && !done; s++) {
@@ -34,7 +35,7 @@ const rng = (seed) => () => { seed |= 0; seed = (seed + 0x6d2b79f5) | 0; let t =
       next.sort((x, y) => dist(hole, x.pos) - dist(hole, y.pos));
       beam = next.filter((n, k) => k === 0 || dist(hole, n.pos) - dist(hole, next[k - 1].pos) > 0.15).slice(0, 6);
     }
-    ok(!!done, `buraco ${i + 1} (${hole.name}, par ${hole.par}) dá pra acertar`, done ? `em ${done}` : 'sem caminho');
+    ok(!!done, `${tag} (${hole.name}, par ${hole.par}) dá pra acertar`, done ? `em ${done}` : 'sem caminho');
   }
   // ---- Física: força, rampa, parede, buraco ----
   const flat = { floor: [{ r: [-20, -20, 20, 60], h: 0 }], walls: [], bumpers: [], spinners: [], cup: [100, 100] };
@@ -78,31 +79,72 @@ const rng = (seed) => () => { seed |= 0; seed = (seed + 0x6d2b79f5) | 0; let t =
   const bad = [];
   // Room for the ball (14 cm) to get through with margin: 45 cm between any two things.
   const GAP = 0.45;
-  for (const [i, h] of COURSE.holes.entries()) {
+  for (const { h, tag } of ALL) {
+    const i = tag;
     const wd = (c) => Math.min(...h.walls.map((w) => segDist(c[0], c[1], w)));
     for (const s of h.spinners) {
-      if (!flatAround(h, s.c, s.len)) bad.push(`buraco ${i + 1}: moinho em chão inclinado`);
-      if (wd(s.c) < s.len + GAP) bad.push(`buraco ${i + 1}: pá do moinho a ${(wd(s.c) - s.len).toFixed(2)} m da parede`);
-      for (const o of h.spinners) if (o !== s && Math.hypot(o.c[0] - s.c[0], o.c[1] - s.c[1]) < o.len + s.len + GAP) bad.push(`buraco ${i + 1}: moinhos colados`);
-      for (const b of h.bumpers) if (Math.hypot(b.c[0] - s.c[0], b.c[1] - s.c[1]) < b.r + s.len + GAP) bad.push(`buraco ${i + 1}: moinho colado num pino`);
-      if (Math.hypot(h.cup[0] - s.c[0], h.cup[1] - s.c[1]) < s.len + BOWL_R) bad.push(`buraco ${i + 1}: moinho em cima do buraco`);
+      if (!flatAround(h, s.c, s.len)) bad.push(`${i}: moinho em chão inclinado`);
+      if (wd(s.c) < s.len + GAP) bad.push(`${i}: pá do moinho a ${(wd(s.c) - s.len).toFixed(2)} m da parede`);
+      for (const o of h.spinners) if (o !== s && Math.hypot(o.c[0] - s.c[0], o.c[1] - s.c[1]) < o.len + s.len + GAP) bad.push(`${i}: moinhos colados`);
+      for (const b of h.bumpers) if (Math.hypot(b.c[0] - s.c[0], b.c[1] - s.c[1]) < b.r + s.len + GAP) bad.push(`${i}: moinho colado num pino`);
+      if (Math.hypot(h.cup[0] - s.c[0], h.cup[1] - s.c[1]) < s.len + BOWL_R) bad.push(`${i}: moinho em cima do buraco`);
     }
     for (const b of h.bumpers) {
-      if (!flatAround(h, b.c, b.r)) bad.push(`buraco ${i + 1}: pino em chão inclinado`);
-      if (wd(b.c) < b.r + GAP) bad.push(`buraco ${i + 1}: pino colado na parede (${(wd(b.c) - b.r).toFixed(2)} m)`);
-      for (const o of h.bumpers) if (o !== b && Math.hypot(o.c[0] - b.c[0], o.c[1] - b.c[1]) < o.r + b.r + GAP) bad.push(`buraco ${i + 1}: pinos colados`);
-      if (Math.hypot(h.cup[0] - b.c[0], h.cup[1] - b.c[1]) < b.r + BOWL_R) bad.push(`buraco ${i + 1}: pino em cima da rampinha do buraco`);
+      if (!flatAround(h, b.c, b.r)) bad.push(`${i}: pino em chão inclinado`);
+      if (wd(b.c) < b.r + GAP) bad.push(`${i}: pino colado na parede (${(wd(b.c) - b.r).toFixed(2)} m)`);
+      for (const o of h.bumpers) if (o !== b && Math.hypot(o.c[0] - b.c[0], o.c[1] - b.c[1]) < o.r + b.r + GAP) bad.push(`${i}: pinos colados`);
+      if (Math.hypot(h.cup[0] - b.c[0], h.cup[1] - b.c[1]) < b.r + BOWL_R) bad.push(`${i}: pino em cima da rampinha do buraco`);
     }
-    for (const p of [h.tee, h.cup]) if (heightAt(h, p[0], p[1]) == null) bad.push(`buraco ${i + 1}: saída/buraco fora da pista`);
-    if (wd(h.cup) < BOWL_R) bad.push(`buraco ${i + 1}: buraco colado na parede (${wd(h.cup).toFixed(2)} m)`);
-    if (wd(h.tee) < 0.3) bad.push(`buraco ${i + 1}: saída colada na parede`);
+    for (const p of [h.tee, h.cup]) if (heightAt(h, p[0], p[1]) == null) bad.push(`${i}: saída/buraco fora da pista`);
+    if (wd(h.cup) < BOWL_R) bad.push(`${i}: buraco colado na parede (${wd(h.cup).toFixed(2)} m)`);
+    if (wd(h.tee) < 0.3) bad.push(`${i}: saída colada na parede`);
+  }
+  // Mundo Invertido: lava never on the tee, the cup, a portal or a portal's exit; portal exits on the
+  // green; sliding blocks never closer than the gap to a side wall at the ends of their run.
+  for (const { h, tag } of ALL) {
+    const lavaAt = (p, pad = 0.2) => (h.lava || []).some((r) => p[0] > r[0] - pad && p[0] < r[2] + pad && p[1] > r[1] - pad && p[1] < r[3] + pad);
+    if (lavaAt(h.tee) || lavaAt(h.cup, BOWL_R)) bad.push(`${tag}: lava na saída ou no buraco`);
+    for (const po of h.portals || []) {
+      if (heightAt(h, po.b[0], po.b[1]) == null || heightAt(h, po.a[0], po.a[1]) == null) bad.push(`${tag}: portal fora da pista`);
+      if (lavaAt(po.a, po.r) || lavaAt(po.b, 0.3)) bad.push(`${tag}: lava no portal`);
+    }
+    for (const sl of h.sliders || []) for (const ms of [0, 250, 500, 750, 1000, 1500, 2000, 2500]) {
+      const [ox, oz] = sliderOffset(sl, ms * sl.period), r = [sl.r[0] + ox, sl.r[1] + oz, sl.r[2] + ox, sl.r[3] + oz];
+      const corners = [[r[0], r[1]], [r[2], r[1]], [r[0], r[3]], [r[2], r[3]]];
+      if (Math.min(...corners.map((c) => Math.min(...h.walls.map((w) => segDist(c[0], c[1], w))))) < 0.4) { bad.push(`${tag}: bloco encosta na parede`); break; }
+    }
   }
   ok(!bad.length, 'pistas: tudo com folga (45 cm) pra bola passar, nada em rampa, buraco livre', bad.join('; '));
 
+  // ---- Bolas dos outros na pista (09/10): batem, são empurradas, podem cair ----
+  const lane = { floor: [{ r: [-3, -1, 3, 20], h: 0 }], walls: [], bumpers: [], spinners: [], cup: [0, 6] };
+  const hitOther = simulate(lane, [0, 0], 0, 0.5, 0, [{ id: 'beto', pos: [0, 2] }]);
+  ok(hitOther.others.beto && hitOther.others.beto.end[1] > 2.5 && hitOther.events.some((e) => e.k === 'ball'), 'minha bola bate na do amigo e empurra ela (som de batida)', JSON.stringify(hitOther.others.beto?.end));
+  ok(hitOther.end[1] < 2.2, 'e a minha quase para na batida (choque quase elástico)', hitOther.end[1].toFixed(2));
+  let knockP = null;
+  for (let p = 0.45; p <= 0.8 && knockP == null; p += 0.01) if (simulate(lane, [0, 0], 0, p, 0, [{ id: 'caio', pos: [0, 4.5] }]).others.caio?.result === 'cup') knockP = p;
+  ok(knockP != null, 'dá pra derrubar a bola do amigo no buraco', 'força ' + knockP?.toFixed(2));
+  const still = simulate(lane, [0, 0], 1.2, 0.3, 0, [{ id: 'dani', pos: [0, 5] }]);
+  ok(!still.others.dani, 'bola que ninguém tocou não aparece como mexida');
+  const twice = JSON.stringify(simulate(lane, [0.1, 0], 0.05, 0.6, 1234, [{ id: 'a', pos: [0, 2] }, { id: 'b', pos: [0.2, 3] }]));
+  ok(twice === JSON.stringify(simulate(lane, [0.1, 0], 0.05, 0.6, 1234, [{ id: 'a', pos: [0, 2] }, { id: 'b', pos: [0.2, 3] }])), 'mesma tacada, mesmo resultado (o PC e o servidor batem)');
+  // ---- Peças do Mundo Invertido ----
+  const portalH = { floor: [{ r: [-2, 0, 2, 5], h: 0 }, { r: [8, 0, 12, 12], h: 0 }], walls: [], bumpers: [], spinners: [], cup: [10, 50], portals: [{ a: [0, 4], b: [10, 1], r: 0.35, dir: 0 }] };
+  const tp = simulate(portalH, [0, 1], 0, 0.5, 0);
+  ok(tp.end[0] > 9 && tp.events.some((e) => e.k === 'portal') && tp.traj.some((p) => p[3] === 1), 'portal: entra num lado, sai no outro com a mesma direção', JSON.stringify(tp.end));
+  const lavaH = { floor: [{ r: [-2, 0, 2, 10], h: 0 }], walls: [], bumpers: [], spinners: [], cup: [0, 50], lava: [[-2, 4, 2, 5]] };
+  const burn = simulate(lavaH, [0, 1], 0, 0.6, 0);
+  ok(burn.result === 'lava' && burn.end[1] === 1, 'lava: a bola queima e volta pra onde estava', JSON.stringify([burn.result, burn.end]));
+  const boostH = { floor: [{ r: [-2, 0, 2, 30], h: 0 }], walls: [], bumpers: [], spinners: [], cup: [0, 50], boosts: [{ r: [-1, 2, 1, 3], dir: 0, speed: 5 }] };
+  const plain = simulate({ ...boostH, boosts: [] }, [0, 1], 0, 0.25, 0), fastb = simulate(boostH, [0, 1], 0, 0.25, 0);
+  ok(fastb.end[1] > plain.end[1] + 5, 'impulso: a placa joga a bola bem mais longe', `${plain.end[1].toFixed(1)} -> ${fastb.end[1].toFixed(1)} m`);
+  const slH = { floor: [{ r: [-2, 0, 2, 10], h: 0 }], walls: [], bumpers: [], spinners: [], cup: [0, 50], sliders: [{ r: [-2, 4, 2, 4.6], axis: 'x', amp: 0.01, period: 3, phase: 0 }] };
+  const blocked = simulate(slH, [0, 1], 0, 0.6, 0);
+  ok(blocked.end[1] < 4, 'bloco: a bola bate no bloco e não passa', blocked.end[1].toFixed(2));
   const R = rng(42);
   let out = 0, outside = 0;
   for (let k = 0; k < 1000; k++) {
-    const hole = COURSE.holes[k % 9];
+    const hole = ALL[k % ALL.length].h;
     const r = simulate(hole, hole.tee, R() * Math.PI * 2, 1, Math.floor(R() * 1e6));
     if (r.result === 'out') out++;
     if (heightAt(hole, r.end[0], r.end[1]) == null) outside++;
