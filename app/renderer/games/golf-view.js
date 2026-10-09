@@ -327,7 +327,9 @@ export class GolfView {
     for (const sl of hole.sliders || []) {
       const [x0, z0, x1, z1] = sl.r;
       const block = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, 0.28, z1 - z0), new THREE.MeshStandardMaterial({ color: '#3B2F38', emissive: '#FF4A1A', emissiveIntensity: 0.25, roughness: 0.4, metalness: 0.3 }));
-      block.castShadow = true;
+      // Placed now, not only in #frame: the world split below goes by where things are (a block left
+      // at the origin went into the green world and slid invisible in the fire, owner 09/10).
+      block.castShadow = true; block.position.set((x0 + x1) / 2, surf((x0 + x1) / 2, (z0 + z1) / 2) + 0.14, (z0 + z1) / 2);
       this.course.add(block); this.fx.sliders.push({ sl, block, cx: (x0 + x1) / 2, cz: (z0 + z1) / 2, y: surf((x0 + x1) / 2, (z0 + z1) / 2) + 0.14 });
     }
     // Embers rising out of the burning ground ("invertido": they fall upwards), and the fire area box.
