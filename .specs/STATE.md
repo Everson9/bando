@@ -1,5 +1,9 @@
 # STATE
 
+## SESSÃO ENCERRADA 09/10 ~22h — próximo: continuar fase 2 da arte do jogo de luta
+- Amanhã: chat NOVO no Codex por leva (para a cada ~2 personagens), colar o prompt de continuação (lê `.specs/arte/prompts-animacao.md`, pula o que existe, ignora Bob). Depois de cada leva: `python scripts/arte-recortar.py <slug>` e conferir.
+- `assets/personagens/bob-esponja/` tem 4 folhas órfãs (Bob cortado): ignorar ou apagar.
+
 ## 09/10 ~22h30 — sinuca: câmera e assistir (1eea75d, ainda não publicado)
 - Dono em call de 4 (SFU): voz não piora com o tempo; os 3 amigos sobem e descem juntos = lado do dono (Riot Client baixando no PC); WDOBLIZ sempre o pior (rede dele).
 - Mira nova: arrastar pra baixo = força, pro lado = mira (0,0015 rad/px; 0,0004 depois de puxar; Shift ×0,25), câmera acompanha o taco; setas ↑↓ sobem/descem a câmera.
@@ -12,7 +16,7 @@
 - `codex exec` daqui falhou com 503 no gerador; o dono gerou as folhas-modelo no chat do Codex com `.specs/arte/prompts-folha-modelo.md`. **14/15 prontas e coerentes** (conferidas em mosaico): Bob Esponja saiu como esponja genérica de boxe (gerador fugiu do personagem com dono); a segurança do gerador barra o original, então a esponja boxeadora virou a versão oficial (guia atualizado). Balestrin ganhou tatuagem e bigode não pedidos (refazer se o dono quiser).
 - Fase 2 pronta pra gerar: `.specs/arte/prompts-animacao.md` (165 folhas = 15 × 11; cada uma 1536×1024, grade 3×2 de quadros 512) gerado por `scripts/arte-prompts-animacao.js`. Anexo único: a `modelo.png` do personagem. Salvar em `assets/personagens/<slug>/folhas/<acao>.png`.
 - Fase 3: `python scripts/arte-recortar.py <slug>` corta, tira magenta, remove restos vizinhos, escala única por personagem (pela folha idle), pés em (256, 480). Testado com folha sintética do Bistecone.
-- Fase 2 rodando no chat do Codex (para sozinho a cada ~22 imagens = 2 personagens; mandar o prompt de continuação, que pula o que existe). **Completos e recortados: Balestrin, Bistecone, Cariani, Eddie Murphy** (11 folhas, 66 quadros cada; faltam 10, próximo Keanu; **Bob Esponja cortado do elenco** pelo dono, a segurança do gerador travava toda folha, elenco = 14), consistência ótima. Recorte ajustado: pose larga (nocaute) não corta mais na borda.
+- Fase 2 rodando no chat do Codex (para sozinho a cada ~22 imagens = 2 personagens; mandar o prompt de continuação, que pula o que existe). **Completos e recortados: Balestrin, Bistecone, Cariani, Eddie Murphy, Keanu** (11 folhas, 66 quadros cada; faltam 9: Jesus, Ryan, Marina, João Gomes, Peter, Chico, Caneta Azul, Jin-Woo, Nami; **Bob Esponja cortado do elenco** pelo dono, a segurança do gerador travava toda folha, elenco = 14), consistência ótima. Recorte ajustado: pose larga (nocaute) não corta mais na borda.
 - Próximo: as outras 13 levas; recortar cada uma com `python scripts/arte-recortar.py <slug>` e conferir. Nota: o pulo vem com a subida desenhada no quadro; se o motor do jogo fizer a física do pulo, recortar o pulo com o chão por quadro (ajuste no script).
 
 ## 09/10 — referências visuais reunidas

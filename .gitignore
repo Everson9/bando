@@ -16,3 +16,6 @@ scripts/.codemagic-token
 .claude/codex-review/
 scripts/.circleci-token
 scripts/.bitrise-token
+
+# Fighting game art (refs, model sheets, animation sheets, cut frames): ~200 MB of PNGs, kept out of the app repo for now
+assets/
