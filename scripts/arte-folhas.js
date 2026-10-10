@@ -41,6 +41,16 @@ function parse() {
   return chars.filter((c) => c.slug && !SKIP.has(c.slug));
 }
 
+// The image service answers 503 when the attached image is large (the 1.7 MB modelo.png, or a generated
+// sheet sent back for a retouch), so attach a 1024 px JPG copy and never ask for retouches.
+function refPequena(c) {
+  const ref = path.join(path.dirname(c.modelo), 'modelo-ref.jpg');
+  if (!fs.existsSync(ref)) {
+    spawnSync('python', ['-I', '-c', 'import sys; from PIL import Image; im = Image.open(sys.argv[1]).convert("RGB"); im.thumbnail((1024, 1024)); im.save(sys.argv[2], quality=88)', c.modelo, ref]);
+  }
+  return fs.existsSync(ref) ? ref : c.modelo;
+}
+
 function gerar(c, s) {
   fs.mkdirSync(path.dirname(s.dest), { recursive: true });
   const logDir = path.join(REPO, 'assets/personagens', c.slug, 'logs');
@@ -52,12 +62,12 @@ function gerar(c, s) {
     `"""`,
     s.prompt,
     `"""`,
-    `Depois de gerar, copie o arquivo gerado para: ${s.dest}`,
+    `Faça UMA única chamada de geração. Depois, copie o arquivo gerado, como saiu, para: ${s.dest}`,
+    `Não faça retoques, edições nem novas tentativas, mesmo que algo no resultado não esteja perfeito: a conferência é feita depois.`,
     `Se a geração for recusada ou falhar, escreva o motivo em ${path.join(logDir, s.acao + '.ERRO.txt')} e pare.`,
     `Não altere nenhum outro arquivo do repositório.`,
   ].join('\n');
-  // service_tier=flex: with the priority tier from ~/.codex/config.toml, image generation answered 503 every time (10/10).
-  const args = ['exec', '--skip-git-repo-check', '-s', 'workspace-write', '-c', 'service_tier="flex"', '-C', REPO, '-i', c.modelo, '-'];
+  const args = ['exec', '--skip-git-repo-check', '-s', 'workspace-write', '-C', REPO, '-i', refPequena(c), '-'];
   console.log(`>> ${c.slug}/${s.acao} ${new Date().toISOString()}`);
   const r = spawnSync(process.execPath, [CODEX_JS, ...args], { input: prompt, encoding: 'utf8', timeout: 15 * 60 * 1000 });
   fs.writeFileSync(path.join(logDir, s.acao + '.log'), (r.stdout || '') + '\n--- stderr ---\n' + (r.stderr || ''));
