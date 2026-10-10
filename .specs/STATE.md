@@ -1,5 +1,27 @@
 # STATE
 
+## 09/10 ~22h30 — sinuca: câmera e assistir (1eea75d, ainda não publicado)
+- Dono em call de 4 (SFU): voz não piora com o tempo; os 3 amigos sobem e descem juntos = lado do dono (Riot Client baixando no PC); WDOBLIZ sempre o pior (rede dele).
+- Mira nova: arrastar pra baixo = força, pro lado = mira (0,0015 rad/px; 0,0004 depois de puxar; Shift ×0,25), câmera acompanha o taco; setas ↑↓ sobem/descem a câmera.
+- Câmera: começa virada pra bola que você pode acertar (aimBall em pool-rules), clique numa bola vira pra ela, setas giram (Shift fino), botão direito arrastando gira. Quem assiste fica com a mesa inteira de cima e vê o taco do amigo puxar e bater (strokeOf lê ângulo/força do rastro da branca); a tacada toca inteira a partir de quando chega (antes chegava começada e a câmera voava no meio).
+- test/sim-jogos.js (Electron real) TUDO OK com checagens novas: mira inicial, arrasto lateral, seta sobe câmera, clique na bola, taco do amigo antes das bolas, quem assiste de cima. Release: amanhã, junto com a outra sessão (dono pediu pra não subir hoje).
+
+## 09/10 noite — jogo de luta: guia de arte revisado + folhas-modelo pelo Codex
+- `.specs/arte/personagens-2d.md` reescrito: specs travadas (quadro 512×512, pés em y=480, olha pra direita, 12 fps, fundo magenta #FF00FF pra recorte), bloco de estilo único, roupa de corpo inteiro travada por personagem (fotos cortam no peito), fases: folha-modelo → folhas de animação (11 por personagem, 66 quadros) → recorte por script → efeitos.
+- Folhas-modelo geradas pelo Codex (gpt-image nativo), uma por vez, via `node scripts/arte-modelos.js <slug...>` (pula quem já tem modelo.png; refs + piloto como referência de estilo; apagar modelo.png pra refazer). Saída: `assets/personagens/<slug>/modelo.png` + `codex.log`. Piloto Bistecone aprovado pela sessão (corpo inteiro, rosto fiel, 4 vistas iguais).
+- `codex exec` daqui falhou com 503 no gerador; o dono gerou as folhas-modelo no chat do Codex com `.specs/arte/prompts-folha-modelo.md`. **14/15 prontas e coerentes** (conferidas em mosaico): Bob Esponja saiu como esponja genérica de boxe (gerador fugiu do personagem com dono); a segurança do gerador barra o original, então a esponja boxeadora virou a versão oficial (guia atualizado). Balestrin ganhou tatuagem e bigode não pedidos (refazer se o dono quiser).
+- Fase 2 pronta pra gerar: `.specs/arte/prompts-animacao.md` (165 folhas = 15 × 11; cada uma 1536×1024, grade 3×2 de quadros 512) gerado por `scripts/arte-prompts-animacao.js`. Anexo único: a `modelo.png` do personagem. Salvar em `assets/personagens/<slug>/folhas/<acao>.png`.
+- Fase 3: `python scripts/arte-recortar.py <slug>` corta, tira magenta, remove restos vizinhos, escala única por personagem (pela folha idle), pés em (256, 480). Testado com folha sintética do Bistecone.
+- Fase 2 rodando no chat do Codex (para sozinho a cada ~22 imagens = 2 personagens; mandar o prompt de continuação, que pula o que existe). **Completos e recortados: Balestrin, Bistecone, Cariani, Eddie Murphy** (11 folhas, 66 quadros cada; faltam 10, próximo Keanu; **Bob Esponja cortado do elenco** pelo dono, a segurança do gerador travava toda folha, elenco = 14), consistência ótima. Recorte ajustado: pose larga (nocaute) não corta mais na borda.
+- Próximo: as outras 13 levas; recortar cada uma com `python scripts/arte-recortar.py <slug>` e conferir. Nota: o pulo vem com a subida desenhada no quadro; se o motor do jogo fizer a física do pulo, recortar o pulo com o chão por quadro (ajuste no script).
+
+## 09/10 — referências visuais reunidas
+- Criada `assets/referencias-pessoas-personagens/` com 15 imagens pedidas: Júlio Balestrin, Renato Cariani, Bistecone, Eddie Murphy, Keanu Reeves, Bob Esponja, Jesus (ilustração 2D), Ryan Gosling, Marina Silva, João Gomes, Peter Griffin, Chico Science, Manoel Gomes/Caneta Azul, Sung Jin-Woo e Nami (LoL).
+- `FONTES.md` registra a origem e o alerta de licença; `baixar-imagens.ps1` permite refazer os downloads. Arquivos JPG/PNG validados por dimensão; Jin-Woo mantido em WebP.
+- Correção: o avatar robô que o site de Bistecone usava foi substituído por uma foto real de Davi “Bisteconee” Rodrigues no Prêmio eSports Brasil (GE, 1080×1920). A subpasta `png/` agora contém as 15 referências padronizadas em PNG para a futura geração dos personagens 2D do jogo.
+- Tentativa de gerar o elenco 2D com a ferramenta embutida de imagem: duas chamadas falharam antes de produzir arquivo (`503 connection timeout` e `network error decoding response`). Próximo passo: repetir quando o serviço normalizar ou, com autorização explícita do dono, usar o fallback CLI/API que exige `OPENAI_API_KEY` local.
+- Criado `.specs/arte/personagens-2d.md`: elenco completo (15/15), direção visual, folha-modelo obrigatória de corpo inteiro, animações comuns, convenção de arquivos e decomposição em quadros/camadas dos 45 golpes. Novo teste da folha-modelo do Bistecone falhou com `503 remote connection failure`; geração registrada como pendência no Vault.
+
 ## SESSÃO ENCERRADA 09/10 ~19h45 — próximo: retorno da galera / nova feature
 - No ar: servidor 0.2.44, app 0.2.45 (Windows + Mac). Pendências do Bando: só os 2 e-mails que dependem de domínio.
 - Voz em rede ruim: acompanhar pelos relatórios (painel → "Voz minuto a minuto"); dono reporta quando uma voz ficar ruim.
