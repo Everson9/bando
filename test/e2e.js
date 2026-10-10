@@ -319,6 +319,16 @@ app.whenReady().then(async () => {
   const mus = `const m = window.__bando.music; return { title: m.state?.current?.title, ready: m.ready, t: Math.round(m.t * 10) / 10, d: Math.round(m.d) };`;
   const musA = await js(A, mus), musB = await js(B, mus);
   check('radio: A and B on the same song, in sync', !!musA.title && musA.title === musB.title && Math.abs(musA.t - musB.t) < 3, { A: musA, B: musB }, true);
+  // Repeat button: off -> queue -> this song; B sees the mode too.
+  await js(A, `document.querySelector('[data-mloop]')?.click()`);
+  await wait(1000);
+  const loopA = await js(A, `const b = document.querySelector('[data-mloop]'); return { loop: window.__bando.music.state?.loop, active: b?.classList.contains('active'), title: b?.title }`);
+  const loopB = await js(B, `return window.__bando.music.state?.loop`);
+  check('radio: repeat button turns on "repeat the queue" for everyone', loopA.loop === 'all' && loopA.active && loopB === 'all', { loopA, loopB });
+  await js(A, `document.querySelector('[data-mloop]')?.click()`);
+  await wait(1000);
+  await shot(A, '05c-music-repeat-one.png');
+  check('radio: second click repeats this song', (await js(A, `return window.__bando.music.state?.loop`)) === 'one');
   await js(A, `document.querySelector('[data-mstop]')?.click(); document.querySelector('[data-a="music"]').click();`);
   // bando media: A uploads an emote, a sticker and a 1s sound through the real API
   const media = await js(A, `

@@ -880,7 +880,15 @@ export class Hub extends DurableObject {
   }
   // Songs from Spotify enter the queue by name; the YouTube video is found when it's their turn
   // (one search per song, not 100 at once). Unfindable ones are skipped.
-  async musicNext(roomId, st) {
+  // Repeat the whole queue (loop 'all'): the song leaving goes back to the end with a fresh key, so a
+  // one-song queue still reloads on every client (they reload on a key change). An unplayable song
+  // (error) is not recycled, or a queue of broken songs would spin forever. No queue-size check: the
+  // song pushed here is matched by the one shifted right below, so a full queue stays full.
+  async musicNext(roomId, st, { failed = false } = {}) {
+    if (st.loop === 'all' && st.current && !failed) {
+      const { startedAt, pausedAt, ...song } = st.current;
+      st.queue.push({ ...song, key: newId() });
+    }
     let next;
     while ((next = st.queue.shift())) {
       if (next.id) break;
@@ -2250,7 +2258,28 @@ export class Hub extends DurableObject {
         if (att.voice?.roomId !== d.roomId) return;
         return this.withMusic(d.roomId, async () => {
           const st = this.musicGet(d.roomId);
-          if (st.current?.key === d.key) await this.musicNext(d.roomId, st); // first reporter wins
+          if (st.current?.key !== d.key) return; // first reporter wins
+          // Repeat this song (loop 'one'): it starts over under a fresh key so every client reloads it.
+          // "Ended" within 5 s of the start is a song that doesn't play (older apps report errors as
+          // plain "ended"): it moves on instead of failing in a loop.
+          const failed = !!d.error || Date.now() - st.current.startedAt < 5000;
+          if (st.loop === 'one' && !failed) {
+            st.current = { ...st.current, key: newId(), startedAt: Date.now() + 1500, pausedAt: null };
+            return this.musicSet(d.roomId, st);
+          }
+          await this.musicNext(d.roomId, st, { failed });
+        });
+      }),
+
+      // Repeat mode of the room's Rádio: 'off', 'all' (the queue goes round) or 'one' (this song again).
+      'music:loop': H(function ({ att, d }) {
+        if (att.voice?.roomId !== d.roomId) return { ok: false, error: 'Só quem está na call' };
+        if (!['off', 'all', 'one'].includes(d.mode)) return { ok: false };
+        return this.withMusic(d.roomId, () => {
+          const st = this.musicGet(d.roomId);
+          if (!st.current && !st.queue.length) return { ok: false, error: 'Põe uma música primeiro' };
+          st.loop = d.mode === 'off' ? undefined : d.mode;
+          this.musicSet(d.roomId, st);
         });
       }),
 

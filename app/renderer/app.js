@@ -76,6 +76,7 @@ const P = {
   max: '<path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M16 21h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>',
   music: '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',
   skip: '<path d="m5 4 10 8-10 8z"/><path d="M19 5v14"/>',
+  repeat: '<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>',
   sticker: '<path d="M15.5 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h9.5L21 14.5V5a2 2 0 0 0-2-2z"/><path d="M14 21v-5a2 2 0 0 1 2-2h5M8.5 10h.01M15.5 10h.01M8.5 14.5s1.5 1.5 3.5 1.5 3.5-1.5 3.5-1.5"/>',
   board: '<path d="M11 5 6 9H2v6h4l5 4z"/><path d="M19 12h3M17.5 6.5l2-2M17.5 17.5l2 2"/>',
   play: '<path d="m6 4 14 8-14 8z"/>',
@@ -210,7 +211,7 @@ function flush() {
 // Soft "bell" voice: sine body + quiet octave triangle, fast attack, exponential tail.
 // Master volume lives in settings (Voz e vídeo → Sons do app) and follows the chosen output.
 let actx = null, master = null;
-const NOTE = { A4: 440, C5: 523.25, D5: 587.33, E5: 659.25, G5: 783.99, A5: 880, B5: 987.77, C6: 1046.5, E6: 1318.5 };
+const NOTE = { D4: 293.66, A4: 440, C5: 523.25, D5: 587.33, E5: 659.25, G5: 783.99, A5: 880, B5: 987.77, C6: 1046.5, E6: 1318.5 };
 function sfxVolume() { return LS.get('sfxVolume', 60) / 100; }
 // The sounds' audio engine sleeps between sounds (a running AudioContext wakes a real-time
 // thread every ~10 ms for as long as the app is open). Each user says how long it needs it awake.
@@ -229,7 +230,8 @@ function audioOut(keepMs = 1500) {
   if (actx.setSinkId && (actx.sinkId || '') !== (engine.settings.outputId || '')) actx.setSinkId(engine.settings.outputId || '').catch(() => {});
   return actx;
 }
-function tone(notes, { len = 0.22, gap = 0.075, vol = 0.12 } = {}) {
+// slide: each note's pitch glides to f × slide over its length (down = off, up = on).
+function tone(notes, { len = 0.22, gap = 0.075, vol = 0.12, slide = 1 } = {}) {
   if (sfxVolume() <= 0) return;
   try {
     const ctx = audioOut();
@@ -238,7 +240,8 @@ function tone(notes, { len = 0.22, gap = 0.075, vol = 0.12 } = {}) {
       const f = NOTE[n] || n;
       for (const [type, mult, v] of [['sine', 1, vol], ['triangle', 2, vol * 0.18]]) {
         const o = ctx.createOscillator(), g = ctx.createGain();
-        o.type = type; o.frequency.value = f * mult;
+        o.type = type; o.frequency.setValueAtTime(f * mult, t);
+        if (slide !== 1) o.frequency.exponentialRampToValueAtTime(f * mult * slide, t + len);
         g.gain.setValueAtTime(0.0001, t);
         g.gain.exponentialRampToValueAtTime(v, t + 0.008);
         g.gain.exponentialRampToValueAtTime(0.0001, t + len);
@@ -251,15 +254,17 @@ function tone(notes, { len = 0.22, gap = 0.075, vol = 0.12 } = {}) {
   } catch {}
 }
 const sound = {
-  join: () => tone(['C5', 'E5', 'G5']),               // I joined
-  leave: () => tone(['G5', 'E5', 'C5']),              // I left
-  otherJoin: () => tone(['E5', 'A5'], { vol: 0.09 }),
-  otherLeave: () => tone(['A5', 'E5'], { vol: 0.09 }),
+  // Call and mic sounds have to cut through the voices and a game (10/10: the owner couldn't tell
+  // whether he had muted). Louder, two or more notes, and a direction: going down = off/out, up = on/in.
+  join: () => tone(['C5', 'E5', 'G5', 'C6'], { len: 0.26, gap: 0.07, vol: 0.2 }),   // I joined
+  leave: () => tone(['C6', 'G5', 'E5', 'C5'], { len: 0.26, gap: 0.07, vol: 0.2 }),  // I left
+  otherJoin: () => tone(['E5', 'A5'], { len: 0.24, gap: 0.08, vol: 0.16, slide: 1.02 }),
+  otherLeave: () => tone(['A5', 'E5'], { len: 0.24, gap: 0.08, vol: 0.16, slide: 0.98 }),
   msg: () => tone(['B5'], { len: 0.16, vol: 0.07 }),
-  mute: () => tone(['A4'], { len: 0.1, vol: 0.09 }),
-  unmute: () => tone(['D5'], { len: 0.1, vol: 0.09 }),
-  deafen: () => tone(['D5', 'A4'], { len: 0.12, gap: 0.06, vol: 0.09 }),
-  undeafen: () => tone(['A4', 'D5'], { len: 0.12, gap: 0.06, vol: 0.09 }),
+  mute: () => tone(['E5', 'A4'], { len: 0.14, gap: 0.07, vol: 0.22, slide: 0.94 }),
+  unmute: () => tone(['A4', 'E5'], { len: 0.14, gap: 0.07, vol: 0.22, slide: 1.04 }),
+  deafen: () => tone(['D5', 'A4', 'D4'], { len: 0.14, gap: 0.06, vol: 0.2, slide: 0.94 }),
+  undeafen: () => tone(['D4', 'A4', 'D5'], { len: 0.14, gap: 0.06, vol: 0.2, slide: 1.04 }),
   cam: () => tone(['G5', 'B5'], { vol: 0.09 }),
   camOff: () => tone(['B5', 'G5'], { vol: 0.09 }),
   liveStart: () => tone(['C5', 'G5', 'C6'], { gap: 0.09 }),
@@ -2521,12 +2526,13 @@ const COMMANDS = [
   { name: 'continuar', desc: 'Volta a tocar a música pausada' },
   { name: 'fila', desc: 'Mostra o que está tocando e o que vem depois' },
   { name: 'parar', desc: 'Para a música e limpa a fila' },
+  { name: 'repetir', args: '[fila|esta|nao]', desc: 'Repete a fila, só a música tocando, ou desliga' },
   { name: 'radio', desc: 'Abre o painel da Rádio na call' },
   { name: 'som', args: '<nome do som>', desc: 'Toca um som do bando pra todo mundo da call' },
   { name: 'chamar', desc: 'Avisa quem do bando está online e fora da call pra colar' },
   { name: 'ajuda', desc: 'Lista todos os comandos' },
 ];
-const ALIASES = { play: 'tocar', p: 'tocar', skip: 'pular', s: 'pular', pause: 'pausar', resume: 'continuar', queue: 'fila', q: 'fila', stop: 'parar', help: 'ajuda', música: 'tocar', musica: 'tocar' };
+const ALIASES = { play: 'tocar', p: 'tocar', skip: 'pular', s: 'pular', pause: 'pausar', resume: 'continuar', queue: 'fila', q: 'fila', stop: 'parar', loop: 'repetir', repeat: 'repetir', help: 'ajuda', música: 'tocar', musica: 'tocar' };
 function parseCommand(text) {
   const m = /^[/!](\S+)\s*([\s\S]*)$/.exec(text.trim());
   if (!m) return null;
@@ -2626,6 +2632,15 @@ async function runCommand(cmd, channelId) {
       if (n < 2) return botSay('Precisa de 2+ músicas na fila pra embaralhar.');
       await req('music:shuffle');
       return botSay(`Embaralhei as ${n} músicas da fila.`);
+    }
+    case 'repetir': {
+      if (!cur && !music.state?.queue?.length) return botSay('Nada tocando.');
+      const a = cmd.arg.toLowerCase();
+      const now = music.state?.loop || 'off';
+      const mode = /^(n[aã]o|off|desliga)/.test(a) ? 'off' : /^(esta|essa|uma|one|1)/.test(a) ? 'one' : /^(fila|tudo|all)/.test(a) ? 'all' : (now === 'off' ? 'one' : 'off');
+      const r = await req('music:loop', { mode });
+      if (r?.ok === false) return botSay(esc(r.error || 'Não deu'));
+      return botSay({ off: 'Repetição desligada.', all: 'Repetindo a fila: quem acaba volta pro fim.', one: `Repetindo <b>${esc(cur?.title || 'esta música')}</b> sem parar.` }[mode]);
     }
     case 'parar':
       await req('music:stop');
@@ -3896,7 +3911,7 @@ window.addEventListener('message', (e) => {
   if (m.ev === 'time') { music.t = m.t; music.d = m.d; updateMusicProgress(); }
   if ((m.ev === 'ended' || m.ev === 'error') && cur && m.id === cur.id) {
     if (m.ev === 'error') toast(`"${cur.title}" não toca fora do YouTube, pulando`, true);
-    net.emit('music:ended', { roomId: music.roomId, key: cur.key });
+    net.emit('music:ended', { roomId: music.roomId, key: cur.key, error: m.ev === 'error' });
   }
 });
 net.on('music:update', ({ roomId, state, now }) => {
@@ -3905,9 +3920,11 @@ net.on('music:update', ({ roomId, state, now }) => {
   const before = music.state;
   if (before) {
     const cur = state.current;
-    if (cur && cur.key !== before.current?.key) toast(`🎵 Tocando: ${cur.title} · pedido por ${cur.by}`);
+    // A repeat (same song starting over, or the song that left going back to the end) isn't news.
+    const again = before.current && cur?.id === before.current.id && state.loop === 'one';
+    if (cur && cur.key !== before.current?.key && !again) toast(`🎵 Tocando: ${cur.title} · pedido por ${cur.by}`);
     const old = new Set((before.queue || []).map((q) => q.key));
-    for (const q of state.queue || []) if (!old.has(q.key) && q.by !== S.me.name) toast(`🎵 ${q.by} pôs na fila: ${q.title}`);
+    for (const q of state.queue || []) if (!old.has(q.key) && q.by !== S.me.name && !(state.loop === 'all' && q.id === before.current?.id)) toast(`🎵 ${q.by} pôs na fila: ${q.title}`);
   }
   music.offset = now - Date.now();
   music.state = state;
@@ -3997,7 +4014,8 @@ function renderMusicPanel(stage) {
   const st = music.state || { queue: [], current: null };
   const cur = st.current;
   const paused = cur?.pausedAt != null;
-  const sig = JSON.stringify([cur?.key, paused, st.queue.map((q) => q.key), music.busy, music.flash?.text]);
+  const loop = st.loop || 'off';
+  const sig = JSON.stringify([cur?.key, paused, loop, st.queue.map((q) => q.key), music.busy, music.flash?.text]);
   if (panel.dataset.sig === sig) return;
   panel.dataset.sig = sig;
   const draft = $('[data-url]', panel)?.value || '';
@@ -4013,6 +4031,7 @@ function renderMusicPanel(stage) {
         <div class="row" style="gap:4px">
           <button class="icon-btn" data-mpause title="${paused ? 'Tocar' : 'Pausar'}">${icon(paused ? 'play' : 'pause')}</button>
           <button class="icon-btn" data-mskip title="Pular">${icon('skip')}</button>
+          <button class="icon-btn ${loop !== 'off' ? 'active' : ''}" data-mloop aria-pressed="${loop !== 'off'}" title="${{ off: 'Repetir: desligado', all: 'Repetindo a fila', one: 'Repetindo esta música' }[loop]}">${icon('repeat')}${loop === 'one' ? '<span class="loop-one">1</span>' : ''}</button>
           <button class="icon-btn" data-mstop title="Parar e limpar a fila">${icon('x')}</button>
         </div>
       </div>` : '<p class="muted">Nada tocando. Digite o nome da música (ex.: billie jean) ou cole um link do YouTube ou do Spotify (música, álbum ou playlist): todo mundo da call ouve junto.</p>'}
@@ -4058,6 +4077,7 @@ function renderMusicPanel(stage) {
   const b = (sel, fn) => { const el = $(sel, panel); if (el) el.onclick = fn; };
   b('[data-mpause]', () => req('music:pause', { on: !paused }));
   b('[data-mskip]', () => req('music:skip'));
+  b('[data-mloop]', () => req('music:loop', { mode: { off: 'all', all: 'one', one: 'off' }[loop] }));
   b('[data-mstop]', () => req('music:stop'));
   b('[data-mshuffle]', () => req('music:shuffle'));
   b('[data-mclear]', () => req('music:clear'));
