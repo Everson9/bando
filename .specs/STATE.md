@@ -1,5 +1,13 @@
 # STATE
 
+## 10/10 ~17h — app não abre (Windows) + rádio repetir + sons mais fortes — NÃO PUBLICADO (sai junto com a leva do jogo de luta)
+- **Aviso "Parte deste aplicativo foi bloqueado" = Smart App Control do Windows 11**: barra exe sem assinatura e não tem "executar assim mesmo". Só some assinando o .exe (certificado de código; já está em investimentos, o gatilho chegou). Contorno do amigo: Segurança do Windows → Controle de aplicativos e navegador → Controle Inteligente → Desativado.
+- **App fechando sozinho depois de atualização** (suspeita forte): a atualização na abertura chamava quitAndInstall; se o Bando-Setup.exe era barrado (Smart App Control/antivírus) ou falhava, o app fechava toda vez que abria. Agora `app/main.js` grava `userData/update-attempt.json` antes de instalar; se a abertura seguinte ainda é a mesma versão, pula a atualização por 24 h e abre o app, e o aviso de atualização diz que não instalou da última vez, com link pra baixar. + janela aparece em 10 s mesmo sem `ready-to-show`. **Entrou por engano no commit fb87b04 da outra sessão** (arte-recortar); o código está certo.
+- **Rádio: repetir** (cbe1628): `music:loop` off/all/one no servidor (all = quem sai volta pro fim com chave nova, inclusive pular/tocar agora; one = recomeça com chave nova; erro ou "acabou" em < 5 s passa pra próxima). Botão no painel (desligado → fila → esta, selo "1") e `/repetir [fila|esta|nao]`. **Precisa `wrangler deploy` junto com a release** (app novo com servidor velho: botão dá erro).
+- **Sons**: mutar/desmutar, ensurdecer, entrar/sair da call com 2+ notas e direção (desce = desligou, sobe = ligou); mutar +9 dB de pico e o dobro da duração (medido renderizando offline).
+- Testes: `test/radio-repetir.js` 15/15; e2e local 36/36 (inclui o botão). Codex revisou: 1 achado (fila cheia perdia música no repetir fila), corrigido.
+- Próximo: publicar junto com a leva do jogo (versão + `wrangler deploy`); comprar certificado de assinatura Windows antes de divulgar fora do círculo.
+
 ## 10/10 — arte: Jesus e Ryan recortados (66 quadros cada, conferidos em mosaico). Completos: 7/14. Faltam 7: Marina, João Gomes, Peter, Chico, Caneta Azul, Jin-Woo, Nami. Prompt de continuação salvo em `.specs/arte/prompt-continuacao.md`.
 
 ## SESSÃO ENCERRADA 09/10 ~22h — próximo: continuar fase 2 da arte do jogo de luta
