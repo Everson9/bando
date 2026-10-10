@@ -280,14 +280,45 @@ async function main() {
   await ppoll(beto, (s) => s.phase === 'playing' && s.canvas);
   await wait(1500);
   await shot(ana, 'sinuca-mira');
+  // Her stroke starts facing a ball she may hit (open table: the nearest that isn't the 8).
+  const face = await js(ana, `const v = window.__bando.game.golf, b = window.__bando.game.table.state.balls; return { a: v.aimAngle, want: Math.atan2(b[1][0] - b[0][0], b[1][1] - b[0][1]) }`);
+  ok(Math.abs(face.a - face.want) < 0.01, 'sinuca: a câmera começa virada pra bola da frente (a 1)', JSON.stringify(face));
+  // Sideways while dragging turns the aim and the camera follows; let go without pulling = no stroke.
+  const pr0 = await js(ana, `const r = document.querySelector('.tile[data-key="game"] .pool-host canvas').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height * 0.5) }`);
+  ana.webContents.sendInputEvent({ type: 'mouseDown', x: pr0.x, y: pr0.y, button: 'left', clickCount: 1 });
+  for (let k = 1; k <= 5; k++) { ana.webContents.sendInputEvent({ type: 'mouseMove', x: pr0.x + k * 20, y: pr0.y, button: 'left' }); await wait(30); }
+  ana.webContents.sendInputEvent({ type: 'mouseUp', x: pr0.x + 100, y: pr0.y, button: 'left', clickCount: 1 });
+  await wait(500);
+  const turned = await js(ana, `const v = window.__bando.game.golf; return { a: v.aimAngle, seq: window.__bando.game.table.state.shotSeq }`);
+  ok(Math.abs(turned.a - (face.want - 0.15)) < 0.02 && turned.seq === 0, 'sinuca: arrastar pro lado gira a mira ~9° por 100 px, sem tacar', JSON.stringify(turned));
+  // Arrow up raises the camera.
+  const y0 = await js(ana, `return window.__bando.game.golf.camera.position.y`);
+  ana.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Up' }); await wait(400); ana.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Up' }); await wait(600);
+  const y1 = await js(ana, `return window.__bando.game.golf.camera.position.y`);
+  ok(y1 > y0 + 0.1, 'sinuca: seta pra cima sobe a câmera', `${y0.toFixed(2)} -> ${y1.toFixed(2)}`);
+  // Back on the 1 for the break: a click on it faces it.
+  await js(ana, `const v = window.__bando.game.golf; v.lift = 0.2; return 1`); await wait(800);
+  const b1 = await js(ana, `const v = window.__bando.game.golf, m = v.balls.get(1), p = m.position.clone().project(v.camera), r = v.renderer.domElement.getBoundingClientRect(); return { x: Math.round(r.left + (p.x + 1) / 2 * r.width), y: Math.round(r.top + (1 - p.y) / 2 * r.height) }`);
+  ana.webContents.sendInputEvent({ type: 'mouseDown', x: b1.x, y: b1.y, button: 'left', clickCount: 1 });
+  ana.webContents.sendInputEvent({ type: 'mouseUp', x: b1.x, y: b1.y, button: 'left', clickCount: 1 });
+  await wait(900);
+  const refaced = await js(ana, `return window.__bando.game.golf.aimAngle`);
+  ok(Math.abs(refaced - face.want) < 0.01, 'sinuca: clicar na bola 1 vira a câmera pra ela', refaced.toFixed(3));
   // Quebra: arrasta pra trás e solta (a câmera está atrás da branca, olhando pro triângulo).
   const prect = await js(ana, `const r = document.querySelector('.tile[data-key="game"] .pool-host canvas').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height * 0.5), h: Math.round(r.height) }`);
   ana.webContents.sendInputEvent({ type: 'mouseDown', x: prect.x, y: prect.y, button: 'left', clickCount: 1 });
   for (let k = 1; k <= 8; k++) { ana.webContents.sendInputEvent({ type: 'mouseMove', x: prect.x, y: prect.y + k * 14, button: 'left' }); await wait(30); }
   await shot(ana, 'sinuca-taco-puxado');
   ana.webContents.sendInputEvent({ type: 'mouseUp', x: prect.x, y: prect.y + 112, button: 'left', clickCount: 1 });
+  // Beto watches: the whole table from above and Ana's cue pulling back before the balls move.
+  let bw = null;
+  for (let k = 0; k < 40 && !bw; k++) { bw = await js(beto, `const v = window.__bando.game.golf; return v.anim?.strike && !v.anim.local ? { pre: v.anim.startMs - (Date.now() + window.__bando.game.offset), cue: v.cue.visible, y: v.camera.position.y } : null`); if (!bw) await wait(50); }
+  ok(bw && bw.pre > 100 && bw.cue, 'quem assiste: o taco da Ana puxa e bate antes das bolas andarem', JSON.stringify(bw));
   pa = await ppoll(ana, (s) => s.seq === 1, 8000);
   ok(pa?.seq === 1, 'quebra: arrastar e soltar deu a tacada (com o taco)', JSON.stringify(pa));
+  await wait(400);
+  const by = await js(beto, `return window.__bando.game.golf.camera.position.y`);
+  ok(by > 1.2, 'quem assiste vê a mesa inteira de cima', by.toFixed(2));
   await wait(1200);
   await shot(beto, 'sinuca-rolando-beto');
   const spread = await js(beto, `const v = window.__bando.game.golf; return [...v.balls.values()].filter((m) => m.visible && Math.abs(m.position.x - 0.635) > 0.2).length`);
@@ -315,8 +346,8 @@ async function main() {
     const placed = await js(W2, `const v = window.__bando.game.golf; return !!v && !!v.balls.get(0)?.visible`);
     ok(placed, 'bola na mão: arrastou a branca pra mesa (de cima)');
     W2.webContents.sendInputEvent({ type: 'mouseDown', x: r2.x, y: r2.y, button: 'left', clickCount: 1 });
-    for (let k = 1; k <= 6; k++) { W2.webContents.sendInputEvent({ type: 'mouseMove', x: r2.x - k * 12, y: r2.y, button: 'left' }); await wait(30); }
-    W2.webContents.sendInputEvent({ type: 'mouseUp', x: r2.x - 72, y: r2.y, button: 'left', clickCount: 1 });
+    for (let k = 1; k <= 6; k++) { W2.webContents.sendInputEvent({ type: 'mouseMove', x: r2.x, y: r2.y + k * 12, button: 'left' }); await wait(30); }
+    W2.webContents.sendInputEvent({ type: 'mouseUp', x: r2.x, y: r2.y + 72, button: 'left', clickCount: 1 });
     const after = await ppoll(ana, (s) => s.seq >= 3, 8000);
     ok(after?.seq >= 3, 'depois de pôr a branca, a tacada vale (servidor aceitou a posição)', JSON.stringify(after));
   }
