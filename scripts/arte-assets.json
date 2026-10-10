@@ -1,0 +1,776 @@
+[
+  {
+    "id": "cenario-academia",
+    "dest": "assets/jogo-luta/cenarios/academia.png",
+    "kind": "bg",
+    "prompt": "Generate an image with your image generation tool. 2D fighting game stage background, hand-painted, bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024. Side view of a fighting game arena seen from the front at eye level. A flat floor runs across the whole width in the bottom 20% of the image (the fighters will stand on it), with a clear horizontal ground line. The middle band at fighter height is kept readable and uncluttered; the detail lives in the background and at the edges. Colors a little softer and less saturated than the characters so the fighters stand out. A huge old-school bodybuilding gym at night: racks of iron plates and dumbbells, mirrors along the back wall, a squat rack, chalk dust floating in warm overhead spotlights, rubber floor with painted lines. No characters, no people in the foreground, no text, no letters, no logos, no watermark, no UI."
+  },
+  {
+    "id": "cenario-laboratorio",
+    "dest": "assets/jogo-luta/cenarios/laboratorio.png",
+    "kind": "bg",
+    "prompt": "Generate an image with your image generation tool. 2D fighting game stage background, hand-painted, bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024. Side view of a fighting game arena seen from the front at eye level. A flat floor runs across the whole width in the bottom 20% of the image (the fighters will stand on it), with a clear horizontal ground line. The middle band at fighter height is kept readable and uncluttered; the detail lives in the background and at the edges. Colors a little softer and less saturated than the characters so the fighters stand out. A slightly mad chemistry lab: shelves of glowing green and blue flasks, bubbling beakers, a big chalkboard covered in molecule drawings (no readable text), steel benches, tiled floor, green light spilling around. No characters, no people in the foreground, no text, no letters, no logos, no watermark, no UI."
+  },
+  {
+    "id": "cenario-estudio-live",
+    "dest": "assets/jogo-luta/cenarios/estudio-live.png",
+    "kind": "bg",
+    "prompt": "Generate an image with your image generation tool. 2D fighting game stage background, hand-painted, bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024. Side view of a fighting game arena seen from the front at eye level. A flat floor runs across the whole width in the bottom 20% of the image (the fighters will stand on it), with a clear horizontal ground line. The middle band at fighter height is kept readable and uncluttered; the detail lives in the background and at the edges. Colors a little softer and less saturated than the characters so the fighters stand out. A giant streamer bedroom turned arena: walls of RGB LED strips in purple and cyan, huge monitors showing abstract chat bubbles and emotes (no readable text), a ring light, a gaming chair in the background, neon-lit carpet floor. No characters, no people in the foreground, no text, no letters, no logos, no watermark, no UI."
+  },
+  {
+    "id": "cenario-mangue-recife",
+    "dest": "assets/jogo-luta/cenarios/mangue-recife.png",
+    "kind": "bg",
+    "prompt": "Generate an image with your image generation tool. 2D fighting game stage background, hand-painted, bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024. Side view of a fighting game arena seen from the front at eye level. A flat floor runs across the whole width in the bottom 20% of the image (the fighters will stand on it), with a clear horizontal ground line. The middle band at fighter height is kept readable and uncluttered; the detail lives in the background and at the edges. Colors a little softer and less saturated than the characters so the fighters stand out. Recife mangrove at golden sunset in manguebeat spirit: mangrove roots over the mud, wooden stilt houses, a big satellite dish antenna planted in the mud, crabs on the roots, the city bridges in the distance, mud and wooden boardwalk floor. No characters, no people in the foreground, no text, no letters, no logos, no watermark, no UI."
+  },
+  {
+    "id": "cenario-sertao-vaquejada",
+    "dest": "assets/jogo-luta/cenarios/sertao-vaquejada.png",
+    "kind": "bg",
+    "prompt": "Generate an image with your image generation tool. 2D fighting game stage background, hand-painted, bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024. Side view of a fighting game arena seen from the front at eye level. A flat floor runs across the whole width in the bottom 20% of the image (the fighters will stand on it), with a clear horizontal ground line. The middle band at fighter height is kept readable and uncluttered; the detail lives in the background and at the edges. Colors a little softer and less saturated than the characters so the fighters stand out. A northeastern Brazilian vaquejada arena at sunset in the sertão: wooden fences, sand track, mandacaru cactus, string lights and colored flags over the stands, a parked accordion stage far away, orange dusty sky. No characters, no people in the foreground, no text, no letters, no logos, no watermark, no UI."
+  },
+  {
+    "id": "cenario-floresta",
+    "dest": "assets/jogo-luta/cenarios/floresta.png",
+    "kind": "bg",
+    "prompt": "Generate an image with your image generation tool. 2D fighting game stage background, hand-painted, bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024. Side view of a fighting game arena seen from the front at eye level. A flat floor runs across the whole width in the bottom 20% of the image (the fighters will stand on it), with a clear horizontal ground line. The middle band at fighter height is kept readable and uncluttered; the detail lives in the background and at the edges. Colors a little softer and less saturated than the characters so the fighters stand out. Amazon rainforest by a wide river: a gigantic samaúma tree, hanging vines, scarlet macaws, mist over the water, rays of light through the canopy, forest floor of roots and leaves. No characters, no people in the foreground, no text, no letters, no logos, no watermark, no UI."
+  },
+  {
+    "id": "cenario-rua-neon",
+    "dest": "assets/jogo-luta/cenarios/rua-neon.png",
+    "kind": "bg",
+    "prompt": "Generate an image with your image generation tool. 2D fighting game stage background, hand-painted, bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024. Side view of a fighting game arena seen from the front at eye level. A flat floor runs across the whole width in the bottom 20% of the image (the fighters will stand on it), with a clear horizontal ground line. The middle band at fighter height is kept readable and uncluttered; the detail lives in the background and at the edges. Colors a little softer and less saturated than the characters so the fighters stand out. A Los Angeles street at night in 80s synthwave mood: wet asphalt reflecting pink and cyan neon signs (no readable text), a closed diner, a retro sports car parked on the side, palm trees silhouetted against a purple sky. No characters, no people in the foreground, no text, no letters, no logos, no watermark, no UI."
+  },
+  {
+    "id": "cenario-masmorra-portal",
+    "dest": "assets/jogo-luta/cenarios/masmorra-portal.png",
+    "kind": "bg",
+    "prompt": "Generate an image with your image generation tool. 2D fighting game stage background, hand-painted, bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024. Side view of a fighting game arena seen from the front at eye level. A flat floor runs across the whole width in the bottom 20% of the image (the fighters will stand on it), with a clear horizontal ground line. The middle band at fighter height is kept readable and uncluttered; the detail lives in the background and at the edges. Colors a little softer and less saturated than the characters so the fighters stand out. A dark dungeon gate raid site: ancient stone ruins, a huge glowing blue portal in the background, purple shadow mist creeping on the cracked stone floor, broken pillars, floating embers. No characters, no people in the foreground, no text, no letters, no logos, no watermark, no UI."
+  },
+  {
+    "id": "cenario-mar-da-galileia",
+    "dest": "assets/jogo-luta/cenarios/mar-da-galileia.png",
+    "kind": "bg",
+    "prompt": "Generate an image with your image generation tool. 2D fighting game stage background, hand-painted, bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024. Side view of a fighting game arena seen from the front at eye level. A flat floor runs across the whole width in the bottom 20% of the image (the fighters will stand on it), with a clear horizontal ground line. The middle band at fighter height is kept readable and uncluttered; the detail lives in the background and at the edges. Colors a little softer and less saturated than the characters so the fighters stand out. A calm sea shore at dawn in ancient Galilee: small wooden fishing boats, nets drying on poles, olive trees and soft hills, golden sunlight reflecting on still water, a pebble beach floor. No characters, no people in the foreground, no text, no letters, no logos, no watermark, no UI."
+  },
+  {
+    "id": "cenario-recife-de-coral",
+    "dest": "assets/jogo-luta/cenarios/recife-de-coral.png",
+    "kind": "bg",
+    "prompt": "Generate an image with your image generation tool. 2D fighting game stage background, hand-painted, bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024. Side view of a fighting game arena seen from the front at eye level. A flat floor runs across the whole width in the bottom 20% of the image (the fighters will stand on it), with a clear horizontal ground line. The middle band at fighter height is kept readable and uncluttered; the detail lives in the background and at the edges. Colors a little softer and less saturated than the characters so the fighters stand out. An enchanted underwater coral reef temple: giant colorful corals, sunken stone arches covered in shells, schools of small fish, light beams from the surface, glowing sea plants, sandy sea floor. No characters, no people in the foreground, no text, no letters, no logos, no watermark, no UI."
+  },
+  {
+    "id": "cenario-quintal-suburbio",
+    "dest": "assets/jogo-luta/cenarios/quintal-suburbio.png",
+    "kind": "bg",
+    "prompt": "Generate an image with your image generation tool. 2D fighting game stage background, hand-painted, bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024. Side view of a fighting game arena seen from the front at eye level. A flat floor runs across the whole width in the bottom 20% of the image (the fighters will stand on it), with a clear horizontal ground line. The middle band at fighter height is kept readable and uncluttered; the detail lives in the background and at the edges. Colors a little softer and less saturated than the characters so the fighters stand out. An American suburban backyard on a sunny afternoon: a wooden fence, a barbecue grill, a garden hose, a kiddie pool, a two-story house in the background, trimmed grass floor. No characters, no people in the foreground, no text, no letters, no logos, no watermark, no UI."
+  },
+  {
+    "id": "cenario-palco-show",
+    "dest": "assets/jogo-luta/cenarios/palco-show.png",
+    "kind": "bg",
+    "prompt": "Generate an image with your image generation tool. 2D fighting game stage background, hand-painted, bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024. Side view of a fighting game arena seen from the front at eye level. A flat floor runs across the whole width in the bottom 20% of the image (the fighters will stand on it), with a clear horizontal ground line. The middle band at fighter height is kept readable and uncluttered; the detail lives in the background and at the edges. Colors a little softer and less saturated than the characters so the fighters stand out. A huge Brazilian concert stage at night seen from the stage edge: rows of colored spotlights and lasers, giant speaker stacks, a cheering crowd silhouette far in the dark, smoke machines, a glossy black stage floor. No characters, no people in the foreground, no text, no letters, no logos, no watermark, no UI."
+  },
+  {
+    "id": "tela-titulo",
+    "dest": "assets/jogo-luta/telas/titulo.png",
+    "kind": "bg",
+    "prompt": "Generate an image with your image generation tool. Background art for a 2D fighting game menu screen, bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024. Epic title screen: a fighting arena under dramatic crossing spotlights, a roaring crowd silhouette, sparks and confetti in the air, orange and purple energy. Leave the upper-middle third calm and darker for the game logo. No characters, no text, no letters, no logos, no watermark, no buttons or UI."
+  },
+  {
+    "id": "tela-menu",
+    "dest": "assets/jogo-luta/telas/menu.png",
+    "kind": "bg",
+    "prompt": "Generate an image with your image generation tool. Background art for a 2D fighting game menu screen, bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024. Energetic abstract menu background: diagonal halftone stripes and speed lines in deep purple, magenta and orange, subtle comic-book texture, a soft glow on the left side. Calm enough for menu text on top. No characters, no text, no letters, no logos, no watermark, no buttons or UI."
+  },
+  {
+    "id": "tela-selecao",
+    "dest": "assets/jogo-luta/telas/selecao.png",
+    "kind": "bg",
+    "prompt": "Generate an image with your image generation tool. Background art for a 2D fighting game menu screen, bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024. Character select screen background: a dark arena with two spotlight circles on the floor, one on the left in red and one on the right in blue, a glowing hexagon grid on the back wall, floating dust. The center is darker for a grid of portraits. No characters, no text, no letters, no logos, no watermark, no buttons or UI."
+  },
+  {
+    "id": "tela-versus",
+    "dest": "assets/jogo-luta/telas/versus.png",
+    "kind": "bg",
+    "prompt": "Generate an image with your image generation tool. Background art for a 2D fighting game menu screen, bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024. Versus screen background: the image split by a jagged diagonal lightning bolt from top-right to bottom-left, the left half fiery red-orange energy, the right half electric blue energy, crackling sparks along the split. No characters, no text, no letters, no logos, no watermark, no buttons or UI."
+  },
+  {
+    "id": "tela-vitoria",
+    "dest": "assets/jogo-luta/telas/vitoria.png",
+    "kind": "bg",
+    "prompt": "Generate an image with your image generation tool. Background art for a 2D fighting game menu screen, bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024. Victory screen background: a golden spotlight on a small podium in a dark arena, confetti and gold sparkles raining down, warm rim light, the crowd cheering in silhouette. No characters, no text, no letters, no logos, no watermark, no buttons or UI."
+  },
+  {
+    "id": "tela-configuracoes",
+    "dest": "assets/jogo-luta/telas/configuracoes.png",
+    "kind": "bg",
+    "prompt": "Generate an image with your image generation tool. Background art for a 2D fighting game menu screen, bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024. Settings and pause screen background: a dark studio with a big glowing audio mixing console and equalizer bars in purple and cyan, blurred bokeh lights. Calm and dark for menus on top. No characters, no text, no letters, no logos, no watermark, no buttons or UI."
+  },
+  {
+    "id": "carregando-balestrin-x-cariani",
+    "dest": "assets/jogo-luta/telas/carregando-balestrin-x-cariani.png",
+    "kind": "bg",
+    "refs": [
+      "assets/personagens/balestrin/modelo.png",
+      "assets/personagens/cariani/modelo.png"
+    ],
+    "prompt": "Generate an image with your image generation tool. Using the two attached model sheets as the exact references for two characters (same faces, hair, outfits and colors), create a loading screen illustration for a 2D fighting game, bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024. The first character on the left facing right and the second character on the right facing left, both full body in fighting stances, squaring off with energy crackling between them, dramatic low camera, an arena with spotlights and sparks behind them. No text, no letters, no logos, no watermark."
+  },
+  {
+    "id": "carregando-keanu-x-ryan-gosling",
+    "dest": "assets/jogo-luta/telas/carregando-keanu-x-ryan-gosling.png",
+    "kind": "bg",
+    "refs": [
+      "assets/personagens/keanu/modelo.png",
+      "assets/personagens/ryan-gosling/modelo.png"
+    ],
+    "prompt": "Generate an image with your image generation tool. Using the two attached model sheets as the exact references for two characters (same faces, hair, outfits and colors), create a loading screen illustration for a 2D fighting game, bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024. The first character on the left facing right and the second character on the right facing left, both full body in fighting stances, squaring off with energy crackling between them, dramatic low camera, an arena with spotlights and sparks behind them. No text, no letters, no logos, no watermark."
+  },
+  {
+    "id": "carregando-chico-science-x-joao-gomes",
+    "dest": "assets/jogo-luta/telas/carregando-chico-science-x-joao-gomes.png",
+    "kind": "bg",
+    "refs": [
+      "assets/personagens/chico-science/modelo.png",
+      "assets/personagens/joao-gomes/modelo.png"
+    ],
+    "prompt": "Generate an image with your image generation tool. Using the two attached model sheets as the exact references for two characters (same faces, hair, outfits and colors), create a loading screen illustration for a 2D fighting game, bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024. The first character on the left facing right and the second character on the right facing left, both full body in fighting stances, squaring off with energy crackling between them, dramatic low camera, an arena with spotlights and sparks behind them. No text, no letters, no logos, no watermark."
+  },
+  {
+    "id": "carregando-marina-silva-x-jesus",
+    "dest": "assets/jogo-luta/telas/carregando-marina-silva-x-jesus.png",
+    "kind": "bg",
+    "refs": [
+      "assets/personagens/marina-silva/modelo.png",
+      "assets/personagens/jesus/modelo.png"
+    ],
+    "prompt": "Generate an image with your image generation tool. Using the two attached model sheets as the exact references for two characters (same faces, hair, outfits and colors), create a loading screen illustration for a 2D fighting game, bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024. The first character on the left facing right and the second character on the right facing left, both full body in fighting stances, squaring off with energy crackling between them, dramatic low camera, an arena with spotlights and sparks behind them. No text, no letters, no logos, no watermark."
+  },
+  {
+    "id": "carregando-bistecone-x-eddie-murphy",
+    "dest": "assets/jogo-luta/telas/carregando-bistecone-x-eddie-murphy.png",
+    "kind": "bg",
+    "refs": [
+      "assets/personagens/bistecone/modelo.png",
+      "assets/personagens/eddie-murphy/modelo.png"
+    ],
+    "prompt": "Generate an image with your image generation tool. Using the two attached model sheets as the exact references for two characters (same faces, hair, outfits and colors), create a loading screen illustration for a 2D fighting game, bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024. The first character on the left facing right and the second character on the right facing left, both full body in fighting stances, squaring off with energy crackling between them, dramatic low camera, an arena with spotlights and sparks behind them. No text, no letters, no logos, no watermark."
+  },
+  {
+    "id": "carregando-jin-woo-x-nami",
+    "dest": "assets/jogo-luta/telas/carregando-jin-woo-x-nami.png",
+    "kind": "bg",
+    "refs": [
+      "assets/personagens/jin-woo/modelo.png",
+      "assets/personagens/nami/modelo.png"
+    ],
+    "prompt": "Generate an image with your image generation tool. Using the two attached model sheets as the exact references for two characters (same faces, hair, outfits and colors), create a loading screen illustration for a 2D fighting game, bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024. The first character on the left facing right and the second character on the right facing left, both full body in fighting stances, squaring off with energy crackling between them, dramatic low camera, an arena with spotlights and sparks behind them. No text, no letters, no logos, no watermark."
+  },
+  {
+    "id": "texto-logo",
+    "dest": "assets/jogo-luta/ui/texto-logo.png",
+    "kind": "sprite",
+    "prompt": "Generate an image with your image generation tool. A 2D fighting game title lettering that reads exactly \"PANCADARIA DO BANDO\" (only these letters, spelled exactly like this), big chunky arcade logo, the word PANCADARIA large on top and DO BANDO smaller below, orange-to-yellow gradient letters with a purple 3D extrusion, sparks and a cracked-impact burst behind the letters, thick black outline around the letters, bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Centered with margin, nothing cropped. Landscape image 1536x1024. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow, no other text, no watermark."
+  },
+  {
+    "id": "texto-vs",
+    "dest": "assets/jogo-luta/ui/texto-vs.png",
+    "kind": "sprite",
+    "prompt": "Generate an image with your image generation tool. A 2D fighting game title lettering that reads exactly \"VS\" (only these letters, spelled exactly like this), huge metallic letters, red on the V and blue on the S, electric sparks, thick black outline around the letters, bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Centered with margin, nothing cropped. Landscape image 1536x1024. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow, no other text, no watermark."
+  },
+  {
+    "id": "texto-round-1",
+    "dest": "assets/jogo-luta/ui/texto-round-1.png",
+    "kind": "sprite",
+    "prompt": "Generate an image with your image generation tool. A 2D fighting game title lettering that reads exactly \"ROUND 1\" (only these letters, spelled exactly like this), bold silver letters with orange fire edges, thick black outline around the letters, bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Centered with margin, nothing cropped. Landscape image 1536x1024. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow, no other text, no watermark."
+  },
+  {
+    "id": "texto-round-2",
+    "dest": "assets/jogo-luta/ui/texto-round-2.png",
+    "kind": "sprite",
+    "prompt": "Generate an image with your image generation tool. A 2D fighting game title lettering that reads exactly \"ROUND 2\" (only these letters, spelled exactly like this), bold silver letters with orange fire edges, thick black outline around the letters, bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Centered with margin, nothing cropped. Landscape image 1536x1024. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow, no other text, no watermark."
+  },
+  {
+    "id": "texto-round-final",
+    "dest": "assets/jogo-luta/ui/texto-round-final.png",
+    "kind": "sprite",
+    "prompt": "Generate an image with your image generation tool. A 2D fighting game title lettering that reads exactly \"ROUND FINAL\" (only these letters, spelled exactly like this), bold silver letters with red fire edges, thick black outline around the letters, bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Centered with margin, nothing cropped. Landscape image 1536x1024. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow, no other text, no watermark."
+  },
+  {
+    "id": "texto-lute",
+    "dest": "assets/jogo-luta/ui/texto-lute.png",
+    "kind": "sprite",
+    "prompt": "Generate an image with your image generation tool. A 2D fighting game title lettering that reads exactly \"LUTE!\" (only these letters, spelled exactly like this), explosive yellow-orange letters with an impact burst, thick black outline around the letters, bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Centered with margin, nothing cropped. Landscape image 1536x1024. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow, no other text, no watermark."
+  },
+  {
+    "id": "texto-ko",
+    "dest": "assets/jogo-luta/ui/texto-ko.png",
+    "kind": "sprite",
+    "prompt": "Generate an image with your image generation tool. A 2D fighting game title lettering that reads exactly \"K.O.\" (only these letters, spelled exactly like this), giant red letters shattering like glass, impact cracks, thick black outline around the letters, bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Centered with margin, nothing cropped. Landscape image 1536x1024. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow, no other text, no watermark."
+  },
+  {
+    "id": "texto-perfeito",
+    "dest": "assets/jogo-luta/ui/texto-perfeito.png",
+    "kind": "sprite",
+    "prompt": "Generate an image with your image generation tool. A 2D fighting game title lettering that reads exactly \"PERFEITO!\" (only these letters, spelled exactly like this), shiny golden letters with sparkles, thick black outline around the letters, bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Centered with margin, nothing cropped. Landscape image 1536x1024. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow, no other text, no watermark."
+  },
+  {
+    "id": "texto-tempo",
+    "dest": "assets/jogo-luta/ui/texto-tempo.png",
+    "kind": "sprite",
+    "prompt": "Generate an image with your image generation tool. A 2D fighting game title lettering that reads exactly \"TEMPO!\" (only these letters, spelled exactly like this), cyan letters with a clock-shaped burst, thick black outline around the letters, bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Centered with margin, nothing cropped. Landscape image 1536x1024. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow, no other text, no watermark."
+  },
+  {
+    "id": "texto-vitoria",
+    "dest": "assets/jogo-luta/ui/texto-vitoria.png",
+    "kind": "sprite",
+    "prompt": "Generate an image with your image generation tool. A 2D fighting game title lettering that reads exactly \"VITÓRIA!\" (only these letters, spelled exactly like this), golden letters with laurel and confetti accents, thick black outline around the letters, bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Centered with margin, nothing cropped. Landscape image 1536x1024. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow, no other text, no watermark."
+  },
+  {
+    "id": "texto-empate",
+    "dest": "assets/jogo-luta/ui/texto-empate.png",
+    "kind": "sprite",
+    "prompt": "Generate an image with your image generation tool. A 2D fighting game title lettering that reads exactly \"EMPATE\" (only these letters, spelled exactly like this), grey-blue letters with a cracked edge, thick black outline around the letters, bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Centered with margin, nothing cropped. Landscape image 1536x1024. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow, no other text, no watermark."
+  },
+  {
+    "id": "texto-super",
+    "dest": "assets/jogo-luta/ui/texto-super.png",
+    "kind": "sprite",
+    "prompt": "Generate an image with your image generation tool. A 2D fighting game title lettering that reads exactly \"SUPER!\" (only these letters, spelled exactly like this), electric purple letters with lightning, thick black outline around the letters, bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Centered with margin, nothing cropped. Landscape image 1536x1024. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow, no other text, no watermark."
+  },
+  {
+    "id": "texto-combo",
+    "dest": "assets/jogo-luta/ui/texto-combo.png",
+    "kind": "sprite",
+    "prompt": "Generate an image with your image generation tool. A 2D fighting game title lettering that reads exactly \"COMBO\" (only these letters, spelled exactly like this), italic speedy orange letters with motion lines, thick black outline around the letters, bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Centered with margin, nothing cropped. Landscape image 1536x1024. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow, no other text, no watermark."
+  },
+  {
+    "id": "hud-barra-vida",
+    "dest": "assets/jogo-luta/ui/hud-barra-vida.png",
+    "kind": "sprite",
+    "prompt": "Generate an image with your image generation tool. A long horizontal health bar frame for player 1: an ornate metal frame with orange accents, a round slot on the far left for the character portrait, the long interior of the bar left completely EMPTY and magenta so a color fill can be drawn inside by code, a 2D fighting game interface piece, bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left, polished arcade look. Wide image 1536x1024, the bar spanning most of the width in the middle. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. No text, no numbers, no letters, no watermark."
+  },
+  {
+    "id": "hud-barra-super",
+    "dest": "assets/jogo-luta/ui/hud-barra-super.png",
+    "kind": "sprite",
+    "prompt": "Generate an image with your image generation tool. A horizontal super meter frame split into 3 equal segments: dark metal frame with purple glowing edges, every segment interior left completely EMPTY and magenta, a 2D fighting game interface piece, bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left, polished arcade look. Wide image 1536x1024, the bar spanning most of the width in the middle. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. No text, no numbers, no letters, no watermark."
+  },
+  {
+    "id": "hud-relogio",
+    "dest": "assets/jogo-luta/ui/hud-relogio.png",
+    "kind": "sprite",
+    "prompt": "Generate an image with your image generation tool. A round timer frame for the top center of the screen: a shield-shaped metal emblem with a big EMPTY magenta circle in the middle for the numbers, small wings on the sides, a 2D fighting game interface piece, bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left, polished arcade look. Square image 1024x1024, centered. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. No text, no numbers, no letters, no watermark."
+  },
+  {
+    "id": "hud-marcadores-round",
+    "dest": "assets/jogo-luta/ui/hud-marcadores-round.png",
+    "kind": "sprite",
+    "prompt": "Generate an image with your image generation tool. Two round-win markers side by side: on the left an unlit dark grey star gem, on the right a lit glowing golden star gem, a 2D fighting game interface piece, bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left, polished arcade look. Landscape image 1536x1024, the two gems large and centered with space between them. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. No text, no numbers, no letters, no watermark."
+  },
+  {
+    "id": "hud-cursor-p1-p2",
+    "dest": "assets/jogo-luta/ui/hud-cursor-p1-p2.png",
+    "kind": "sprite",
+    "prompt": "Generate an image with your image generation tool. Two square character-select cursor frames side by side: the left one thick and glowing red with a small tab on top, the right one thick and glowing blue with a small tab on top, the inside of both frames EMPTY and magenta, a 2D fighting game interface piece, bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left, polished arcade look. Landscape image 1536x1024, both frames large and centered. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. No text, no numbers, no letters, no watermark."
+  },
+  {
+    "id": "hud-moldura-retrato",
+    "dest": "assets/jogo-luta/ui/hud-moldura-retrato.png",
+    "kind": "sprite",
+    "prompt": "Generate an image with your image generation tool. A square portrait slot frame for a character select grid: a beveled dark metal square with thin orange edges, the inside EMPTY and magenta, a 2D fighting game interface piece, bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left, polished arcade look. Square image 1024x1024, centered. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. No text, no numbers, no letters, no watermark."
+  },
+  {
+    "id": "hud-botao",
+    "dest": "assets/jogo-luta/ui/hud-botao.png",
+    "kind": "sprite",
+    "prompt": "Generate an image with your image generation tool. Two wide menu button plates one above the other: the top one dark purple metal (normal), the bottom one bright orange glowing (selected), both with angled arcade-style corners and EMPTY centers for text, a 2D fighting game interface piece, bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left, polished arcade look. Landscape image 1536x1024, both buttons large and centered. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. No text, no numbers, no letters, no watermark."
+  },
+  {
+    "id": "hud-icones",
+    "dest": "assets/jogo-luta/ui/hud-icones.png",
+    "kind": "sheet",
+    "prompt": "Generate an image with your image generation tool. A sheet of 6 menu icons for a 2D fighting game settings screen, bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left, white icons with an orange accent and thick black outline. Landscape image 1536x1024 split into an invisible grid of 3 columns x 2 rows of equal 512x512 cells, one icon centered in each cell with lots of margin, in this order: 1) speaker with sound waves (master volume), 2) music note (music), 3) explosion burst (sound effects), 4) game controller (controls), 5) expand-arrows square (fullscreen), 6) left arrow (back). Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. No text, no watermark."
+  },
+  {
+    "id": "retrato-balestrin",
+    "dest": "assets/jogo-luta/retratos/balestrin.png",
+    "kind": "sprite",
+    "refs": [
+      "assets/personagens/balestrin/modelo.png"
+    ],
+    "prompt": "Generate an image with your image generation tool. Using the attached model sheet as the exact character reference (same face, hair, outfit, colors), draw a character select portrait for a 2D fighting game: head and upper torso (bust), three-quarter view facing right, a confident fighting-game expression full of personality, dramatic rim light. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Square image 1024x1024, the bust centered and filling most of the frame, top of the head fully visible. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. No text, no watermark."
+  },
+  {
+    "id": "retrato-cariani",
+    "dest": "assets/jogo-luta/retratos/cariani.png",
+    "kind": "sprite",
+    "refs": [
+      "assets/personagens/cariani/modelo.png"
+    ],
+    "prompt": "Generate an image with your image generation tool. Using the attached model sheet as the exact character reference (same face, hair, outfit, colors), draw a character select portrait for a 2D fighting game: head and upper torso (bust), three-quarter view facing right, a confident fighting-game expression full of personality, dramatic rim light. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Square image 1024x1024, the bust centered and filling most of the frame, top of the head fully visible. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. No text, no watermark."
+  },
+  {
+    "id": "retrato-bistecone",
+    "dest": "assets/jogo-luta/retratos/bistecone.png",
+    "kind": "sprite",
+    "refs": [
+      "assets/personagens/bistecone/modelo.png"
+    ],
+    "prompt": "Generate an image with your image generation tool. Using the attached model sheet as the exact character reference (same face, hair, outfit, colors), draw a character select portrait for a 2D fighting game: head and upper torso (bust), three-quarter view facing right, a confident fighting-game expression full of personality, dramatic rim light. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Square image 1024x1024, the bust centered and filling most of the frame, top of the head fully visible. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. No text, no watermark."
+  },
+  {
+    "id": "retrato-eddie-murphy",
+    "dest": "assets/jogo-luta/retratos/eddie-murphy.png",
+    "kind": "sprite",
+    "refs": [
+      "assets/personagens/eddie-murphy/modelo.png"
+    ],
+    "prompt": "Generate an image with your image generation tool. Using the attached model sheet as the exact character reference (same face, hair, outfit, colors), draw a character select portrait for a 2D fighting game: head and upper torso (bust), three-quarter view facing right, a confident fighting-game expression full of personality, dramatic rim light. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Square image 1024x1024, the bust centered and filling most of the frame, top of the head fully visible. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. No text, no watermark."
+  },
+  {
+    "id": "retrato-keanu",
+    "dest": "assets/jogo-luta/retratos/keanu.png",
+    "kind": "sprite",
+    "refs": [
+      "assets/personagens/keanu/modelo.png"
+    ],
+    "prompt": "Generate an image with your image generation tool. Using the attached model sheet as the exact character reference (same face, hair, outfit, colors), draw a character select portrait for a 2D fighting game: head and upper torso (bust), three-quarter view facing right, a confident fighting-game expression full of personality, dramatic rim light. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Square image 1024x1024, the bust centered and filling most of the frame, top of the head fully visible. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. No text, no watermark."
+  },
+  {
+    "id": "retrato-jesus",
+    "dest": "assets/jogo-luta/retratos/jesus.png",
+    "kind": "sprite",
+    "refs": [
+      "assets/personagens/jesus/modelo.png"
+    ],
+    "prompt": "Generate an image with your image generation tool. Using the attached model sheet as the exact character reference (same face, hair, outfit, colors), draw a character select portrait for a 2D fighting game: head and upper torso (bust), three-quarter view facing right, a confident fighting-game expression full of personality, dramatic rim light. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Square image 1024x1024, the bust centered and filling most of the frame, top of the head fully visible. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. No text, no watermark."
+  },
+  {
+    "id": "retrato-ryan-gosling",
+    "dest": "assets/jogo-luta/retratos/ryan-gosling.png",
+    "kind": "sprite",
+    "refs": [
+      "assets/personagens/ryan-gosling/modelo.png"
+    ],
+    "prompt": "Generate an image with your image generation tool. Using the attached model sheet as the exact character reference (same face, hair, outfit, colors), draw a character select portrait for a 2D fighting game: head and upper torso (bust), three-quarter view facing right, a confident fighting-game expression full of personality, dramatic rim light. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Square image 1024x1024, the bust centered and filling most of the frame, top of the head fully visible. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. No text, no watermark."
+  },
+  {
+    "id": "retrato-marina-silva",
+    "dest": "assets/jogo-luta/retratos/marina-silva.png",
+    "kind": "sprite",
+    "refs": [
+      "assets/personagens/marina-silva/modelo.png"
+    ],
+    "prompt": "Generate an image with your image generation tool. Using the attached model sheet as the exact character reference (same face, hair, outfit, colors), draw a character select portrait for a 2D fighting game: head and upper torso (bust), three-quarter view facing right, a confident fighting-game expression full of personality, dramatic rim light. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Square image 1024x1024, the bust centered and filling most of the frame, top of the head fully visible. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. No text, no watermark."
+  },
+  {
+    "id": "retrato-joao-gomes",
+    "dest": "assets/jogo-luta/retratos/joao-gomes.png",
+    "kind": "sprite",
+    "refs": [
+      "assets/personagens/joao-gomes/modelo.png"
+    ],
+    "prompt": "Generate an image with your image generation tool. Using the attached model sheet as the exact character reference (same face, hair, outfit, colors), draw a character select portrait for a 2D fighting game: head and upper torso (bust), three-quarter view facing right, a confident fighting-game expression full of personality, dramatic rim light. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Square image 1024x1024, the bust centered and filling most of the frame, top of the head fully visible. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. No text, no watermark."
+  },
+  {
+    "id": "retrato-peter-griffin",
+    "dest": "assets/jogo-luta/retratos/peter-griffin.png",
+    "kind": "sprite",
+    "refs": [
+      "assets/personagens/peter-griffin/modelo.png"
+    ],
+    "prompt": "Generate an image with your image generation tool. Using the attached model sheet as the exact character reference (same face, hair, outfit, colors), draw a character select portrait for a 2D fighting game: head and upper torso (bust), three-quarter view facing right, a confident fighting-game expression full of personality, dramatic rim light. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Square image 1024x1024, the bust centered and filling most of the frame, top of the head fully visible. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. No text, no watermark."
+  },
+  {
+    "id": "retrato-chico-science",
+    "dest": "assets/jogo-luta/retratos/chico-science.png",
+    "kind": "sprite",
+    "refs": [
+      "assets/personagens/chico-science/modelo.png"
+    ],
+    "prompt": "Generate an image with your image generation tool. Using the attached model sheet as the exact character reference (same face, hair, outfit, colors), draw a character select portrait for a 2D fighting game: head and upper torso (bust), three-quarter view facing right, a confident fighting-game expression full of personality, dramatic rim light. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Square image 1024x1024, the bust centered and filling most of the frame, top of the head fully visible. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. No text, no watermark."
+  },
+  {
+    "id": "retrato-caneta-azul",
+    "dest": "assets/jogo-luta/retratos/caneta-azul.png",
+    "kind": "sprite",
+    "refs": [
+      "assets/personagens/caneta-azul/modelo.png"
+    ],
+    "prompt": "Generate an image with your image generation tool. Using the attached model sheet as the exact character reference (same face, hair, outfit, colors), draw a character select portrait for a 2D fighting game: head and upper torso (bust), three-quarter view facing right, a confident fighting-game expression full of personality, dramatic rim light. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Square image 1024x1024, the bust centered and filling most of the frame, top of the head fully visible. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. No text, no watermark."
+  },
+  {
+    "id": "retrato-jin-woo",
+    "dest": "assets/jogo-luta/retratos/jin-woo.png",
+    "kind": "sprite",
+    "refs": [
+      "assets/personagens/jin-woo/modelo.png"
+    ],
+    "prompt": "Generate an image with your image generation tool. Using the attached model sheet as the exact character reference (same face, hair, outfit, colors), draw a character select portrait for a 2D fighting game: head and upper torso (bust), three-quarter view facing right, a confident fighting-game expression full of personality, dramatic rim light. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Square image 1024x1024, the bust centered and filling most of the frame, top of the head fully visible. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. No text, no watermark."
+  },
+  {
+    "id": "retrato-nami",
+    "dest": "assets/jogo-luta/retratos/nami.png",
+    "kind": "sprite",
+    "refs": [
+      "assets/personagens/nami/modelo.png"
+    ],
+    "prompt": "Generate an image with your image generation tool. Using the attached model sheet as the exact character reference (same face, hair, outfit, colors), draw a character select portrait for a 2D fighting game: head and upper torso (bust), three-quarter view facing right, a confident fighting-game expression full of personality, dramatic rim light. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Square image 1024x1024, the bust centered and filling most of the frame, top of the head fully visible. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. No text, no watermark."
+  },
+  {
+    "id": "fx-comum-impacto-leve",
+    "dest": "assets/jogo-luta/fx/comum/impacto-leve.png",
+    "kind": "sheet",
+    "prompt": "Generate an image with your image generation tool. A 6-frame animation sheet of a visual effect for a 2D fighting game: a small hit spark: a white-yellow starburst flash that pops, peaks and fades with a few flying sparks. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024 split into an invisible grid of 3 columns x 2 rows of equal 512x512 cells. One drawing per cell, 6 frames in reading order (left to right, top row then bottom row), each centered in its cell, never crossing into another cell, with clear magenta space between them. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. Draw only the effect: no fighters, no people, no text, no numbers, no grid lines, no watermark."
+  },
+  {
+    "id": "fx-comum-impacto-forte",
+    "dest": "assets/jogo-luta/fx/comum/impacto-forte.png",
+    "kind": "sheet",
+    "prompt": "Generate an image with your image generation tool. A 6-frame animation sheet of a visual effect for a 2D fighting game: a big heavy hit explosion: an orange-white starburst with a shockwave ring and flying debris lines, growing then breaking apart. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024 split into an invisible grid of 3 columns x 2 rows of equal 512x512 cells. One drawing per cell, 6 frames in reading order (left to right, top row then bottom row), each centered in its cell, never crossing into another cell, with clear magenta space between them. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. Draw only the effect: no fighters, no people, no text, no numbers, no grid lines, no watermark."
+  },
+  {
+    "id": "fx-comum-bloqueio",
+    "dest": "assets/jogo-luta/fx/comum/bloqueio.png",
+    "kind": "sheet",
+    "prompt": "Generate an image with your image generation tool. A 6-frame animation sheet of a visual effect for a 2D fighting game: a block spark: a blue-white hexagonal shield flash that ripples and fades. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024 split into an invisible grid of 3 columns x 2 rows of equal 512x512 cells. One drawing per cell, 6 frames in reading order (left to right, top row then bottom row), each centered in its cell, never crossing into another cell, with clear magenta space between them. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. Draw only the effect: no fighters, no people, no text, no numbers, no grid lines, no watermark."
+  },
+  {
+    "id": "fx-comum-poeira",
+    "dest": "assets/jogo-luta/fx/comum/poeira.png",
+    "kind": "sheet",
+    "prompt": "Generate an image with your image generation tool. A 6-frame animation sheet of a visual effect for a 2D fighting game: a dust cloud puff on landing: brownish-grey cartoon dust balls spreading sideways along the ground and dissipating. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024 split into an invisible grid of 3 columns x 2 rows of equal 512x512 cells. One drawing per cell, 6 frames in reading order (left to right, top row then bottom row), each centered in its cell, never crossing into another cell, with clear magenta space between them. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. Draw only the effect: no fighters, no people, no text, no numbers, no grid lines, no watermark."
+  },
+  {
+    "id": "fx-comum-ko-explosao",
+    "dest": "assets/jogo-luta/fx/comum/ko-explosao.png",
+    "kind": "sheet",
+    "prompt": "Generate an image with your image generation tool. A 6-frame animation sheet of a visual effect for a 2D fighting game: a knockout flash: a huge white-red radial burst with comic speed lines filling the cell, then fading. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024 split into an invisible grid of 3 columns x 2 rows of equal 512x512 cells. One drawing per cell, 6 frames in reading order (left to right, top row then bottom row), each centered in its cell, never crossing into another cell, with clear magenta space between them. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. Draw only the effect: no fighters, no people, no text, no numbers, no grid lines, no watermark."
+  },
+  {
+    "id": "fx-comum-super-ativacao",
+    "dest": "assets/jogo-luta/fx/comum/super-ativacao.png",
+    "kind": "sheet",
+    "prompt": "Generate an image with your image generation tool. A 6-frame animation sheet of a visual effect for a 2D fighting game: a super move activation: a vertical pillar of purple and gold energy with swirling light rings, rising and bursting. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024 split into an invisible grid of 3 columns x 2 rows of equal 512x512 cells. One drawing per cell, 6 frames in reading order (left to right, top row then bottom row), each centered in its cell, never crossing into another cell, with clear magenta space between them. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. Draw only the effect: no fighters, no people, no text, no numbers, no grid lines, no watermark."
+  },
+  {
+    "id": "fx-comum-aura",
+    "dest": "assets/jogo-luta/fx/comum/aura.png",
+    "kind": "sheet",
+    "prompt": "Generate an image with your image generation tool. A 6-frame animation sheet of a visual effect for a 2D fighting game: a looping power aura: transparent orange-yellow flames flickering upward in an oval shape, empty in the middle where a fighter would stand. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024 split into an invisible grid of 3 columns x 2 rows of equal 512x512 cells. One drawing per cell, 6 frames in reading order (left to right, top row then bottom row), each centered in its cell, never crossing into another cell, with clear magenta space between them. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. Draw only the effect: no fighters, no people, no text, no numbers, no grid lines, no watermark."
+  },
+  {
+    "id": "fx-comum-fumaca-sumir",
+    "dest": "assets/jogo-luta/fx/comum/fumaca-sumir.png",
+    "kind": "sheet",
+    "prompt": "Generate an image with your image generation tool. A 6-frame animation sheet of a visual effect for a 2D fighting game: a cartoon smoke puff for appearing/disappearing: a white-grey cloud bursting out and thinning away with little stars. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024 split into an invisible grid of 3 columns x 2 rows of equal 512x512 cells. One drawing per cell, 6 frames in reading order (left to right, top row then bottom row), each centered in its cell, never crossing into another cell, with clear magenta space between them. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. Draw only the effect: no fighters, no people, no text, no numbers, no grid lines, no watermark."
+  },
+  {
+    "id": "fx-comum-tontura",
+    "dest": "assets/jogo-luta/fx/comum/tontura.png",
+    "kind": "sheet",
+    "prompt": "Generate an image with your image generation tool. A 6-frame animation sheet of a visual effect for a 2D fighting game: dizzy stars: a small ring of yellow cartoon stars and birds spinning in a circle, loop. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024 split into an invisible grid of 3 columns x 2 rows of equal 512x512 cells. One drawing per cell, 6 frames in reading order (left to right, top row then bottom row), each centered in its cell, never crossing into another cell, with clear magenta space between them. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. Draw only the effect: no fighters, no people, no text, no numbers, no grid lines, no watermark."
+  },
+  {
+    "id": "fx-comum-cura",
+    "dest": "assets/jogo-luta/fx/comum/cura.png",
+    "kind": "sheet",
+    "prompt": "Generate an image with your image generation tool. A 6-frame animation sheet of a visual effect for a 2D fighting game: a healing effect: soft green and white sparkles and plus-sign shapes rising upward and fading. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024 split into an invisible grid of 3 columns x 2 rows of equal 512x512 cells. One drawing per cell, 6 frames in reading order (left to right, top row then bottom row), each centered in its cell, never crossing into another cell, with clear magenta space between them. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. Draw only the effect: no fighters, no people, no text, no numbers, no grid lines, no watermark."
+  },
+  {
+    "id": "fx-balestrin-shake",
+    "dest": "assets/jogo-luta/fx/balestrin/shake.png",
+    "kind": "prop",
+    "prompt": "Generate an image with your image generation tool. A single game prop for a 2D fighting game: a big protein shaker bottle, black lid, neon green liquid inside. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. One object centered, fully visible with margin around it, nothing cropped. Square image 1024x1024. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. No people, no text, no watermark."
+  },
+  {
+    "id": "fx-balestrin-aura-pre-treino",
+    "dest": "assets/jogo-luta/fx/balestrin/aura-pre-treino.png",
+    "kind": "sheet",
+    "prompt": "Generate an image with your image generation tool. A 6-frame animation sheet of a visual effect for a 2D fighting game: an intense pre-workout buff: red-orange energy veins and pulsing muscle-power aura with sweat drops flying, loop. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024 split into an invisible grid of 3 columns x 2 rows of equal 512x512 cells. One drawing per cell, 6 frames in reading order (left to right, top row then bottom row), each centered in its cell, never crossing into another cell, with clear magenta space between them. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. Draw only the effect: no fighters, no people, no text, no numbers, no grid lines, no watermark."
+  },
+  {
+    "id": "fx-balestrin-rachadura",
+    "dest": "assets/jogo-luta/fx/balestrin/rachadura.png",
+    "kind": "sheet",
+    "prompt": "Generate an image with your image generation tool. A 6-frame animation sheet of a visual effect for a 2D fighting game: a ground crack from a giant leg-day stomp: the floor splitting outward with rocks and dust bursting up, then settling. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024 split into an invisible grid of 3 columns x 2 rows of equal 512x512 cells. One drawing per cell, 6 frames in reading order (left to right, top row then bottom row), each centered in its cell, never crossing into another cell, with clear magenta space between them. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. Draw only the effect: no fighters, no people, no text, no numbers, no grid lines, no watermark."
+  },
+  {
+    "id": "fx-cariani-ampola",
+    "dest": "assets/jogo-luta/fx/cariani/ampola.png",
+    "kind": "prop",
+    "prompt": "Generate an image with your image generation tool. A single game prop for a 2D fighting game: a glass chemistry ampoule vial filled with glowing toxic green liquid, cork top. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. One object centered, fully visible with margin around it, nothing cropped. Square image 1024x1024. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. No people, no text, no watermark."
+  },
+  {
+    "id": "fx-cariani-explosao-quimica",
+    "dest": "assets/jogo-luta/fx/cariani/explosao-quimica.png",
+    "kind": "sheet",
+    "prompt": "Generate an image with your image generation tool. A 6-frame animation sheet of a visual effect for a 2D fighting game: a chemical explosion: a green-yellow bubbling blast with glass shards and toxic bubbles. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024 split into an invisible grid of 3 columns x 2 rows of equal 512x512 cells. One drawing per cell, 6 frames in reading order (left to right, top row then bottom row), each centered in its cell, never crossing into another cell, with clear magenta space between them. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. Draw only the effect: no fighters, no people, no text, no numbers, no grid lines, no watermark."
+  },
+  {
+    "id": "fx-cariani-nuvem-veneno",
+    "dest": "assets/jogo-luta/fx/cariani/nuvem-veneno.png",
+    "kind": "sheet",
+    "prompt": "Generate an image with your image generation tool. A 6-frame animation sheet of a visual effect for a 2D fighting game: a lingering toxic gas cloud: a low wide green poison cloud with skull-shaped bubbles drifting, loop. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024 split into an invisible grid of 3 columns x 2 rows of equal 512x512 cells. One drawing per cell, 6 frames in reading order (left to right, top row then bottom row), each centered in its cell, never crossing into another cell, with clear magenta space between them. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. Draw only the effect: no fighters, no people, no text, no numbers, no grid lines, no watermark."
+  },
+  {
+    "id": "fx-cariani-lousa",
+    "dest": "assets/jogo-luta/fx/cariani/lousa.png",
+    "kind": "prop",
+    "prompt": "Generate an image with your image generation tool. A single game prop for a 2D fighting game: a big standing classroom chalkboard on a wooden frame with wheels, covered in white chalk molecule diagrams and arrows (no readable words). bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. One object centered, fully visible with margin around it, nothing cropped. Square image 1024x1024. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. No people, no text, no watermark."
+  },
+  {
+    "id": "fx-cariani-moleculas",
+    "dest": "assets/jogo-luta/fx/cariani/moleculas.png",
+    "kind": "sheet",
+    "prompt": "Generate an image with your image generation tool. A 6-frame animation sheet of a visual effect for a 2D fighting game: glowing molecule orbs: colorful atom balls connected by bright energy bonds, appearing one by one and linking into a chain. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024 split into an invisible grid of 3 columns x 2 rows of equal 512x512 cells. One drawing per cell, 6 frames in reading order (left to right, top row then bottom row), each centered in its cell, never crossing into another cell, with clear magenta space between them. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. Draw only the effect: no fighters, no people, no text, no numbers, no grid lines, no watermark."
+  },
+  {
+    "id": "fx-bistecone-emotes",
+    "dest": "assets/jogo-luta/fx/bistecone/emotes.png",
+    "kind": "sheet",
+    "prompt": "Generate an image with your image generation tool. A 6-frame animation sheet of a visual effect for a 2D fighting game: six different flying chat emote faces as projectiles: laughing face, fire, skull, heart, crying-laughing, sunglasses face, each a round cartoon icon with a motion trail. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024 split into an invisible grid of 3 columns x 2 rows of equal 512x512 cells. One drawing per cell, 6 frames in reading order (left to right, top row then bottom row), each centered in its cell, never crossing into another cell, with clear magenta space between them. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. Draw only the effect: no fighters, no people, no text, no numbers, no grid lines, no watermark."
+  },
+  {
+    "id": "fx-bistecone-caixa-donate",
+    "dest": "assets/jogo-luta/fx/bistecone/caixa-donate.png",
+    "kind": "prop",
+    "prompt": "Generate an image with your image generation tool. A single game prop for a 2D fighting game: a mystery gift box falling from above: purple and gold wrapped box with a big bow and a glowing question mark sticker. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. One object centered, fully visible with margin around it, nothing cropped. Square image 1024x1024. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. No people, no text, no watermark."
+  },
+  {
+    "id": "fx-bistecone-donate-resultados",
+    "dest": "assets/jogo-luta/fx/bistecone/donate-resultados.png",
+    "kind": "sheet",
+    "prompt": "Generate an image with your image generation tool. A 6-frame animation sheet of a visual effect for a 2D fighting game: six mystery box outcomes popping out: 1) green heart (heal), 2) lit bomb (damage), 3) red up-arrow (buff), 4) rubber chicken (troll), 5) gold coins, 6) confetti burst. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024 split into an invisible grid of 3 columns x 2 rows of equal 512x512 cells. One drawing per cell, 6 frames in reading order (left to right, top row then bottom row), each centered in its cell, never crossing into another cell, with clear magenta space between them. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. Draw only the effect: no fighters, no people, no text, no numbers, no grid lines, no watermark."
+  },
+  {
+    "id": "fx-bistecone-raid",
+    "dest": "assets/jogo-luta/fx/bistecone/raid.png",
+    "kind": "sheet",
+    "prompt": "Generate an image with your image generation tool. A 6-frame animation sheet of a visual effect for a 2D fighting game: a stampede of a raid: a wave of tiny cartoon fans with headsets and glowing chat bubbles charging forward, filling more of the cell each frame. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024 split into an invisible grid of 3 columns x 2 rows of equal 512x512 cells. One drawing per cell, 6 frames in reading order (left to right, top row then bottom row), each centered in its cell, never crossing into another cell, with clear magenta space between them. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. Draw only the effect: no fighters, no people, no text, no numbers, no grid lines, no watermark."
+  },
+  {
+    "id": "fx-eddie-murphy-ondas-risada",
+    "dest": "assets/jogo-luta/fx/eddie-murphy/ondas-risada.png",
+    "kind": "sheet",
+    "prompt": "Generate an image with your image generation tool. A 6-frame animation sheet of a visual effect for a 2D fighting game: stunning laughter sound waves: big yellow comic sound-wave rings expanding forward with tiny laughing mouths, loop. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024 split into an invisible grid of 3 columns x 2 rows of equal 512x512 cells. One drawing per cell, 6 frames in reading order (left to right, top row then bottom row), each centered in its cell, never crossing into another cell, with clear magenta space between them. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. Draw only the effect: no fighters, no people, no text, no numbers, no grid lines, no watermark."
+  },
+  {
+    "id": "fx-eddie-murphy-burro",
+    "dest": "assets/jogo-luta/fx/eddie-murphy/burro.png",
+    "kind": "sheet",
+    "prompt": "Generate an image with your image generation tool. A 6-frame animation sheet of a visual effect for a 2D fighting game: an original talking cartoon donkey sidekick (grey, big teeth, huge expressive eyes, not any existing character): trotting in, talking excitedly, gesturing with its hoof, laughing, facing right. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024 split into an invisible grid of 3 columns x 2 rows of equal 512x512 cells. One drawing per cell, 6 frames in reading order (left to right, top row then bottom row), each centered in its cell, never crossing into another cell, with clear magenta space between them. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. Draw only the effect: no fighters, no people, no text, no numbers, no grid lines, no watermark."
+  },
+  {
+    "id": "fx-keanu-lapis",
+    "dest": "assets/jogo-luta/fx/keanu/lapis.png",
+    "kind": "prop",
+    "prompt": "Generate an image with your image generation tool. A single game prop for a 2D fighting game: a sharp yellow wooden pencil flying horizontally pointing right, with a speed trail. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. One object centered, fully visible with margin around it, nothing cropped. Square image 1024x1024. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. No people, no text, no watermark."
+  },
+  {
+    "id": "fx-keanu-cachorro",
+    "dest": "assets/jogo-luta/fx/keanu/cachorro.png",
+    "kind": "sheet",
+    "prompt": "Generate an image with your image generation tool. A 6-frame animation sheet of a visual effect for a 2D fighting game: a loyal beagle puppy: running in, barking, jumping, sitting proudly, facing right. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024 split into an invisible grid of 3 columns x 2 rows of equal 512x512 cells. One drawing per cell, 6 frames in reading order (left to right, top row then bottom row), each centered in its cell, never crossing into another cell, with clear magenta space between them. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. Draw only the effect: no fighters, no people, no text, no numbers, no grid lines, no watermark."
+  },
+  {
+    "id": "fx-keanu-flash-disparo",
+    "dest": "assets/jogo-luta/fx/keanu/flash-disparo.png",
+    "kind": "sheet",
+    "prompt": "Generate an image with your image generation tool. A 6-frame animation sheet of a visual effect for a 2D fighting game: muzzle-flash style impact flashes: sharp orange-white star flashes with smoke wisps, short and punchy. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024 split into an invisible grid of 3 columns x 2 rows of equal 512x512 cells. One drawing per cell, 6 frames in reading order (left to right, top row then bottom row), each centered in its cell, never crossing into another cell, with clear magenta space between them. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. Draw only the effect: no fighters, no people, no text, no numbers, no grid lines, no watermark."
+  },
+  {
+    "id": "fx-jesus-agua",
+    "dest": "assets/jogo-luta/fx/jesus/agua.png",
+    "kind": "sheet",
+    "prompt": "Generate an image with your image generation tool. A 6-frame animation sheet of a visual effect for a 2D fighting game: water spreading on the ground: a clear blue ripple puddle expanding with sparkles of light, loop. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024 split into an invisible grid of 3 columns x 2 rows of equal 512x512 cells. One drawing per cell, 6 frames in reading order (left to right, top row then bottom row), each centered in its cell, never crossing into another cell, with clear magenta space between them. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. Draw only the effect: no fighters, no people, no text, no numbers, no grid lines, no watermark."
+  },
+  {
+    "id": "fx-jesus-paes-e-peixes",
+    "dest": "assets/jogo-luta/fx/jesus/paes-e-peixes.png",
+    "kind": "sheet",
+    "prompt": "Generate an image with your image generation tool. A 6-frame animation sheet of a visual effect for a 2D fighting game: six food projectiles glowing softly: round bread loaf, fish, baguette, fish, small bread roll, fish, each with a gentle golden glow. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024 split into an invisible grid of 3 columns x 2 rows of equal 512x512 cells. One drawing per cell, 6 frames in reading order (left to right, top row then bottom row), each centered in its cell, never crossing into another cell, with clear magenta space between them. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. Draw only the effect: no fighters, no people, no text, no numbers, no grid lines, no watermark."
+  },
+  {
+    "id": "fx-jesus-luz-divina",
+    "dest": "assets/jogo-luta/fx/jesus/luz-divina.png",
+    "kind": "sheet",
+    "prompt": "Generate an image with your image generation tool. A 6-frame animation sheet of a visual effect for a 2D fighting game: a divine light beam: a warm golden-white column of light from above with floating feathers of light, growing then fading. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024 split into an invisible grid of 3 columns x 2 rows of equal 512x512 cells. One drawing per cell, 6 frames in reading order (left to right, top row then bottom row), each centered in its cell, never crossing into another cell, with clear magenta space between them. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. Draw only the effect: no fighters, no people, no text, no numbers, no grid lines, no watermark."
+  },
+  {
+    "id": "fx-jesus-projetil-luz",
+    "dest": "assets/jogo-luta/fx/jesus/projetil-luz.png",
+    "kind": "sheet",
+    "prompt": "Generate an image with your image generation tool. A 6-frame animation sheet of a visual effect for a 2D fighting game: a soft orb of golden light flying right, pulsing, with a sparkling trail. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024 split into an invisible grid of 3 columns x 2 rows of equal 512x512 cells. One drawing per cell, 6 frames in reading order (left to right, top row then bottom row), each centered in its cell, never crossing into another cell, with clear magenta space between them. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. Draw only the effect: no fighters, no people, no text, no numbers, no grid lines, no watermark."
+  },
+  {
+    "id": "fx-ryan-gosling-palito",
+    "dest": "assets/jogo-luta/fx/ryan-gosling/palito.png",
+    "kind": "prop",
+    "prompt": "Generate an image with your image generation tool. A single game prop for a 2D fighting game: a thin wooden toothpick flying horizontally pointing right with a speed trail. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. One object centered, fully visible with margin around it, nothing cropped. Square image 1024x1024. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. No people, no text, no watermark."
+  },
+  {
+    "id": "fx-ryan-gosling-rastro-escorpiao",
+    "dest": "assets/jogo-luta/fx/ryan-gosling/rastro-escorpiao.png",
+    "kind": "sheet",
+    "prompt": "Generate an image with your image generation tool. A 6-frame animation sheet of a visual effect for a 2D fighting game: a dash trail shaped like a golden scorpion: a glowing gold scorpion silhouette streak stretching right, then fading. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024 split into an invisible grid of 3 columns x 2 rows of equal 512x512 cells. One drawing per cell, 6 frames in reading order (left to right, top row then bottom row), each centered in its cell, never crossing into another cell, with clear magenta space between them. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. Draw only the effect: no fighters, no people, no text, no numbers, no grid lines, no watermark."
+  },
+  {
+    "id": "fx-ryan-gosling-ambiente-neon",
+    "dest": "assets/jogo-luta/fx/ryan-gosling/ambiente-neon.png",
+    "kind": "bg",
+    "prompt": "Generate an image with your image generation tool. Full-screen 2D fighting game super move background, hand-painted, bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024. A Literally Me super background: a dark empty city at night bathed in hot pink and electric cyan neon light streaks, rain, lens flares, intense synthwave mood. The floor is wet reflective asphalt along the bottom 20%. No characters, no people, no text, no logos, no watermark."
+  },
+  {
+    "id": "fx-marina-silva-arvore",
+    "dest": "assets/jogo-luta/fx/marina-silva/arvore.png",
+    "kind": "sheet",
+    "prompt": "Generate an image with your image generation tool. A 6-frame animation sheet of a visual effect for a 2D fighting game: a tree growing out of the ground: from a sprout to a thick young tree with roots breaking the floor, 6 growth stages. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024 split into an invisible grid of 3 columns x 2 rows of equal 512x512 cells. One drawing per cell, 6 frames in reading order (left to right, top row then bottom row), each centered in its cell, never crossing into another cell, with clear magenta space between them. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. Draw only the effect: no fighters, no people, no text, no numbers, no grid lines, no watermark."
+  },
+  {
+    "id": "fx-marina-silva-cipo",
+    "dest": "assets/jogo-luta/fx/marina-silva/cipo.png",
+    "kind": "sheet",
+    "prompt": "Generate an image with your image generation tool. A 6-frame animation sheet of a visual effect for a 2D fighting game: a whipping jungle vine with leaves: lashing forward to the right, curling, grabbing, and pulling back. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024 split into an invisible grid of 3 columns x 2 rows of equal 512x512 cells. One drawing per cell, 6 frames in reading order (left to right, top row then bottom row), each centered in its cell, never crossing into another cell, with clear magenta space between them. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. Draw only the effect: no fighters, no people, no text, no numbers, no grid lines, no watermark."
+  },
+  {
+    "id": "fx-marina-silva-arara",
+    "dest": "assets/jogo-luta/fx/marina-silva/arara.png",
+    "kind": "sheet",
+    "prompt": "Generate an image with your image generation tool. A 6-frame animation sheet of a visual effect for a 2D fighting game: a scarlet macaw flying to the right, wing-flap cycle, loop. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024 split into an invisible grid of 3 columns x 2 rows of equal 512x512 cells. One drawing per cell, 6 frames in reading order (left to right, top row then bottom row), each centered in its cell, never crossing into another cell, with clear magenta space between them. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. Draw only the effect: no fighters, no people, no text, no numbers, no grid lines, no watermark."
+  },
+  {
+    "id": "fx-marina-silva-floresta-demarcacao",
+    "dest": "assets/jogo-luta/fx/marina-silva/floresta-demarcacao.png",
+    "kind": "bg",
+    "prompt": "Generate an image with your image generation tool. Full-screen 2D fighting game super move background, hand-painted, bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024. A Demarcação super background: the whole arena taken over by a lush rainforest, giant tree trunks, hanging vines, flying macaws, green light rays. The floor is forest ground along the bottom 20%. No characters, no people, no text, no logos, no watermark."
+  },
+  {
+    "id": "fx-joao-gomes-laco",
+    "dest": "assets/jogo-luta/fx/joao-gomes/laco.png",
+    "kind": "sheet",
+    "prompt": "Generate an image with your image generation tool. A 6-frame animation sheet of a visual effect for a 2D fighting game: a cowboy lasso rope: spinning loop overhead, then flying forward to the right and tightening. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024 split into an invisible grid of 3 columns x 2 rows of equal 512x512 cells. One drawing per cell, 6 frames in reading order (left to right, top row then bottom row), each centered in its cell, never crossing into another cell, with clear magenta space between them. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. Draw only the effect: no fighters, no people, no text, no numbers, no grid lines, no watermark."
+  },
+  {
+    "id": "fx-joao-gomes-onda-chao",
+    "dest": "assets/jogo-luta/fx/joao-gomes/onda-chao.png",
+    "kind": "sheet",
+    "prompt": "Generate an image with your image generation tool. A 6-frame animation sheet of a visual effect for a 2D fighting game: a ground shockwave from a piseiro dance stomp: a dusty orange wave rolling along the floor to the right with musical notes. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024 split into an invisible grid of 3 columns x 2 rows of equal 512x512 cells. One drawing per cell, 6 frames in reading order (left to right, top row then bottom row), each centered in its cell, never crossing into another cell, with clear magenta space between them. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. Draw only the effect: no fighters, no people, no text, no numbers, no grid lines, no watermark."
+  },
+  {
+    "id": "fx-joao-gomes-cavalo",
+    "dest": "assets/jogo-luta/fx/joao-gomes/cavalo.png",
+    "kind": "sheet",
+    "prompt": "Generate an image with your image generation tool. A 6-frame animation sheet of a visual effect for a 2D fighting game: a brown vaquejada horse with saddle (no rider), galloping to the right, gallop cycle loop. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024 split into an invisible grid of 3 columns x 2 rows of equal 512x512 cells. One drawing per cell, 6 frames in reading order (left to right, top row then bottom row), each centered in its cell, never crossing into another cell, with clear magenta space between them. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. Draw only the effect: no fighters, no people, no text, no numbers, no grid lines, no watermark."
+  },
+  {
+    "id": "fx-joao-gomes-notas-sanfona",
+    "dest": "assets/jogo-luta/fx/joao-gomes/notas-sanfona.png",
+    "kind": "sheet",
+    "prompt": "Generate an image with your image generation tool. A 6-frame animation sheet of a visual effect for a 2D fighting game: floating musical notes and a small red accordion bouncing, colorful notes spreading out. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024 split into an invisible grid of 3 columns x 2 rows of equal 512x512 cells. One drawing per cell, 6 frames in reading order (left to right, top row then bottom row), each centered in its cell, never crossing into another cell, with clear magenta space between them. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. Draw only the effect: no fighters, no people, no text, no numbers, no grid lines, no watermark."
+  },
+  {
+    "id": "fx-peter-griffin-galinha",
+    "dest": "assets/jogo-luta/fx/peter-griffin/galinha.png",
+    "kind": "sheet",
+    "prompt": "Generate an image with your image generation tool. A 6-frame animation sheet of a visual effect for a 2D fighting game: an original giant angry yellow rooster-like chicken fighter (not any existing character): taunting, flapping, pecking, punching with a wing, facing left. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024 split into an invisible grid of 3 columns x 2 rows of equal 512x512 cells. One drawing per cell, 6 frames in reading order (left to right, top row then bottom row), each centered in its cell, never crossing into another cell, with clear magenta space between them. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. Draw only the effect: no fighters, no people, no text, no numbers, no grid lines, no watermark."
+  },
+  {
+    "id": "fx-peter-griffin-destrocos",
+    "dest": "assets/jogo-luta/fx/peter-griffin/destrocos.png",
+    "kind": "sheet",
+    "prompt": "Generate an image with your image generation tool. A 6-frame animation sheet of a visual effect for a 2D fighting game: cartoon debris flying: broken wooden planks, bricks and dust bursting out and falling. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024 split into an invisible grid of 3 columns x 2 rows of equal 512x512 cells. One drawing per cell, 6 frames in reading order (left to right, top row then bottom row), each centered in its cell, never crossing into another cell, with clear magenta space between them. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. Draw only the effect: no fighters, no people, no text, no numbers, no grid lines, no watermark."
+  },
+  {
+    "id": "fx-chico-science-onda-sonora",
+    "dest": "assets/jogo-luta/fx/chico-science/onda-sonora.png",
+    "kind": "sheet",
+    "prompt": "Generate an image with your image generation tool. A 6-frame animation sheet of a visual effect for a 2D fighting game: a rhythmic drum sound wave: concentric orange and green beat rings pulsing outward to the right in time. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024 split into an invisible grid of 3 columns x 2 rows of equal 512x512 cells. One drawing per cell, 6 frames in reading order (left to right, top row then bottom row), each centered in its cell, never crossing into another cell, with clear magenta space between them. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. Draw only the effect: no fighters, no people, no text, no numbers, no grid lines, no watermark."
+  },
+  {
+    "id": "fx-chico-science-caranguejo",
+    "dest": "assets/jogo-luta/fx/chico-science/caranguejo.png",
+    "kind": "sheet",
+    "prompt": "Generate an image with your image generation tool. A 6-frame animation sheet of a visual effect for a 2D fighting game: a mangrove crab with a visible glowing brain on top of its shell: walking sideways to the right, then pinching with its claws. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024 split into an invisible grid of 3 columns x 2 rows of equal 512x512 cells. One drawing per cell, 6 frames in reading order (left to right, top row then bottom row), each centered in its cell, never crossing into another cell, with clear magenta space between them. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. Draw only the effect: no fighters, no people, no text, no numbers, no grid lines, no watermark."
+  },
+  {
+    "id": "fx-chico-science-lama",
+    "dest": "assets/jogo-luta/fx/chico-science/lama.png",
+    "kind": "sheet",
+    "prompt": "Generate an image with your image generation tool. A 6-frame animation sheet of a visual effect for a 2D fighting game: mud splashes from the mangrove: dark brown mud splatters bursting up and dripping. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024 split into an invisible grid of 3 columns x 2 rows of equal 512x512 cells. One drawing per cell, 6 frames in reading order (left to right, top row then bottom row), each centered in its cell, never crossing into another cell, with clear magenta space between them. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. Draw only the effect: no fighters, no people, no text, no numbers, no grid lines, no watermark."
+  },
+  {
+    "id": "fx-caneta-azul-caneta",
+    "dest": "assets/jogo-luta/fx/caneta-azul/caneta.png",
+    "kind": "prop",
+    "prompt": "Generate an image with your image generation tool. A single game prop for a 2D fighting game: a blue ballpoint pen flying horizontally pointing right with a blue ink trail. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. One object centered, fully visible with margin around it, nothing cropped. Square image 1024x1024. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. No people, no text, no watermark."
+  },
+  {
+    "id": "fx-caneta-azul-notas",
+    "dest": "assets/jogo-luta/fx/caneta-azul/notas.png",
+    "kind": "sheet",
+    "prompt": "Generate an image with your image generation tool. A 6-frame animation sheet of a visual effect for a 2D fighting game: blue musical notes and little blue pens swirling outward in a fun spiral. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024 split into an invisible grid of 3 columns x 2 rows of equal 512x512 cells. One drawing per cell, 6 frames in reading order (left to right, top row then bottom row), each centered in its cell, never crossing into another cell, with clear magenta space between them. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. Draw only the effect: no fighters, no people, no text, no numbers, no grid lines, no watermark."
+  },
+  {
+    "id": "fx-caneta-azul-palavras",
+    "dest": "assets/jogo-luta/fx/caneta-azul/palavras.png",
+    "kind": "sheet",
+    "prompt": "Generate an image with your image generation tool. A 6-frame animation sheet of a visual effect for a 2D fighting game: six comic lettering bursts as projectiles reading exactly: \"AZUL\", \"CANETA\", \"AZUL\", \"CANETA\", \"AZUL\", \"CANETA\" in chunky blue letters with a white outline. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024 split into an invisible grid of 3 columns x 2 rows of equal 512x512 cells. One drawing per cell, 6 frames in reading order (left to right, top row then bottom row), each centered in its cell, never crossing into another cell, with clear magenta space between them. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. Draw only the effect: no fighters, no people, no text, no numbers, no grid lines, no watermark."
+  },
+  {
+    "id": "fx-jin-woo-corte-sombra",
+    "dest": "assets/jogo-luta/fx/jin-woo/corte-sombra.png",
+    "kind": "sheet",
+    "prompt": "Generate an image with your image generation tool. A 6-frame animation sheet of a visual effect for a 2D fighting game: a dark slash: a crescent purple-black blade slash arc with shadow particles, sweeping right. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024 split into an invisible grid of 3 columns x 2 rows of equal 512x512 cells. One drawing per cell, 6 frames in reading order (left to right, top row then bottom row), each centered in its cell, never crossing into another cell, with clear magenta space between them. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. Draw only the effect: no fighters, no people, no text, no numbers, no grid lines, no watermark."
+  },
+  {
+    "id": "fx-jin-woo-aura-roxa",
+    "dest": "assets/jogo-luta/fx/jin-woo/aura-roxa.png",
+    "kind": "sheet",
+    "prompt": "Generate an image with your image generation tool. A 6-frame animation sheet of a visual effect for a 2D fighting game: a telekinetic dark aura: purple-black flames and floating shadow wisps, loop. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024 split into an invisible grid of 3 columns x 2 rows of equal 512x512 cells. One drawing per cell, 6 frames in reading order (left to right, top row then bottom row), each centered in its cell, never crossing into another cell, with clear magenta space between them. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. Draw only the effect: no fighters, no people, no text, no numbers, no grid lines, no watermark."
+  },
+  {
+    "id": "fx-jin-woo-cavaleiro-sombra",
+    "dest": "assets/jogo-luta/fx/jin-woo/cavaleiro-sombra.png",
+    "kind": "sheet",
+    "prompt": "Generate an image with your image generation tool. A 6-frame animation sheet of a visual effect for a 2D fighting game: an original shadow knight summon (black armor glowing purple eyes, made of dark smoke): rising out of a black puddle, drawing a sword, charging right. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024 split into an invisible grid of 3 columns x 2 rows of equal 512x512 cells. One drawing per cell, 6 frames in reading order (left to right, top row then bottom row), each centered in its cell, never crossing into another cell, with clear magenta space between them. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. Draw only the effect: no fighters, no people, no text, no numbers, no grid lines, no watermark."
+  },
+  {
+    "id": "fx-jin-woo-inseto-sombra",
+    "dest": "assets/jogo-luta/fx/jin-woo/inseto-sombra.png",
+    "kind": "sheet",
+    "prompt": "Generate an image with your image generation tool. A 6-frame animation sheet of a visual effect for a 2D fighting game: an original insectoid shadow warrior summon (dark chitin, glowing purple eyes, made of dark smoke): emerging from the ground, screeching, lunging right. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024 split into an invisible grid of 3 columns x 2 rows of equal 512x512 cells. One drawing per cell, 6 frames in reading order (left to right, top row then bottom row), each centered in its cell, never crossing into another cell, with clear magenta space between them. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. Draw only the effect: no fighters, no people, no text, no numbers, no grid lines, no watermark."
+  },
+  {
+    "id": "fx-jin-woo-portal-sombra",
+    "dest": "assets/jogo-luta/fx/jin-woo/portal-sombra.png",
+    "kind": "sheet",
+    "prompt": "Generate an image with your image generation tool. A 6-frame animation sheet of a visual effect for a 2D fighting game: a black-purple shadow puddle portal opening on the ground, swirling and closing. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024 split into an invisible grid of 3 columns x 2 rows of equal 512x512 cells. One drawing per cell, 6 frames in reading order (left to right, top row then bottom row), each centered in its cell, never crossing into another cell, with clear magenta space between them. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. Draw only the effect: no fighters, no people, no text, no numbers, no grid lines, no watermark."
+  },
+  {
+    "id": "fx-nami-bolha",
+    "dest": "assets/jogo-luta/fx/nami/bolha.png",
+    "kind": "sheet",
+    "prompt": "Generate an image with your image generation tool. A 6-frame animation sheet of a visual effect for a 2D fighting game: a big trapping water bubble: forming from droplets, flying right, wobbling, then popping into a splash. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024 split into an invisible grid of 3 columns x 2 rows of equal 512x512 cells. One drawing per cell, 6 frames in reading order (left to right, top row then bottom row), each centered in its cell, never crossing into another cell, with clear magenta space between them. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. Draw only the effect: no fighters, no people, no text, no numbers, no grid lines, no watermark."
+  },
+  {
+    "id": "fx-nami-projetil-agua",
+    "dest": "assets/jogo-luta/fx/nami/projetil-agua.png",
+    "kind": "sheet",
+    "prompt": "Generate an image with your image generation tool. A 6-frame animation sheet of a visual effect for a 2D fighting game: a bouncing water bolt: a swirling blue water orb with a foamy trail flying right, loop. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024 split into an invisible grid of 3 columns x 2 rows of equal 512x512 cells. One drawing per cell, 6 frames in reading order (left to right, top row then bottom row), each centered in its cell, never crossing into another cell, with clear magenta space between them. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. Draw only the effect: no fighters, no people, no text, no numbers, no grid lines, no watermark."
+  },
+  {
+    "id": "fx-nami-maremoto",
+    "dest": "assets/jogo-luta/fx/nami/maremoto.png",
+    "kind": "sheet",
+    "prompt": "Generate an image with your image generation tool. A 6-frame animation sheet of a visual effect for a 2D fighting game: a giant tidal wave crashing to the right: a towering curling blue wave with white foam, building up then crashing. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024 split into an invisible grid of 3 columns x 2 rows of equal 512x512 cells. One drawing per cell, 6 frames in reading order (left to right, top row then bottom row), each centered in its cell, never crossing into another cell, with clear magenta space between them. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. Draw only the effect: no fighters, no people, no text, no numbers, no grid lines, no watermark."
+  },
+  {
+    "id": "fx-nami-espuma",
+    "dest": "assets/jogo-luta/fx/nami/espuma.png",
+    "kind": "sheet",
+    "prompt": "Generate an image with your image generation tool. A 6-frame animation sheet of a visual effect for a 2D fighting game: a water impact splash: white foam and blue droplets bursting out and falling. bold cartoon style with a light anime influence, like a modern hand-drawn 2D fighting game: clean thick black outlines, flat vibrant colors with two-tone cel shading, light from the top-left. Landscape image 1536x1024 split into an invisible grid of 3 columns x 2 rows of equal 512x512 cells. One drawing per cell, 6 frames in reading order (left to right, top row then bottom row), each centered in its cell, never crossing into another cell, with clear magenta space between them. Plain flat magenta background (#FF00FF) filling the whole canvas edge to edge: no dark background, no gradient, no glow behind the subject, no floor, no shadow. Draw only the effect: no fighters, no people, no text, no numbers, no grid lines, no watermark."
+  }
+]
