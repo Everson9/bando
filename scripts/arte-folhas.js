@@ -56,7 +56,8 @@ function gerar(c, s) {
     `Se a geração for recusada ou falhar, escreva o motivo em ${path.join(logDir, s.acao + '.ERRO.txt')} e pare.`,
     `Não altere nenhum outro arquivo do repositório.`,
   ].join('\n');
-  const args = ['exec', '--skip-git-repo-check', '-s', 'workspace-write', '-C', REPO, '-i', c.modelo, '-'];
+  // service_tier=flex: with the priority tier from ~/.codex/config.toml, image generation answered 503 every time (10/10).
+  const args = ['exec', '--skip-git-repo-check', '-s', 'workspace-write', '-c', 'service_tier="flex"', '-C', REPO, '-i', c.modelo, '-'];
   console.log(`>> ${c.slug}/${s.acao} ${new Date().toISOString()}`);
   const r = spawnSync(process.execPath, [CODEX_JS, ...args], { input: prompt, encoding: 'utf8', timeout: 15 * 60 * 1000 });
   fs.writeFileSync(path.join(logDir, s.acao + '.log'), (r.stdout || '') + '\n--- stderr ---\n' + (r.stderr || ''));
