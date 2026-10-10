@@ -51,6 +51,16 @@ function refPequena(c) {
   return fs.existsSync(ref) ? ref : c.modelo;
 }
 
+// Share of border pixels that are close to #FF00FF.
+function fundoMagenta(file) {
+  const code = 'import sys; from PIL import Image; im = Image.open(sys.argv[1]).convert("RGB"); w, h = im.size; ' +
+    'pts = [(x, y) for x in range(0, w, 16) for y in (2, h - 3)] + [(x, y) for y in range(0, h, 16) for x in (2, w - 3)]; ' +
+    'ok = sum(1 for p in pts if (lambda r, g, b: r > 200 and b > 200 and g < 80)(*im.getpixel(p))); print(ok / len(pts))';
+  const r = spawnSync('python', ['-I', '-c', code, file], { encoding: 'utf8' });
+  const share = parseFloat(r.stdout);
+  return isNaN(share) || share > 0.6;
+}
+
 function gerar(c, s) {
   fs.mkdirSync(path.dirname(s.dest), { recursive: true });
   const logDir = path.join(REPO, 'assets/personagens', c.slug, 'logs');
@@ -71,7 +81,13 @@ function gerar(c, s) {
   console.log(`>> ${c.slug}/${s.acao} ${new Date().toISOString()}`);
   const r = spawnSync(process.execPath, [CODEX_JS, ...args], { input: prompt, encoding: 'utf8', timeout: 15 * 60 * 1000 });
   fs.writeFileSync(path.join(logDir, s.acao + '.log'), (r.stdout || '') + '\n--- stderr ---\n' + (r.stderr || ''));
-  const ok = fs.existsSync(s.dest);
+  let ok = fs.existsSync(s.dest);
+  if (ok && !fundoMagenta(s.dest)) {
+    // The cutter needs the flat magenta background; a sheet without it is thrown away and redone.
+    fs.renameSync(s.dest, path.join(logDir, s.acao + '.sem-magenta.png'));
+    console.log(`!! ${c.slug}/${s.acao} sem fundo magenta, descartada`);
+    ok = false;
+  }
   console.log(`<< ${c.slug}/${s.acao} ${ok ? 'OK' : 'SEM ARQUIVO'} (exit ${r.status})`);
   return ok;
 }
@@ -103,7 +119,7 @@ for (let pass = 0; Date.now() < deadline; pass++) {
     for (const s of c.sheets) {
       while (!fs.existsSync(s.dest) && (tries.get(s.dest) || 0) < MAX_TRIES && Date.now() < deadline) {
         fs.rmSync(path.join(REPO, 'assets/personagens', c.slug, 'logs', s.acao + '.ERRO.txt'), { force: true });
-        if (gerar(c, s)) { touched.add(c.slug); break; }
+        if (gerar(c, s)) { touched.add(c.slug); cut.delete(c.slug); break; }
         if (servico(c, s)) { console.log(`.. serviço fora, esperando ${WAIT_MIN} min`); sleep(WAIT_MIN * 60 * 1000); continue; }
         tries.set(s.dest, (tries.get(s.dest) || 0) + 1);
         break;
