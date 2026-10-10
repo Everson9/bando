@@ -157,3 +157,12 @@ export function trackAt(track, f) {
   if (k + 1 < track.length && want > fr) { const u = want - fr; return [(x + track[k] * u) / 1000, (z + track[k + 1] * u) / 1000]; }
   return [x / 1000, z / 1000];
 }
+// The direction and power a stroke was played with, read back from the struck ball's first move (a
+// friend watching draws the cue with it: the shot sent by the server carries only the tracks).
+export function strokeOf(track) {
+  for (let k = 3; k + 1 < (track?.length || 0); k += 2) {
+    const dx = track[k], dz = track[k + 1];
+    if (dx || dz) return { angle: Math.atan2(dx, dz), power: Math.min(1, ((Math.hypot(dx, dz) / 1000) * 15) / MAX_V) };
+  }
+  return null;
+}

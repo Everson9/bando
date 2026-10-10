@@ -104,6 +104,15 @@ const ok = (c, label, extra = '') => { console.log((c ? 'PASS ' : 'FAIL ') + lab
   // Ball in hand placement
   const bh = play(P.initPool('eight', ['ana', 'beto']), [0], 1).st;
   ok(bh.ballInHand && !bh.balls[0] && P.placementOk(bh, [-0.6, 0.1]) && !P.placementOk(bh, bh.balls[1]), 'bola na mão: lugar livre aceito, em cima de bola recusado');
+  // Where the camera first faces: the nearest ball the player may hit first.
+  const ab = P.initPool('eight', ['ana', 'beto']);
+  ab.balls = { 0: [0, 0], 8: [0.1, 0], 3: [0.3, 0], 12: [0.2, 0] };
+  ok(P.aimBall(ab, 'ana') === 12, 'mira inicial (mesa aberta): a mais perto que não é a 8');
+  ab.groups.ana = 'solid';
+  ok(P.aimBall(ab, 'ana') === 3, 'mira inicial (lisas): a lisa mais perto, mesmo com outras na frente');
+  ok(P.aimBall(ab, 'ana', [0.5, 0]) === 3 && P.aimBall({ ...ab, balls: { 0: null } }, 'ana') === null, 'mira inicial: da branca posta na mão; sem branca, nada');
+  const ar = P.initPool('rotation', ['ana', 'beto']);
+  ok(P.aimBall(ar, 'ana') === 1, 'mira inicial (sinuquinha): a menor bola');
   console.log(fails ? `${fails} FALHA(S)` : 'TUDO OK');
   process.exit(fails ? 1 : 0);
 })();

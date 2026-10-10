@@ -9,7 +9,7 @@ const rng = (seed) => () => { seed |= 0; seed = (seed + 0x6d2b79f5) | 0; let t =
 (async () => {
   const root = path.join(__dirname, '..');
   const T = await import(pathToFileURL(path.join(root, 'app/renderer/games/pool-table.js')).href);
-  const { simulatePool, trackAt } = await import(pathToFileURL(path.join(root, 'app/renderer/games/pool-sim.js')).href);
+  const { simulatePool, trackAt, strokeOf } = await import(pathToFileURL(path.join(root, 'app/renderer/games/pool-sim.js')).href);
   const { R, L, W } = T;
   const deg = (d) => (d * Math.PI) / 180;
   const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
@@ -72,6 +72,9 @@ const rng = (seed) => () => { seed |= 0; seed = (seed + 0x6d2b79f5) | 0; let t =
   const sp = T.respot(T.FOOT, occupied);
   ok(sp && T.spotFree(sp, occupied) && sp[0] < T.FOOT[0], 'reposição: ponto ocupado, vai pra trás no eixo (determinístico)', JSON.stringify(sp));
   ok(!T.spotFree([L, 0], {}) && !T.spotFree([NaN, 0], {}) && !T.spotFree(T.POCKETS[0].c, {}), 'posição inválida (fora, NaN, caçapa) é recusada');
+  // A friend watching reads the stroke back from the white's track (to draw the cue).
+  const so = simulatePool({ 0: [-0.6, 0.2], 1: [0.6, -0.3] }, 0, 1.1, 0.5), sk = strokeOf(so.tracks[0]);
+  ok(sk && Math.abs(sk.angle - 1.1) < 0.02 && Math.abs(sk.power - 0.5) < 0.1, 'tacada lida de volta do rastro: ângulo e força', JSON.stringify(sk));
   console.log(fails ? `${fails} FALHA(S)` : 'TUDO OK');
   process.exit(fails ? 1 : 0);
 })();

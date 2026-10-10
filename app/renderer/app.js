@@ -3728,7 +3728,7 @@ function renderPoolTile(body, tb) {
   let status;
   if (playing) {
     const tgt = st.mode === 'rotation' ? Math.min(...[1, 2, 3, 4, 5, 6, 7].filter((id) => st.balls[id])) : null;
-    status = tb.turn === S.me.id ? `<b class="gturn">${st.ballInHand && mode !== 'killer' ? 'Bola na mão: arrasta a branca e solta, depois mira' : 'Sua vez: puxa pra trás e solta'}</b>` : `Vez de ${esc(user(tb.turn).name)}`;
+    status = tb.turn === S.me.id ? `<b class="gturn">${st.ballInHand && mode !== 'killer' ? 'Bola na mão: arrasta a branca e solta, depois mira' : 'Sua vez: puxa pra trás e solta · clica numa bola pra virar pra ela, setas giram'}</b>` : `Vez de ${esc(user(tb.turn).name)}`;
     if (tgt) status += ` · bola da vez: <b>${tgt}</b>`;
     if (st.shot?.foul) status += `<br><span class="gfoul">Falta: ${esc(st.shot.foul)}</span>`;
     status += ` · <span data-gshot></span>`;

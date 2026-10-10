@@ -43,6 +43,27 @@ export function target(st, uid = st.turn) {
   return 'others';
 }
 
+// The ball worth facing when a turn starts: the nearest one the player may hit first (any other ball
+// when none of those is left). `from`: where the struck ball is (the white just put down in hand).
+export function aimBall(st, uid = st.turn, from = null) {
+  const cue = cueOf(st, uid), c = from || st.balls[cue];
+  if (!c) return null;
+  const t = target(st, uid);
+  const legal = (id) => (typeof t === 'number' ? id === t : t === 'solid' || t === 'stripe' ? groupOf(id) === t : t === 'open' ? id !== 8 : true);
+  let best = null;
+  for (const want of [legal, () => true]) {
+    let bd = Infinity;
+    for (const [k, p] of Object.entries(st.balls)) {
+      const id = Number(k);
+      if (!p || id === cue || !want(id)) continue;
+      const d = Math.hypot(p[0] - c[0], p[1] - c[1]);
+      if (d < bd) { bd = d; best = id; }
+    }
+    if (best != null) break;
+  }
+  return best;
+}
+
 // The stroke is over (sim = simulatePool's result): returns { st, foul, reason, end?: { winners, draw, how } }.
 // end.how: a short Portuguese reason for the result notice.
 export function applyShot(st0, sim, shooter = st0.turn) {

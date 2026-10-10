@@ -2,15 +2,18 @@
 // back and strikes, the ball in hand, and the shot played from the server's tracks (or, for the
 // shooter, from the same physics run locally the moment the mouse is let go).
 // Aim like the golf: drag anywhere and let go, the white goes opposite to the drag; how far = power.
-// The camera sits behind the ball you strike (mouse wheel turns it); while the balls roll it rises to
-// look over the whole table; with the ball in hand it looks from the top and you drag the white.
+// The camera sits behind the ball you strike and starts facing a ball you may hit; the mouse wheel,
+// the arrow keys (Shift = fine) or a right-button drag turn it, and a click on a ball faces that one.
+// While the balls roll, with the ball in hand and whenever it's a friend's turn it looks over the
+// whole table; a friend's stroke shows their cue pulling back and striking before the balls move.
 import * as THREE from '../vendor/three.module.min.js';
 import { L, W, R, POCKETS, CUSHIONS, q } from './pool-table.js';
-import { simulatePool, trackAt, MAX_V } from './pool-sim.js';
-import { cueOf, placementOk } from './pool-rules.js';
+import { simulatePool, trackAt, strokeOf } from './pool-sim.js';
+import { cueOf, placementOk, aimBall } from './pool-rules.js';
 import { sfx } from './sfx.js';
 
 const FPS = 15;
+const WINDUP = 650; // ms of a friend's cue pulling back and striking before their balls move
 const BALL = { 1: '#F2C21B', 2: '#1F4FC9', 3: '#D7262B', 4: '#5B2A86', 5: '#F07A12', 6: '#1E8A3E', 7: '#7A1F1F', 8: '#141414' };
 export const KILLER_COLORS = ['#FFFFFF', '#FFD23F', '#5BC0EB', '#FF7AB6', '#9BE15D'];
 const ballColor = (id) => (id === 0 ? '#F5F2E8' : id >= 21 ? KILLER_COLORS[id - 21] : BALL[id > 8 ? id - 8 : id]);
@@ -65,6 +68,7 @@ export class PoolView {
     this.ghost = new THREE.Mesh(new THREE.SphereGeometry(R, 24, 16), new THREE.MeshBasicMaterial({ color: '#FF5C61', transparent: true, opacity: 0.6 }));
     this.ghost.visible = false; this.scene.add(this.ghost);
     this.table = null; this.me = null; this.anim = null; this.lastSeq = null; this.aim = null; this.place = null; this.placed = null;
+    this.seen = false; this.faced = null; this.orbit = null; this.keys = new Set(); this.fine = false; this.lastTs = 0;
     this.viewYaw = Math.PI / 2; this.camPos = new THREE.Vector3(-2.2, 1.2, 0); this.camLook = new THREE.Vector3();
     this.ray = new THREE.Raycaster();
     this.#bindInput();
@@ -79,15 +83,20 @@ export class PoolView {
     const st = this.#state();
     if (!st) return;
     const shot = st.shot, key = shot && table.matchId + ':' + shot.seq;
+    const seen = this.seen; this.seen = true;
     if (shot && key !== this.lastSeq) {
       this.lastSeq = key;
-      const mine = this.anim?.local && this.anim.seq === shot.seq;
+      const mine = this.anim?.local && this.anim.seq === shot.seq, end = shot.startMs + (shot.frames / FPS) * 1000;
       const same = mine && JSON.stringify(this.anim.tracks) === JSON.stringify(shot.tracks);
       if (same) this.anim.local = false;
-      else if (this.now() < shot.startMs + (shot.frames / FPS) * 1000 + 500) {
-        const keep = mine ? { played: this.anim.played } : { played: 0 };
-        this.anim = { ...shot, ...keep };
-      } else if (mine) this.anim = null;
+      else if (mine) this.anim = this.now() < end + 500 ? { ...shot, played: this.anim.played } : null;
+      else if (this.now() < end + (seen && shot.uid !== this.me ? 10000 : 500)) {
+        // A friend's stroke reaches here a little after it began on their PC: it plays from when it
+        // arrives, after their cue pulls back and strikes, so whoever watches sees it whole. (A view
+        // that just opened, or my own stroke echoed late, only catches up with what still rolls.)
+        const s = seen && shot.uid !== this.me && strokeOf(shot.tracks?.[shot.cueId]);
+        this.anim = s ? { ...shot, played: 0, startMs: Math.max(shot.startMs, this.now()) + WINDUP, strike: s } : { ...shot, played: 0 };
+      }
     }
     // Notices for what just happened (once per session; not when the view is rebuilt).
     if (table.phase === 'playing' && table.turn !== prevTurn && (table.turnAt || 0) > this.now() - 5000 && this.once(`pturn:${table.matchId}:${st.shotSeq}:${table.turn}`)) {
@@ -101,24 +110,31 @@ export class PoolView {
       this.#queue(this.now() + 1500, w ? `${w} venceu!` : 'Empate', 'win', 'win');
     }
     if (!this.#myTurn()) { this.placed = null; this.place = null; }
-    // My turn starts: the camera faces the nearest other ball (a sensible first aim).
-    if (table.phase === 'playing' && table.turn === me && table.turn !== prevTurn) {
-      const id = cueOf(st, me), c = st.balls[id];
-      if (c) {
-        let best = null, bd = 1e9;
-        for (const [k, p] of Object.entries(st.balls)) if (p && Number(k) !== id) { const d = Math.hypot(p[0] - c[0], p[1] - c[1]); if (d < bd) { bd = d; best = p; } }
-        if (best) this.viewYaw = this.aimAngle = Math.atan2(best[0] - c[0], best[1] - c[1]);
-      }
-    }
+    // Each of my strokes starts facing the nearest ball I may hit (a sensible first aim).
+    const turnKey = `${table.matchId}:${st.shotSeq}:${table.turn}`;
+    if (table.phase === 'playing' && table.turn === me && turnKey !== this.faced) { this.faced = turnKey; this.#face(aimBall(st, me)); }
     this.dirty = true;
   }
   destroy() {
     cancelAnimationFrame(this.raf); this.ro.disconnect(); clearTimeout(this.bannerT); this.bannerEl.remove();
     window.removeEventListener('pointerup', this.onUp);
+    window.removeEventListener('keydown', this.onKey); window.removeEventListener('keyup', this.onKey); window.removeEventListener('blur', this.onBlur);
     this.scene.traverse((o) => { o.geometry?.dispose(); if (o.material) [].concat(o.material).forEach((m) => { m.map?.dispose(); m.dispose(); }); });
     this.renderer.dispose(); this.renderer.domElement.remove();
   }
 
+  // Turns the camera (and the aim) towards a ball, from where the ball I strike is.
+  #face(id) {
+    const st = this.#state(), c = st && this.#cuePos(), p = st?.balls[id];
+    if (!c || !p) return;
+    this.viewYaw = this.aimAngle = Math.atan2(p[0] - c[0], p[1] - c[1]); this.dirty = true;
+  }
+  #ballAt(e) {
+    const r = this.renderer.domElement.getBoundingClientRect();
+    this.ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), this.camera);
+    const hit = this.ray.intersectObjects([...this.balls.values()].filter((m) => m.visible), false)[0];
+    return hit ? hit.object.userData.id : null;
+  }
   #state() { const t = this.table; return t && (t.phase === 'playing' ? t.state : t.lastState); }
   #myTurn() { const t = this.table; return t?.phase === 'playing' && t.turn === this.me && !this.anim && this.now() >= (t.turnAt || 0) - 50; }
   #inHand() { const st = this.#state(); return this.#myTurn() && st.ballInHand && st.mode !== 'killer' && !this.placed; }
@@ -177,7 +193,7 @@ export class PoolView {
     let m = this.balls.get(id);
     if (!m) {
       m = new THREE.Mesh(new THREE.SphereGeometry(R, 32, 20), new THREE.MeshStandardMaterial({ map: ballTexture(id), roughness: 0.18, metalness: 0.05 }));
-      m.castShadow = true; m.userData.last = null;
+      m.castShadow = true; m.userData.last = null; m.userData.id = id;
       this.scene.add(m); this.balls.set(id, m);
     }
     return m;
@@ -211,33 +227,53 @@ export class PoolView {
   #bindInput() {
     const el = this.renderer.domElement;
     el.style.touchAction = 'none';
+    el.addEventListener('contextmenu', (e) => e.preventDefault());
     el.addEventListener('pointerdown', (e) => {
       if (!this.#myTurn()) return;
       e.stopPropagation(); el.setPointerCapture(e.pointerId);
+      if (e.button === 2) { if (!this.#inHand() && !this.aim) this.orbit = { x: e.clientX }; return; }
       if (this.#inHand()) { this.place = { ok: false }; this.#placeAt(e); return; }
       this.aim = { power: 0, angle: this.aimAngle ?? this.viewYaw, x: e.clientX, y: e.clientY };
       this.#aimAt(e);
     });
     el.addEventListener('pointermove', (e) => {
+      if (this.orbit) { this.#turn(-(e.clientX - this.orbit.x) * 0.005); this.orbit.x = e.clientX; return; }
       if (this.place) return this.#placeAt(e);
       if (this.aim) this.#aimAt(e);
     });
-    const release = () => {
+    const release = (e) => {
+      if (this.orbit) { this.orbit = null; return; }
       if (this.place) {
         const p = this.place; this.place = null;
-        if (p.ok) { this.placed = p.pos; this.ghost.visible = false; } // the white is down: now aim
+        if (p.ok) { this.placed = p.pos; this.ghost.visible = false; this.#face(aimBall(this.#state(), this.me, p.pos)); } // the white is down: now aim
         this.dirty = true; return;
       }
       if (!this.aim) return;
-      const { angle, power } = this.aim;
+      const { angle, power, moved } = this.aim;
       this.aim = null; this.dirty = true;
-      if (power >= 0.04 && this.#myTurn()) this.#shoot(angle, power); else this.cue.visible = !!this.#myTurn();
+      if (power >= 0.04 && this.#myTurn()) return this.#shoot(angle, power);
+      this.cue.visible = !!this.#myTurn();
+      // A click on a ball without dragging: face it.
+      const id = !moved && e?.clientX != null ? this.#ballAt(e) : null;
+      if (id != null && id !== cueOf(this.#state(), this.me)) this.#face(id);
     };
     el.addEventListener('pointerup', release);
-    this.onUp = () => release(); window.addEventListener('pointerup', this.onUp);
+    this.onUp = (e) => release(e); window.addEventListener('pointerup', this.onUp);
     el.addEventListener('click', (e) => e.stopPropagation());
-    el.addEventListener('wheel', (e) => { e.preventDefault(); if (this.aim) return; this.viewYaw += Math.max(-0.12, Math.min(0.12, e.deltaY * 0.0015)); this.aimAngle = this.viewYaw; this.dirty = true; }, { passive: false });
+    el.addEventListener('wheel', (e) => { e.preventDefault(); if (this.aim) return; this.#turn(Math.max(-0.12, Math.min(0.12, e.deltaY * 0.0015))); }, { passive: false });
+    // Arrow keys turn the camera while held (Shift = slowly, for the fine aim); never while typing.
+    this.onKey = (e) => {
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      if (e.type === 'keyup') { this.keys.delete(e.key); return; }
+      const tg = e.target;
+      if (tg?.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(tg?.tagName || '')) return;
+      if (!this.host.offsetParent || !this.#myTurn() || this.#inHand() || this.aim) return;
+      e.preventDefault(); this.keys.add(e.key); this.fine = e.shiftKey; this.dirty = true;
+    };
+    this.onBlur = () => this.keys.clear();
+    window.addEventListener('keydown', this.onKey); window.addEventListener('keyup', this.onKey); window.addEventListener('blur', this.onBlur);
   }
+  #turn(d) { this.viewYaw += d; this.aimAngle = this.viewYaw; this.dirty = true; }
   // Ball in hand: the white follows the pointer over the cloth; red where it can't go.
   #placeAt(e) {
     const p = this.#pointerOnTable(e);
@@ -256,6 +292,7 @@ export class PoolView {
     if (!p || !p0) return;
     const dx = p0.x - p.x, dz = p0.z - p.z;
     const px = Math.hypot(e.clientX - this.aim.x, e.clientY - this.aim.y);
+    if (px > 6) this.aim.moved = true;
     this.aim.power = Math.min(1, px / (this.host.clientHeight * 0.4));
     if (Math.hypot(dx, dz) > 0.002) this.aim.angle = Math.atan2(dx, dz);
     this.aimAngle = this.aim.angle;
@@ -268,7 +305,7 @@ export class PoolView {
     const balls = Object.fromEntries(Object.entries(st.balls).filter(([, p]) => p));
     balls[id] = pos;
     const r = simulatePool(balls, id, angle, power);
-    this.anim = { local: true, seq: st.shotSeq + 1, startMs: at, tracks: r.tracks, events: r.events, frames: r.frames, from: balls, pocketed: r.pocketed, played: 0, strike: { angle, power, at } };
+    this.anim = { local: true, uid: this.me, cueId: id, seq: st.shotSeq + 1, startMs: at, tracks: r.tracks, events: r.events, frames: r.frames, from: balls, pocketed: r.pocketed, played: 0, strike: { angle, power, at } };
     const cue = id === 0 && st.ballInHand ? pos : undefined;
     this.placed = null;
     Promise.resolve(this.onShot(angle, power, at, cue)).then((ok) => { if (ok === false && this.anim?.local && this.anim.startMs === at) { this.anim = null; this.dirty = true; } });
@@ -277,13 +314,18 @@ export class PoolView {
   #loop(ts) {
     this.raf = requestAnimationFrame((t) => this.#loop(t));
     if (!this.host.isConnected) { this.destroy(); this.onGone?.(this); return; }
+    const dt = Math.min(0.05, (ts - (this.lastTs || ts)) / 1000); this.lastTs = ts;
     if (document.hidden) return;
+    if (this.keys.size) {
+      if (!this.#myTurn() || this.aim) this.keys.clear();
+      else this.#turn(((this.keys.has('ArrowLeft') ? 1 : 0) - (this.keys.has('ArrowRight') ? 1 : 0)) * (this.fine ? 0.25 : 1.4) * dt);
+    }
     while (this.banners?.length && this.banners[0].at <= this.now()) {
       const b = this.banners.shift();
       if (this.now() - b.at > 3000) continue;
       this.#banner(b.text, b.kind); if (b.sound) sfx(b.sound, this.volume);
     }
-    const busy = !!this.anim || !!this.aim || !!this.place || this.camMoving || (this.banners?.length > 0);
+    const busy = !!this.anim || !!this.aim || !!this.place || this.camMoving || this.keys.size > 0 || (this.banners?.length > 0);
     if (!busy && !this.dirty) return;
     this.dirty = false;
     this.#frame();
@@ -325,27 +367,34 @@ export class PoolView {
     for (const [id, m] of this.balls) if (!seen.has(id)) { this.scene.remove(m); m.geometry.dispose(); m.material.map?.dispose(); m.material.dispose(); this.balls.delete(id); }
     // The cue: behind the ball you strike, pulled back by the power; forward at the strike.
     const mine = this.#myTurn() && !this.#inHand();
-    const cp = this.anim?.strike && f < 2 ? this.anim.from[cueOf(st, this.me)] : mine ? this.#cuePos() : null;
+    const cp = this.anim?.strike && f < 2 ? this.anim.from[this.anim.cueId] : mine ? this.#cuePos() : null;
     if (cp) {
       const ang = this.anim?.strike ? this.anim.strike.angle : this.aim ? this.aim.angle : this.aimAngle ?? this.viewYaw;
-      const pull = this.anim?.strike ? Math.max(0, 0.02 - (f / 2) * 0.03) : this.aim ? 0.03 + this.aim.power * 0.28 : 0.03;
+      let pull = this.aim ? 0.03 + this.aim.power * 0.28 : 0.03;
+      if (this.anim?.strike) {
+        // A friend's wind-up (f < 0): pulls back to their power, then strikes; then the follow-through.
+        const u = 1 + ((f / FPS) * 1000) / WINDUP, back = 0.28 * this.anim.strike.power;
+        pull = f >= 0 ? Math.max(0, 0.02 - (f / 2) * 0.03) : 0.03 + back * (u < 0.75 ? 1 - (1 - u / 0.75) ** 2 : 1 - (u - 0.75) / 0.25);
+      }
       this.cue.visible = true;
       this.cue.position.set(cp[0] - Math.sin(ang) * (R + pull), R + 0.012, cp[1] - Math.cos(ang) * (R + pull));
       this.cue.rotation.set(0, ang, 0); this.cue.rotateX(-0.08); // a little raised at the butt
-      this.guide.visible = !this.anim; const gl = 0.55;
+      this.guide.visible = !this.anim || f < 0; const gl = 0.55;
       this.guide.position.set(cp[0] + Math.sin(ang) * (R + gl / 2), 0.002, cp[1] + Math.cos(ang) * (R + gl / 2));
       this.guide.rotation.set(0, ang, 0); this.guide.scale.z = gl;
     } else { this.cue.visible = false; this.guide.visible = false; }
-    // Camera: over the table while balls roll or the white is in hand; else behind the struck ball.
+    // Camera: behind the ball I strike on my turn (and through my strike); over the whole table
+    // while balls roll, with the white in hand and while a friend plays.
     let want, look;
-    if (this.anim && f > 3 || this.#inHand() || this.place || t.phase !== 'playing') {
+    const striking = this.anim && this.anim.uid === this.me && f <= 3;
+    if (this.anim ? !striking : this.#inHand() || this.place || t.phase !== 'playing' || t.turn !== this.me) {
       // Over the whole table, a little tilted (straight down the view turns sideways), far enough
       // for the table's length to fit the tile's width.
       const hf = Math.tan((this.camera.fov * Math.PI) / 360) * this.camera.aspect, vf = Math.tan((this.camera.fov * Math.PI) / 360);
       const d = Math.max((L / 2 + 0.25) / hf, (W / 2 + 0.3) / vf) * 1.02;
       want = new THREE.Vector3(0, d * 0.93, -d * 0.36); look = new THREE.Vector3(0, 0, 0.04);
     } else {
-      const c = (t.turn === this.me ? this.#cuePos() : st.balls[cueOf(st, t.turn)]) || [0, 0];
+      const c = (striking ? this.anim.from[this.anim.cueId] : this.#cuePos()) || [0, 0];
       const ang = this.aim ? this.aim.angle : this.aimAngle ?? this.viewYaw;
       want = new THREE.Vector3(c[0] - Math.sin(ang) * 0.95, 0.42, c[1] - Math.cos(ang) * 0.95);
       look = new THREE.Vector3(c[0] + Math.sin(ang) * 0.6, 0, c[1] + Math.cos(ang) * 0.6);
