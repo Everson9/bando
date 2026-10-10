@@ -1,9 +1,11 @@
 // Pool in 3D (plan .specs/planos/sinuca.md): table, numbered balls that roll, a real cue that pulls
 // back and strikes, the ball in hand, and the shot played from the server's tracks (or, for the
 // shooter, from the same physics run locally the moment the mouse is let go).
-// Aim like the golf: drag anywhere and let go, the white goes opposite to the drag; how far = power.
+// Aim where the camera looks: drag down pulls the cue back (how far = power), sideways turns the aim
+// and the camera follows the cue (slower once pulling, Shift = finer still); let go to strike.
 // The camera sits behind the ball you strike and starts facing a ball you may hit; the mouse wheel,
-// the arrow keys (Shift = fine) or a right-button drag turn it, and a click on a ball faces that one.
+// the arrow keys (Shift = fine) or a right-button drag turn it, up/down raise and lower it, and a click
+// on a ball faces that one.
 // While the balls roll, with the ball in hand and whenever it's a friend's turn it looks over the
 // whole table; a friend's stroke shows their cue pulling back and striking before the balls move.
 import * as THREE from '../vendor/three.module.min.js';
@@ -68,7 +70,7 @@ export class PoolView {
     this.ghost = new THREE.Mesh(new THREE.SphereGeometry(R, 24, 16), new THREE.MeshBasicMaterial({ color: '#FF5C61', transparent: true, opacity: 0.6 }));
     this.ghost.visible = false; this.scene.add(this.ghost);
     this.table = null; this.me = null; this.anim = null; this.lastSeq = null; this.aim = null; this.place = null; this.placed = null;
-    this.seen = false; this.faced = null; this.orbit = null; this.keys = new Set(); this.fine = false; this.lastTs = 0;
+    this.seen = false; this.faced = null; this.orbit = null; this.keys = new Set(); this.fine = false; this.lastTs = 0; this.lift = 0.2;
     this.viewYaw = Math.PI / 2; this.camPos = new THREE.Vector3(-2.2, 1.2, 0); this.camLook = new THREE.Vector3();
     this.ray = new THREE.Raycaster();
     this.#bindInput();
@@ -233,7 +235,7 @@ export class PoolView {
       e.stopPropagation(); el.setPointerCapture(e.pointerId);
       if (e.button === 2) { if (!this.#inHand() && !this.aim) this.orbit = { x: e.clientX }; return; }
       if (this.#inHand()) { this.place = { ok: false }; this.#placeAt(e); return; }
-      this.aim = { power: 0, angle: this.aimAngle ?? this.viewYaw, x: e.clientX, y: e.clientY };
+      this.aim = { power: 0, angle: this.aimAngle ?? this.viewYaw, x: e.clientX, y: e.clientY, lx: e.clientX };
       this.#aimAt(e);
     });
     el.addEventListener('pointermove', (e) => {
@@ -261,9 +263,10 @@ export class PoolView {
     this.onUp = (e) => release(e); window.addEventListener('pointerup', this.onUp);
     el.addEventListener('click', (e) => e.stopPropagation());
     el.addEventListener('wheel', (e) => { e.preventDefault(); if (this.aim) return; this.#turn(Math.max(-0.12, Math.min(0.12, e.deltaY * 0.0015))); }, { passive: false });
-    // Arrow keys turn the camera while held (Shift = slowly, for the fine aim); never while typing.
+    // Arrow keys while held: left/right turn the camera (Shift = slowly, for the fine aim), up/down
+    // raise and lower it; never while typing.
     this.onKey = (e) => {
-      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      if (!/^Arrow(Left|Right|Up|Down)$/.test(e.key)) return;
       if (e.type === 'keyup') { this.keys.delete(e.key); return; }
       const tg = e.target;
       if (tg?.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(tg?.tagName || '')) return;
@@ -285,17 +288,14 @@ export class PoolView {
     this.ghost.material.color.set(ok ? '#FFFFFF' : '#FF5C61'); this.ghost.material.opacity = ok ? 0.85 : 0.6;
     this.dirty = true;
   }
+  // Sideways turns the aim (incremental: about 9 degrees per 100 px, a quarter of that once the cue is
+  // pulled back so the pull doesn't drag the aim off, Shift a quarter again); down = power.
   #aimAt(e) {
-    const c = this.#cuePos();
-    if (!c) return;
-    const p0 = this.#pointerOnTable({ clientX: this.aim.x, clientY: this.aim.y }), p = this.#pointerOnTable(e);
-    if (!p || !p0) return;
-    const dx = p0.x - p.x, dz = p0.z - p.z;
-    const px = Math.hypot(e.clientX - this.aim.x, e.clientY - this.aim.y);
-    if (px > 6) this.aim.moved = true;
-    this.aim.power = Math.min(1, px / (this.host.clientHeight * 0.4));
-    if (Math.hypot(dx, dz) > 0.002) this.aim.angle = Math.atan2(dx, dz);
-    this.aimAngle = this.aim.angle;
+    const a = this.aim, dy = e.clientY - a.y;
+    if (Math.hypot(e.clientX - a.x, dy) > 6) a.moved = true;
+    a.angle -= (e.clientX - a.lx) * (a.power > 0.08 ? 0.0004 : 0.0015) * (e.shiftKey ? 0.25 : 1); a.lx = e.clientX;
+    a.power = Math.min(1, Math.max(0, dy) / (this.host.clientHeight * 0.4));
+    this.viewYaw = this.aimAngle = a.angle;
     this.dirty = true;
   }
   #shoot(angle, power) {
@@ -318,7 +318,11 @@ export class PoolView {
     if (document.hidden) return;
     if (this.keys.size) {
       if (!this.#myTurn() || this.aim) this.keys.clear();
-      else this.#turn(((this.keys.has('ArrowLeft') ? 1 : 0) - (this.keys.has('ArrowRight') ? 1 : 0)) * (this.fine ? 0.25 : 1.4) * dt);
+      else {
+        const k = (a) => (this.keys.has(a) ? 1 : 0), turn = k('ArrowLeft') - k('ArrowRight'), up = k('ArrowUp') - k('ArrowDown');
+        if (turn) this.#turn(turn * (this.fine ? 0.25 : 1.4) * dt);
+        if (up) { this.lift = Math.max(0, Math.min(1, this.lift + up * 0.9 * dt)); this.dirty = true; }
+      }
     }
     while (this.banners?.length && this.banners[0].at <= this.now()) {
       const b = this.banners.shift();
@@ -396,10 +400,12 @@ export class PoolView {
     } else {
       const c = (striking ? this.anim.from[this.anim.cueId] : this.#cuePos()) || [0, 0];
       const ang = this.aim ? this.aim.angle : this.aimAngle ?? this.viewYaw;
-      want = new THREE.Vector3(c[0] - Math.sin(ang) * 0.95, 0.42, c[1] - Math.cos(ang) * 0.95);
+      const back = 0.75 + this.lift * 0.85, up = 0.18 + this.lift * 1.2; // lift 0.2 = the old 0.92 back, 0.42 up
+      want = new THREE.Vector3(c[0] - Math.sin(ang) * back, up, c[1] - Math.cos(ang) * back);
       look = new THREE.Vector3(c[0] + Math.sin(ang) * 0.6, 0, c[1] + Math.cos(ang) * 0.6);
     }
-    if (!this.aim) { const k = 0.12; this.camPos.lerp(want, k); this.camLook.lerp(look, k); this.camMoving = this.camPos.distanceToSquared(want) > 0.00002; }
+    // The camera follows the cue while aiming too (the aim no longer depends on where it looks from).
+    const k = this.aim ? 0.25 : 0.12; this.camPos.lerp(want, k); this.camLook.lerp(look, k); this.camMoving = this.camPos.distanceToSquared(want) > 0.00002;
     this.camera.position.copy(this.camPos); this.camera.lookAt(this.camLook);
     this.renderer.render(this.scene, this.camera);
   }
