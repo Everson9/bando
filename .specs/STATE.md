@@ -1,5 +1,7 @@
 # STATE
 
+## 10/10 — arte: Jesus e Ryan recortados (66 quadros cada, conferidos em mosaico). Completos: 7/14. Faltam 7: Marina, João Gomes, Peter, Chico, Caneta Azul, Jin-Woo, Nami. Prompt de continuação salvo em `.specs/arte/prompt-continuacao.md`.
+
 ## SESSÃO ENCERRADA 09/10 ~22h — próximo: continuar fase 2 da arte do jogo de luta
 - Amanhã: chat NOVO no Codex por leva (para a cada ~2 personagens), colar o prompt de continuação (lê `.specs/arte/prompts-animacao.md`, pula o que existe, ignora Bob). Depois de cada leva: `python scripts/arte-recortar.py <slug>` e conferir.
 - `assets/personagens/bob-esponja/` tem 4 folhas órfãs (Bob cortado): ignorar ou apagar.
