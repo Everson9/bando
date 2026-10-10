@@ -25,10 +25,12 @@ function refPequena(p) {
   return fs.existsSync(ref) ? ref : src;
 }
 
-function fundoMagenta(file) {
+// Share of border pixels matching the expected flat background: magenta, or near-black for light effects.
+function fundoCerto(file, preto) {
+  const test = preto ? '(lambda r, g, b: r < 28 and g < 28 and b < 28)' : '(lambda r, g, b: r > 200 and b > 200 and g < 80)';
   const code = 'import sys; from PIL import Image; im = Image.open(sys.argv[1]).convert("RGB"); w, h = im.size; ' +
     'pts = [(x, y) for x in range(0, w, 16) for y in (2, h - 3)] + [(x, y) for y in range(0, h, 16) for x in (2, w - 3)]; ' +
-    'ok = sum(1 for p in pts if (lambda r, g, b: r > 200 and b > 200 and g < 80)(*im.getpixel(p))); print(ok / len(pts))';
+    `ok = sum(1 for p in pts if ${test}(*im.getpixel(p))); print(ok / len(pts))`;
   const share = parseFloat(spawnSync('python', ['-I', '-c', code, file], { encoding: 'utf8' }).stdout);
   return isNaN(share) || share > 0.6;
 }
@@ -45,7 +47,7 @@ function gerar(it) {
     refs.length ? `As imagens anexadas são folhas-modelo de personagens: use como referência exata de rosto, roupa e cores.` : '',
     `Prompt para a imagem (em inglês, use como está):`,
     `"""`, it.prompt, `"""`,
-    it.kind !== 'bg' ? `O fundo tem que ser magenta chapado #FF00FF na imagem inteira (é recortado por script depois). Fundo escuro, degradê ou brilho estragam a imagem.` : '',
+    it.kind === 'bg' ? '' : it.fundo === 'preto' ? `O fundo tem que ser PRETO chapado #000000 na imagem inteira (o efeito entra por mistura aditiva no jogo). Degradê ou névoa colorida no fundo estragam a imagem.` : `O fundo tem que ser magenta chapado #FF00FF na imagem inteira (é recortado por script depois). Fundo escuro, degradê ou brilho estragam a imagem.`,
     `Faça UMA única chamada de geração. Depois, copie o arquivo gerado, como saiu, para: ${dest}`,
     `Não faça retoques, edições nem novas tentativas: a conferência é feita depois.`,
     `Se a geração for recusada ou falhar, escreva o motivo em ${erroFile(it)} e pare.`,
@@ -58,9 +60,9 @@ function gerar(it) {
   const r = spawnSync(process.execPath, [CODEX_JS, ...args], { input: prompt, encoding: 'utf8', timeout: 15 * 60 * 1000 });
   fs.writeFileSync(path.join(LOGS, it.id + '.log'), (r.stdout || '') + '\n--- stderr ---\n' + (r.stderr || ''));
   let ok = fs.existsSync(dest);
-  if (ok && it.kind !== 'bg' && !fundoMagenta(dest)) {
-    fs.renameSync(dest, path.join(LOGS, it.id + '.sem-magenta.png'));
-    console.log(`!! ${it.id} sem fundo magenta, descartada`);
+  if (ok && it.kind !== 'bg' && !fundoCerto(dest, it.fundo === 'preto')) {
+    fs.renameSync(dest, path.join(LOGS, it.id + '.fundo-errado.png'));
+    console.log(`!! ${it.id} fundo errado, descartada`);
     ok = false;
   }
   console.log(`<< ${it.id} ${ok ? 'OK' : 'SEM ARQUIVO'} (exit ${r.status})`);

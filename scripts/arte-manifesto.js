@@ -180,6 +180,18 @@ for (const it of items) {
   }
 }
 
+// Light effects (flashes, glows, energy) are drawn on pure black and composited additively in the game:
+// the generator refuses magenta behind glows anyway, and black-to-alpha is the standard VFX path.
+const LUZ = new Set(['fx-comum-impacto-forte', 'fx-comum-bloqueio', 'fx-comum-ko-explosao', 'fx-comum-super-ativacao',
+  'fx-comum-aura', 'fx-comum-fumaca-sumir', 'fx-comum-cura', 'fx-balestrin-aura-pre-treino', 'fx-cariani-explosao-quimica',
+  'fx-cariani-nuvem-veneno', 'fx-cariani-moleculas', 'fx-eddie-murphy-ondas-risada', 'fx-keanu-flash-disparo',
+  'fx-jesus-luz-divina', 'fx-jesus-projetil-luz', 'fx-ryan-gosling-rastro-escorpiao', 'fx-chico-science-onda-sonora',
+  'fx-nami-projetil-agua', 'fx-nami-espuma']);
+const BLACK = 'Pure solid black background (#000000) filling the whole canvas edge to edge, no gradient, no vignette, no colored haze in the background: the effect is composited additively in the game, so only the effect itself has color and light';
+for (const it of items) {
+  if (LUZ.has(it.id)) { it.fundo = 'preto'; it.prompt = it.prompt.replace(MAGENTA, BLACK).replace(/clear magenta space/g, 'clear black space'); }
+}
+
 const out = path.join(__dirname, 'arte-assets.json');
 fs.writeFileSync(out, JSON.stringify(items, null, 2));
 const by = {};
