@@ -20,13 +20,13 @@ OUT = Path(__file__).resolve().parent.parent / 'assets' / 'jogo-luta' / 'som' / 
 
 VOZES = {
     'masculino': ('pt-BR-AntonioNeural', '+0Hz'),
-    'masculino-grave': ('pt-BR-AntonioNeural', '-14Hz'),
+    'masculino-grave': ('pt-BR-AntonioNeural', '-28Hz'),
     'feminino': ('pt-BR-FranciscaNeural', '+0Hz'),
 }
 
 # type -> list of (text, rate, extra pitch). Short interjections only.
 TIPOS = {
-    'esforco':  [('Rá!', '+20%', 0), ('Hã!', '+20%', 0), ('Iá!', '+25%', 2), ('Hup!', '+20%', 0), ('Hmf!', '+10%', -2)],
+    'esforco':  [('Rá!', '+20%', 0), ('Hã!', '+20%', 0), ('Iá!', '+25%', 2), ('Hup!', '+20%', 0), ('Uff!', '+15%', -2)],
     'golpe-forte': [('Raaá!', '+10%', 0), ('Hiaaá!', '+5%', 2), ('Huáá!', '+10%', -2)],
     'poder':    [('Haaaaaaá!', '-10%', 0), ('Hiyaaaaá!', '-5%', 3), ('Raaaaaah!', '-10%', -2)],
     'dor':      [('Ai!', '+20%', 0), ('Ugh!', '+15%', -2), ('Uh!', '+20%', 0), ('Argh!', '+10%', -1), ('Ah!', '+25%', 2)],
@@ -46,11 +46,11 @@ def hz(base, extra):
 
 
 def process(src, dst):
-    # Trim silence on both ends, tighten dynamics, small room, normalize.
+    # Trim silence on both ends, tighten dynamics, small room, 15 ms fade at the end, normalize.
     af = ('silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.02,'
           'areverse,silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.05,areverse,'
           'acompressor=threshold=-20dB:ratio=4:attack=5:release=80:makeup=4,'
-          'aecho=0.8:0.6:40|70:0.18|0.10,afade=t=out:st=0:d=0.01:curve=tri,loudnorm=I=-14:TP=-1.5')
+          'aecho=0.8:0.6:40|70:0.18|0.10,areverse,afade=t=in:d=0.015,areverse,loudnorm=I=-14:TP=-1.5')
     subprocess.run(['ffmpeg', '-y', '-loglevel', 'error', '-i', str(src), '-af', af, '-ar', '44100', '-ac', '1',
                     '-c:a', 'libvorbis', '-q:a', '5', str(dst)], check=True)
 
