@@ -70,7 +70,11 @@ function createWindow() {
   });
   // BANDO_QUIET=1 (tests only, see test/smoke-app.mjs): open on the 2nd monitor without taking
   // focus, so a test run never pulls the owner out of a game.
+  // Safety net: ready-to-show can fail to fire (renderer stuck or crashed before the first paint, GPU
+  // trouble). Without it Bando stayed alive and invisible, holding the single-instance lock.
+  const showAnyway = setTimeout(() => { if (win && !win.isDestroyed() && !win.isVisible()) win.emit('ready-to-show'); }, 10000);
   win.once('ready-to-show', () => {
+    clearTimeout(showAnyway);
     updateBridge.end(); // closes the "Atualizando o Bando…" card the previous version left
     if (!process.env.BANDO_QUIET) return win.show();
     const other = screen.getAllDisplays().find((d) => d.id !== screen.getPrimaryDisplay().id);
@@ -134,7 +138,7 @@ app.whenReady().then(async () => {
     takePending: () => { const s = pendingSource; pendingSource = null; return s; },
   }));
 
-  if (canAutoUpdate) await updateBeforeStart();
+  if (canAutoUpdate && !lastInstallFailed) await updateBeforeStart();
   createWindow();
   if (process.platform === 'win32') makeTray();
   setupUpdater();
@@ -247,8 +251,24 @@ ipcMain.on('app:badge', (_, count) => {
 // so there the renderer shows a download link instead.
 // Test profiles (--perfil=N) never self-update: the installer would replace and restart the real install.
 const canAutoUpdate = app.isPackaged && process.platform === 'win32' && !profile;
+// Install attempts are written down before quitAndInstall. If this launch is still the version that
+// started one, the installer never replaced it (Smart App Control / antivirus blocked Bando-Setup.exe,
+// or it failed): the update-on-launch would quit the app again on every launch and Bando would never
+// open. So the launch update is skipped for a day and the app opens; the button stays for a manual try.
+const ATTEMPT = path.join(app.getPath('userData'), 'update-attempt.json');
+let lastInstallFailed = false;
+if (canAutoUpdate) {
+  try {
+    const a = JSON.parse(require('fs').readFileSync(ATTEMPT, 'utf8'));
+    if (a.from !== app.getVersion()) require('fs').unlinkSync(ATTEMPT); // the update took
+    else lastInstallFailed = Date.now() - a.at < 24 * 3600 * 1000;
+  } catch {}
+}
+function markInstall(target) {
+  try { require('fs').writeFileSync(ATTEMPT, JSON.stringify({ from: app.getVersion(), target, at: Date.now() })); } catch {}
+}
 let updater = null;
-let updateState = { status: canAutoUpdate ? 'idle' : 'manual' };
+let updateState = { status: canAutoUpdate ? 'idle' : 'manual', lastInstallFailed };
 function sendUpdate(patch) {
   updateState = { ...updateState, ...patch };
   win?.webContents.send('update:state', updateState);
@@ -298,7 +318,7 @@ function updateBeforeStart() {
     autoUpdater.on('error', finish);
     autoUpdater.on('update-available', (i) => { clearTimeout(fast); show(`Atualizando pra versão ${i.version}…`, 0); slow = setTimeout(finish, 180000); });
     autoUpdater.on('download-progress', (p) => show(`Atualizando… ${Math.round(p.percent)}%`, Math.round(p.percent)));
-    autoUpdater.on('update-downloaded', () => { show('Pronto! Abrindo…', 100); setTimeout(() => { updateBridge.start(); autoUpdater.quitAndInstall(true, true); }, 400); });
+    autoUpdater.on('update-downloaded', (i) => { show('Pronto! Abrindo…', 100); setTimeout(() => { markInstall(i.version); updateBridge.start(); autoUpdater.quitAndInstall(true, true); }, 400); });
     const fast = setTimeout(finish, 6000);
     autoUpdater.checkForUpdates().catch(finish);
   });
@@ -316,6 +336,7 @@ let installing = false;
 ipcMain.handle('update:install', () => {
   if (installing || updateState.status !== 'ready') return;
   installing = true;
+  markInstall(updateState.version);
   updateBridge.start();
   updater.quitAndInstall(true, true);
 });

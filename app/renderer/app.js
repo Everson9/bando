@@ -5048,7 +5048,8 @@ function updatePrompt(force) {
   const m = modal(`
     <div class="update-modal">
       <div class="modal-head"><h2>${force ? 'Atualize pra continuar' : 'Atualização pronta'}</h2>
-        <p>${force ? `Sua versão (${esc(window.bando.version)}) não conversa mais com a dos seus amigos. Atualize pra entrar nas calls sem bug.` : (mac ? `Saiu a versão ${esc(v)}. Baixe e instale por cima pra todo mundo ficar igual na call.` : `A versão ${esc(v)} já foi baixada. Atualiza agora pra todo mundo ficar igual na call: função nova entre duas pessoas pode bugar se uma estiver na versão antiga.`)}</p></div>
+        <p>${force ? `Sua versão (${esc(window.bando.version)}) não conversa mais com a dos seus amigos. Atualize pra entrar nas calls sem bug.` : (mac ? `Saiu a versão ${esc(v)}. Baixe e instale por cima pra todo mundo ficar igual na call.` : `A versão ${esc(v)} já foi baixada. Atualiza agora pra todo mundo ficar igual na call: função nova entre duas pessoas pode bugar se uma estiver na versão antiga.`)}</p>
+        ${update.lastInstallFailed && !mac ? `<p class="muted">Da última vez a atualização não instalou (o Windows ou o antivírus pode ter bloqueado). Se repetir, <a href="${esc(S.server)}/download/win" target="_blank">baixe a versão nova</a> e instale por cima.</p>` : ''}</div>
       <div class="modal-body">${!ready && !mac ? `<div class="row"><i class="spin"></i><span class="muted" data-uprog>Baixando atualização…</span></div>` : ''}</div>
       <div class="modal-foot">${force ? '' : '<button class="btn ghost" data-later>Depois</button>'}
         ${mac ? `<a class="btn primary" href="${esc(S.server)}/download/mac" target="_blank">Baixar versão nova</a>` : `<button class="btn primary" data-now ${ready ? '' : 'disabled'}>Atualizar agora (reinicia)</button>`}</div>

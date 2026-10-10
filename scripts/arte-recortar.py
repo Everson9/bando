@@ -36,7 +36,13 @@ def key_out(cell):
     labels, n = ndimage.label(alpha > 0.1)
     if n > 1:
         sizes = ndimage.sum(np.ones_like(alpha), labels, range(1, n + 1))
-        keep = np.isin(labels, 1 + np.nonzero(sizes >= sizes.max() * 0.03)[0])
+        # Blobs touching the cell border are slivers of the next frame (a shoe tip from the row above),
+        # so they need to be bigger (15% of the biggest) to stay.
+        edge = np.unique(np.concatenate([labels[0], labels[-1], labels[:, 0], labels[:, -1]]))
+        on_edge = np.isin(np.arange(1, n + 1), edge)
+        big = sizes == sizes.max()
+        ok = big | (sizes >= sizes.max() * np.where(on_edge, 0.15, 0.03))
+        keep = np.isin(labels, 1 + np.nonzero(ok)[0])
         alpha = alpha * keep
     return np.dstack([r - spill, g, b - spill, alpha * 255]).clip(0, 255).astype(np.uint8)
 
