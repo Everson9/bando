@@ -3797,6 +3797,7 @@ function renderLutaTile(body, tb) {
         now: () => Date.now() + game.offset,
         nameOf: (u) => user(u).name, volume: gameVolume,
         base: LS.get('lutaAssets', null) || `${S.server}/luta`,
+        onFocar: () => { game.hidden = null; S.focusKey = 'game'; mark('stage'); },
         onGone: (v) => { if (game.golf === v) { game.golf = null; game.golfHost = null; } },
       });
       if (game.table) game.golf.update(game.table, S.me.id);

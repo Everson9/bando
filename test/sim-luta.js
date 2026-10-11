@@ -87,7 +87,7 @@ async function main() {
   const shot = async (w, nome) => {
     if (!process.env.SHOTS) return;
     fs.mkdirSync(process.env.SHOTS, { recursive: true });
-    const url = await js(w, `const c = document.querySelector('.luta-host canvas'); const v = window.__bando.game.golf; if (v?.tela && (v.sess || v.esp)) v.tela.desenhar((v.sess || v.esp).s); return c ? c.toDataURL('image/png') : null`);
+    const url = await js(w, `const c = document.querySelector('.luta-host canvas'); const v = window.__bando.game.golf; if (v?.treino?.tela) v.treino.tela.desenhar(v.treino.s); else if (v?.tela && (v.sess || v.esp)) v.tela.desenhar((v.sess || v.esp).s); return c ? c.toDataURL('image/png') : null`);
     fs.writeFileSync(path.join(process.env.SHOTS, nome + '.png'), (await w.webContents.capturePage()).toPNG());
     if (url) fs.writeFileSync(path.join(process.env.SHOTS, nome + '-canvas.png'), Buffer.from(url.split(',')[1], 'base64'));
   };
@@ -103,6 +103,14 @@ async function main() {
   await js(ana, `document.querySelector('.modal [data-k="game"] [data-v="luta"]').click(); await new Promise((r) => setTimeout(r, 100)); document.querySelector('.modal [data-go]').click(); return 1`);
   let a = await poll(ana, (s) => s?.host);
   ok(a?.game === 'luta' && a.host, 'Ana abriu a mesa de luta pelo botão; a tela da luta aparece', JSON.stringify(a && { game: a.game, host: a.host }));
+  // While waiting, Ana trains against the CPU in the same tile (local, nothing to the server).
+  await clicar(ana, '[data-treinar]');
+  const treinou = await js(ana, `for (let k = 0; k < 60; k++) { const t = window.__bando.game.golf?.treino; if (t?.s && t.s[0] > 120) return t.s[0]; await new Promise((r) => setTimeout(r, 100)); } return 0`);
+  ok(treinou > 120, 'Ana treina contra o computador enquanto a mesa espera', String(treinou));
+  await shot(ana, 'luta-treino-mesa');
+  ana.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+  await wait(300);
+  ok(await js(ana, 'return !window.__bando.game.golf?.treino'), 'Esc sai do treino');
   await btn(beto, 'gsit');
   await btn(caio, 'gsit');
   a = await poll(ana, (s) => s?.seats.length === 2 && s.queue.length === 1);
