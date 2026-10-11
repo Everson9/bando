@@ -47,95 +47,162 @@ const def = (id, o) => { MOVES[id] = o; return id; };
 def(6, ESP({ nome: 'laco', arte: ['laco'], mana: 400, startup: 15, active: 8, recovery: 22, dmg: 76, hitstun: 0, derruba: true, caixa: [[60, -300, 330, 70]], hitstop: 8 }));
 def(7, ESP({ nome: 'pisada-piseiro', arte: ['pisada-piseiro'], mana: 380, startup: 18, active: 4, recovery: 24,
   proj: PRJ({ em: 18, vx: 850, w: 150, h: 70, y: 0, vida: 70, dmg: 64, nivel: 'baixo', arte: 'joao-gomes/onda-chao', k: 0.55, dy: -50, impacto: 'comum/poeira' }) }));
-def(8, SUPER({ nome: 'super-vaquejada', arte: ['super-vaquejada'], startup: 18, active: 36, recovery: 24, dmg: 70, hitstun: 22,
-  caixa: [[0, -380, 260, 380]], avanca: 1400, multi: 9, acessorio: { fx: 'joao-gomes/cavalo', k: 1.0, dx: -10, dy: -170, atras: true } }));
 // Chico Science
 def(9, ESP({ nome: 'alfaia', arte: ['alfaia'], mana: 380, startup: 15, active: 4, recovery: 18,
   proj: PRJ({ em: 15, vx: 1100, h: 160, vida: 80, dmg: 67, push: 800, arte: 'chico-science/onda-sonora', k: 0.6, dy: -230 }) }));
 def(10, ESP({ nome: 'caranguejo', arte: ['caranguejo'], startup: 20, active: 4, recovery: 24,
   proj: PRJ({ em: 20, vx: 440, w: 110, h: 80, y: 0, vida: 200, dmg: 60, nivel: 'baixo', hitstun: 22, blockstun: 14, push: 500, arte: 'chico-science/caranguejo', k: 0.38, dy: -55, impacto: 'chico-science/lama' }) }));
-def(11, SUPER({ nome: 'super-manguebeat', arte: ['super-manguebeat'], startup: 20, active: 40, recovery: 22, dmg: 65, hitstun: 20, invul: 26,
-  caixa: [[-80, -420, 620, 420]], multi: 12, acessorio: { fx: 'chico-science/onda-sonora', k: 1.25, dx: 260, dy: -230, luz: true } }));
 // Balestrin: close and heavy
 def(12, ESP({ nome: 'supino-humano', arte: ['supino-humano'], mana: 550, startup: 12, active: 4, recovery: 30, dmg: 125, derruba: true, agarrao: true, caixa: [[30, -380, 150, 380]], hitstop: 10 }));
 def(13, ESP({ nome: 'pre-treino', arte: ['pre-treino'], startup: 8, active: 30, recovery: 10, barra: 350, acessorio: { fx: 'balestrin/aura-pre-treino', k: 0.95, dx: 0, dy: -230, luz: true } }));
-def(14, SUPER({ nome: 'super-dia-de-perna', arte: ['super-dia-de-perna'], startup: 18, active: 42, recovery: 24, dmg: 62, hitstun: 22,
-  caixa: [[-160, -220, 560, 220]], multi: 10, acessorio: { fx: 'balestrin/rachadura', k: 0.9, dx: 120, dy: -70 } }));
 // Cariani: chemistry zoner
 def(15, ESP({ nome: 'formula-molecular', arte: ['formula-molecular'], mana: 300, startup: 12, active: 4, recovery: 18,
   proj: PRJ({ em: 12, vx: 1000, w: 90, h: 90, y: 200, vida: 90, dmg: 85, arte: 'cariani/ampola.webp', k: 0.22, dy: -45, impacto: 'cariani/explosao-quimica' }) }));
 def(16, ESP({ nome: 'aula-na-lousa', arte: ['aula-na-lousa'], startup: 16, active: 4, recovery: 18,
   proj: PRJ({ em: 16, vx: 0, x0: 170, w: 150, h: 320, y: 0, vida: 240, escudo: true, arte: 'cariani/lousa.webp', k: 0.44, dy: -120 }) }));
-def(17, SUPER({ nome: 'super-reacao-em-cadeia', arte: ['super-reacao-em-cadeia'], startup: 20, active: 40, recovery: 22, dmg: 60,
-  caixa: [[100, -400, 640, 400]], multi: 10, acessorio: { fx: 'cariani/explosao-quimica', k: 1.1, dx: 420, dy: -220, luz: true } }));
 // Bistecone: chaotic streamer
 def(18, ESP({ nome: 'chat-spam', arte: ['chat-spam'], mana: 380, startup: 12, active: 4, recovery: 18,
   proj: PRJ({ em: 12, vx: 1250, w: 100, h: 100, y: 180, vida: 70, dmg: 58, arte: 'bistecone/emotes', k: 0.32, dy: -50 }) }));
 def(19, ESP({ nome: 'donate-surpresa', arte: ['donate-surpresa'], startup: 18, active: 4, recovery: 22,
   proj: PRJ({ em: 18, vx: 0, x0: 320, w: 140, h: 160, y: 0, vida: 30, dmg: 105, derruba: true, arte: 'bistecone/caixa-donate.webp', k: 0.3, dy: -80 }) }));
-def(20, SUPER({ nome: 'super-raid', arte: ['super-raid'], startup: 20, active: 45, recovery: 22, dmg: 55,
-  caixa: [[60, -400, 720, 400]], multi: 9, acessorio: { fx: 'bistecone/raid', k: 1.15, dx: 400, dy: -200 } }));
 // Eddie Murphy: comic chaos
 def(21, ESP({ nome: 'risada', arte: ['risada'], mana: 380, startup: 14, active: 4, recovery: 22,
   proj: PRJ({ em: 14, vx: 700, w: 160, h: 200, vida: 90, dmg: 55, hitstun: 40, arte: 'eddie-murphy/ondas-risada', k: 0.6, dy: -230 }) }));
 def(22, ESP({ nome: 'troca-de-personagem', arte: ['troca-de-personagem'], mana: 500, startup: 12, active: 16, recovery: 20, dmg: 105, derruba: true,
   caixa: [[0, -300, 210, 300]], avanca: 1100 }));
-def(23, SUPER({ nome: 'super-burro', arte: ['super-burro'], startup: 20, active: 4, recovery: 30, invul: 22,
-  proj: PRJ({ em: 20, vx: 650, w: 220, h: 260, y: 0, vida: 140, dmg: 240, derruba: true, hitstop: 12, arte: 'eddie-murphy/burro', k: 0.7, dy: -150 }) }));
 // Keanu: technical and defensive
 def(24, ESP({ nome: 'lapis', arte: ['lapis'], mana: 280, startup: 10, active: 4, recovery: 16,
   proj: PRJ({ em: 10, vx: 1550, w: 90, h: 34, y: 220, vida: 60, dmg: 64, arte: 'keanu/lapis.webp', k: 0.24, dy: -15 }) }));
 def(25, ESP({ nome: 'bullet-time', arte: ['bullet-time'], startup: 4, active: 24, recovery: 16, dmg: 120, derruba: true, contra: true }));
-def(26, SUPER({ nome: 'super-john-wick', arte: ['super-john-wick'], startup: 16, active: 50, recovery: 22, dmg: 40, hitstun: 20,
-  caixa: [[0, -380, 250, 380]], avanca: 900, multi: 6, acessorio: { fx: 'keanu/flash-disparo', k: 0.6, dx: 200, dy: -270, luz: true } }));
 // Jesus: support and counters
 def(27, ESP({ nome: 'multiplicacao', arte: ['multiplicacao'], mana: 280, startup: 16, active: 4, recovery: 20, cura: 80,
   proj: PRJ({ em: 16, vx: 850, vida: 90, dmg: 66, arte: 'jesus/paes-e-peixes', k: 0.34, dy: -60 }) }));
 def(28, ESP({ nome: 'andar-sobre-aguas', arte: ['andar-sobre-aguas'], mana: 300, startup: 6, active: 26, recovery: 10, avanca: 1000, invul: 14,
   acessorio: { fx: 'jesus/agua', k: 0.8, dx: 0, dy: -30, atras: true, luz: true } }));
-def(29, SUPER({ nome: 'super-outra-face', arte: ['super-outra-face'], startup: 6, active: 60, recovery: 14, dmg: 300, derruba: true, contra: true, invul: 0,
-  acessorio: { fx: 'jesus/luz-divina', k: 1.1, dx: 0, dy: -260, luz: true } }));
 // Ryan Gosling: cold and economical
 def(30, ESP({ nome: 'palito', arte: ['palito'], mana: 340, startup: 9, active: 4, recovery: 14,
   proj: PRJ({ em: 9, vx: 1650, w: 80, h: 26, y: 230, vida: 55, dmg: 40, arte: 'ryan-gosling/palito.webp', k: 0.24, dy: -12 }) }));
 def(31, ESP({ nome: 'escorpiao', arte: ['escorpiao'], mana: 500, startup: 10, active: 14, recovery: 24, dmg: 82, derruba: true,
   caixa: [[0, -360, 220, 360]], avanca: 1500, acessorio: { fx: 'ryan-gosling/rastro-escorpiao', k: 0.8, dx: -160, dy: -200, atras: true, luz: true } }));
-def(32, SUPER({ nome: 'super-literally-me', arte: ['super-literally-me'], startup: 18, active: 48, recovery: 22, dmg: 45,
-  caixa: [[0, -380, 250, 380]], avanca: 700, multi: 7, fundo: 'fx/ryan-gosling/ambiente-neon.webp' }));
 // Marina Silva: zoner and arena control
 def(33, ESP({ nome: 'cipo', arte: ['cipo'], mana: 400, startup: 14, active: 8, recovery: 22, dmg: 100, derruba: true, agarrao: true, caixa: [[60, -300, 360, 80]],
   acessorio: { fx: 'marina-silva/cipo', k: 0.7, dx: 240, dy: -260 } }));
 def(34, ESP({ nome: 'floresta-em-pe', arte: ['floresta-em-pe'], mana: 380, startup: 18, active: 4, recovery: 22,
   proj: PRJ({ em: 18, vx: 0, x0: 330, w: 160, h: 380, y: 0, vida: 36, dmg: 85, derruba: true, arte: 'marina-silva/arvore', k: 0.8, dy: -200 }) }));
-def(35, SUPER({ nome: 'super-demarcacao', arte: ['super-demarcacao'], startup: 20, active: 48, recovery: 22, dmg: 60,
-  caixa: [[-100, -420, 820, 420]], multi: 12, fundo: 'fx/marina-silva/floresta-demarcacao.webp', acessorio: { fx: 'marina-silva/arara', k: 0.6, dx: 300, dy: -380 } }));
 // Peter Griffin: comic tank
 def(36, ESP({ nome: 'joelho-ralado', arte: ['joelho-ralado'], startup: 6, active: 30, recovery: 18, dmg: 100, derruba: true, contra: true }));
 def(37, ESP({ nome: 'barrigada', arte: ['barrigada'], mana: 500, startup: 12, active: 20, recovery: 24, dmg: 95, derruba: true, nivel: 'baixo',
   caixa: [[0, -260, 250, 260]], avanca: 1200 }));
-def(38, SUPER({ nome: 'super-galinha', arte: ['super-galinha'], startup: 18, active: 48, recovery: 24, dmg: 55,
-  caixa: [[60, -420, 320, 420]], multi: 8, acessorio: { fx: 'peter-griffin/galinha', k: 0.9, dx: 240, dy: -220 } }));
 // Caneta Azul: repetitive on purpose
 def(39, ESP({ nome: 'caneta-azul', arte: ['caneta-azul'], mana: 300, startup: 10, active: 4, recovery: 16,
   proj: PRJ({ em: 10, vx: 1300, w: 100, h: 30, y: 220, vida: 70, dmg: 50, arte: 'caneta-azul/caneta.webp', k: 0.26, dy: -12 }) }));
 def(40, ESP({ nome: 'azul-caneta', arte: ['azul-caneta'], startup: 14, active: 4, recovery: 18,
   proj: PRJ({ em: 14, vx: 900, w: 180, h: 120, y: 170, vida: 80, dmg: 60, arte: 'caneta-azul/palavras', k: 0.42, dy: -60 }) }));
-def(41, SUPER({ nome: 'super-hit-viral', arte: ['super-hit-viral'], startup: 20, active: 50, recovery: 22, dmg: 55,
-  caixa: [[-60, -420, 720, 420]], multi: 10, acessorio: { fx: 'caneta-azul/notas', k: 1.0, dx: 300, dy: -250 } }));
 // Sung Jin-Woo: fast technical summoner
 def(42, ESP({ nome: 'adaga-kamish', arte: ['adaga-kamish'], mana: 380, startup: 8, active: 12, recovery: 20, dmg: 94, invul: 8,
   caixa: [[0, -360, 230, 360]], avanca: 1700, acessorio: { fx: 'jin-woo/corte-sombra', k: 0.6, dx: 160, dy: -200 } }));
 def(43, ESP({ nome: 'autoridade-soberano', arte: ['autoridade-soberano'], mana: 400, startup: 14, active: 10, recovery: 22, dmg: 118, derruba: true, agarrao: true,
   caixa: [[80, -380, 430, 380]], acessorio: { fx: 'jin-woo/aura-roxa', k: 0.8, dx: 320, dy: -200 } }));
-def(44, SUPER({ nome: 'super-arise', arte: ['super-arise'], startup: 22, active: 4, recovery: 28, invul: 26,
-  proj: PRJ({ em: 22, vx: 900, w: 200, h: 360, y: 0, vida: 120, dmg: 240, derruba: true, hitstop: 12, arte: 'jin-woo/cavaleiro-sombra', k: 0.8, dy: -190 }) }));
 // Nami: water zoner
 def(45, ESP({ nome: 'prisao-aquatica', arte: ['prisao-aquatica'], mana: 370, startup: 14, active: 4, recovery: 22,
   proj: PRJ({ em: 14, vx: 800, w: 140, h: 140, vida: 90, dmg: 55, hitstun: 34, arte: 'nami/bolha', k: 0.45, dy: -70, impacto: 'nami/espuma' }) }));
 def(46, ESP({ nome: 'fluxo-refluxo', arte: ['fluxo-refluxo'], mana: 330, startup: 12, active: 4, recovery: 18, cura: 50,
   proj: PRJ({ em: 12, vx: 1200, w: 110, h: 100, y: 190, vida: 70, dmg: 50, arte: 'nami/projetil-agua', k: 0.42, dy: -55, impacto: 'nami/espuma' }) }));
-def(47, SUPER({ nome: 'super-maremoto', arte: ['super-maremoto'], startup: 22, active: 4, recovery: 28, invul: 24,
-  proj: PRJ({ em: 22, vx: 900, w: 300, h: 420, y: 0, vida: 130, dmg: 230, derruba: true, hitstop: 12, arte: 'nami/maremoto', k: 1.0, dy: -230, impacto: 'nami/espuma' }) }));
+
+// ---- cinematic supers (owner, 11/10: "the I+U supers are too simple: they have to be built, funny, about each
+// character"). A short catch (melee box or projectile); a clean hit freezes the fight into a scene:
+//   cine.dur ticks · dist (victim in front, px) · golpes [[tick, damage]] (~280 in all) · reacao [[tick, frame of
+//   the victim's dano-super sheet: 0 scared, 1 tied, 2 dizzy, 3 burnt, 4 flat, 5 flying]] · quadros (optional
+//   [[tick, attacker frame 0-11]], default spread over dur). Everything in `cena` is drawing and sound only:
+//   falas [[tick, caption]], janela [[tick, system window text]], objetos [{ fx, de, ate, alvo a|v|entre|tela,
+//   dx, dy, k, anim fixo|cai|entra|atravessa|arco, luz, atras, uma }], vitima [[tick, modo normal|acima|balanca|
+//   gira|voa|sobe|afunda|escondido|arremesso]], esconderAtacante [[tick, 0|1]], tinta [[tick, color, alpha]],
+//   sons [[tick, sfx | 'voz:<take>']], fundo (stage art replaced during the scene).
+const CINE = (o) => SUPER(Object.assign({ quadros: false, startup: 14, active: 14, recovery: 26, dmg: 30, hitstop: 8 }, o));
+const PEGA = { caixa: [[0, -380, 300, 380]], avanca: 1000 };
+def(8, CINE({ nome: 'valeu-o-boi', arte: ['super2-a', 0, 3, 3], velha: 'super-vaquejada', startup: 16, active: 8, caixa: [[60, -300, 440, 90]],
+  cine: { dur: 200, dist: 300, golpes: [[70, 40], [95, 40], [120, 50], [150, 110], [175, 40]], reacao: [[0, 1], [125, 5], [152, 4]],
+    cena: { falas: [[10, 'ÔÔÔÔÔÔ!'], [150, 'VALEU O BOI!']], vitima: [[0, 'normal'], [60, 'balanca'], [125, 'gira'], [150, 'normal']],
+      objetos: [{ fx: 'joao-gomes/laco', de: 0, ate: 150, alvo: 'v', dy: -170, k: 0.6 }, { fx: 'joao-gomes/s2-placa.webp', de: 158, ate: 200, alvo: 'v', dx: 70, dy: -230, k: 0.4, anim: 'cai' }],
+      sons: [[10, 'voz:poder'], [150, 'queda-chao'], [158, 'torcida']] } } }));
+def(11, CINE({ nome: 'da-lama-ao-caos', arte: ['super2-a', 0, 3, 3], velha: 'super-manguebeat', ...PEGA, avanca: 900,
+  cine: { dur: 200, golpes: [[75, 40], [90, 40], [105, 40], [125, 80], [170, 80]], reacao: [[0, 0], [70, 2], [125, 0], [160, 2]],
+    cena: { falas: [[40, 'MANGUEBEAT!'], [150, 'DA LAMA AO CAOS!']], vitima: [[0, 'normal'], [125, 'afunda']],
+      objetos: [{ fx: 'chico-science/s2-antena.webp', de: 15, ate: 200, alvo: 'a', dx: 130, dy: -130, k: 0.42, anim: 'cai', atras: true },
+        { fx: 'chico-science/onda-sonora', de: 45, ate: 120, alvo: 'entre', dy: -230, k: 0.8, luz: true },
+        { fx: 'chico-science/s2-caranguejo', de: 70, ate: 150, alvo: 'v', dx: -90, dy: -40, k: 0.26, anim: 'entra' }, { fx: 'chico-science/s2-caranguejo', de: 80, ate: 150, alvo: 'v', dx: 90, dy: -40, k: 0.26, anim: 'entra' },
+        { fx: 'chico-science/lama', de: 122, ate: 160, alvo: 'v', dy: -60, k: 0.8, uma: true }, { fx: 'chico-science/s2-caranguejo', de: 150, ate: 200, alvo: 'v', dy: -330, k: 0.22 }],
+      tinta: [[125, '#5a3b1e', 0.4]], sons: [[15, 'aterrissar'], [125, 'queda-chao']] } } }));
+def(14, CINE({ nome: 'ta-impossivel', arte: ['super2-a', 2, 2, 2], velha: 'super-dia-de-perna', startup: 12, active: 6, agarrao: true, caixa: [[30, -380, 180, 380]],
+  cine: { dur: 210, dist: 120, golpes: [[70, 35], [105, 35], [140, 45], [182, 165]], reacao: [[0, 0], [35, 5], [185, 4]],
+    cena: { falas: [[8, 'TÁ IMPOSSÍVEL!'], [70, '1!'], [105, '2!'], [140, '3!!!']], vitima: [[0, 'normal'], [35, 'acima'], [160, 'arremesso'], [185, 'normal']],
+      sons: [[8, 'voz:poder'], [70, 'soco-forte'], [105, 'soco-forte'], [140, 'soco-forte'], [182, 'queda-chao']] } } }));
+def(17, CINE({ nome: 'eu-quero-eu-posso', arte: ['super2-a', 0, 2, 2], velha: 'super-reacao-em-cadeia', ...PEGA, avanca: 800,
+  cine: { dur: 220, golpes: [[90, 30], [110, 30], [130, 30], [150, 30], [178, 160]], reacao: [[0, 0], [60, 2], [176, 3]],
+    cena: { falas: [[48, 'EU QUERO, EU POSSO!'], [105, 'PREENCHIMENTO!'], [200, 'CRAZY, CARA!']],
+      objetos: [{ fx: 'cariani/s2-carrinho.webp', de: 50, ate: 176, alvo: 'entre', dy: -110, k: 0.4, anim: 'entra' }, { fx: 'cariani/s2-nuvem-rosa', de: 174, ate: 210, alvo: 'v', dy: -220, k: 1.1, uma: true }],
+      tinta: [[95, '#7ddc6a', 0.3], [176, '#ff6fb5', 0.5]], sons: [[176, 'explosao']] } } }));
+def(20, CINE({ nome: 'tome-bistecone', arte: ['super2-a', 2, 4, 4], velha: 'super-raid', ...PEGA,
+  cine: { dur: 190, golpes: [[75, 70], [95, 70], [115, 140]], reacao: [[0, 0], [75, 2], [115, 5], [150, 3]],
+    cena: { falas: [[4, 'UM IDIOTA!'], [70, 'TOME, BISTECONE!']], vitima: [[0, 'normal'], [115, 'voa'], [150, 'normal']],
+      objetos: [{ fx: 'comum/fumaca-sumir', de: 150, ate: 175, alvo: 'v', dy: -260, k: 0.7, uma: true }],
+      tinta: [[150, '#6b3a1a', 0.35]], sons: [[4, 'voz:poder'], [140, 'torcida']] } } }));
+def(23, CINE({ nome: 'risada-fatal', arte: ['super2-a', 1, 2, 2], velha: 'super-burro', startup: 18, active: 4, recovery: 30,
+  proj: PRJ({ em: 18, vx: 900, w: 180, h: 220, vida: 90, dmg: 30, arte: 'eddie-murphy/ondas-risada', k: 0.65, dy: -230 }),
+  cine: { dur: 200, golpes: [[25, 30], [40, 30], [55, 30], [105, 190]], reacao: [[0, 0], [105, 5], [140, 3]],
+    cena: { falas: [[5, 'HÁ!'], [25, 'HÁ HÁ HÁ!'], [150, 'DO I LOOK LIKE I CARE?']], vitima: [[0, 'normal'], [105, 'voa'], [140, 'normal']],
+      objetos: [{ fx: 'eddie-murphy/ondas-risada', de: 15, ate: 60, alvo: 'entre', dy: -230, k: 0.7, luz: true }, { fx: 'eddie-murphy/s2-banana.webp', de: 62, ate: 104, alvo: 'v', dy: -150, k: 0.25, anim: 'arco' },
+        { fx: 'comum/ko-explosao', de: 104, ate: 125, alvo: 'v', dy: -200, k: 0.9, luz: true, uma: true }],
+      tinta: [[140, '#2b2b2b', 0.35]], sons: [[105, 'explosao']] } } }));
+def(26, CINE({ nome: 'tirar-o-folego', arte: ['super2-a', 0, 1, 1], velha: 'super-john-wick', startup: 10, caixa: [[0, -380, 260, 380]], avanca: 1300,
+  cine: { dur: 210, golpes: [[60, 25], [68, 25], [76, 25], [84, 25], [92, 25], [100, 155]], reacao: [[0, 1], [60, 2], [150, 4]],
+    cena: { falas: [[5, 'VOCÊ É DE TIRAR O FÔLEGO!'], [150, '...']], vitima: [[0, 'normal']],
+      objetos: [{ fx: 'keanu/s2-codigo', de: 28, ate: 72, alvo: 'tela', k: 1, luz: true }, { fx: 'keanu/s2-banco.webp', de: 104, ate: 200, alvo: 'a', dy: -60, k: 0.42, atras: true }],
+      tinta: [[5, '#ff8fc7', 0.35], [60, '#ff8fc7', 0]], sons: [[100, 'soco-forte']] } } }));
+def(29, CINE({ nome: 'multiplicacao-dos-paes', arte: ['super2-a', 1, 1, 1], velha: 'super-outra-face', ...PEGA, cura: 50,
+  cine: { dur: 210, golpes: [[100, 60], [120, 60], [140, 60], [160, 100]], reacao: [[0, 0], [100, 4]],
+    cena: { falas: [[5, 'PAZ!'], [80, 'MULTIPLICAI-VOS!'], [185, 'LEVANTA, IRMÃO.']], vitima: [[0, 'normal'], [20, 'afunda'], [78, 'normal']],
+      objetos: [{ fx: 'jesus/luz-divina', de: 0, ate: 30, alvo: 'a', dy: -260, k: 1.0, luz: true }, { fx: 'jesus/agua', de: 15, ate: 80, alvo: 'v', dy: -20, k: 1.3 },
+        { fx: 'jesus/s2-paes', de: 75, ate: 200, alvo: 'v', dy: -280, k: 0.9 }],
+      sons: [[100, 'aterrissar'], [160, 'queda-chao']] } } }));
+def(32, CINE({ nome: 'i-drive', arte: ['super2-a', 0, 2, 2], velha: 'super-literally-me', startup: 14, active: 4, recovery: 30,
+  proj: PRJ({ em: 14, vx: 1700, x0: 60, w: 300, h: 160, y: 0, vida: 70, dmg: 30, arte: 'ryan-gosling/s2-carro.webp', k: 0.5, dy: -90 }),
+  cine: { dur: 220, golpes: [[3, 120], [130, 50], [150, 50], [170, 60]], reacao: [[0, 5], [40, 2], [180, 4]],
+    cena: { falas: [[60, 'I DRIVE.'], [115, "I'M JUST KEN!"], [200, 'literally me']], vitima: [[0, 'voa'], [40, 'normal']], fundo: 'fx/ryan-gosling/ambiente-neon.webp',
+      objetos: [{ fx: 'ryan-gosling/s2-carro.webp', de: 0, ate: 30, alvo: 'v', dy: -90, k: 0.5, anim: 'atravessa' }, { fx: 'comum/impacto-forte', de: 128, ate: 175, alvo: 'v', dy: -260, k: 0.5, luz: true }],
+      sons: [[3, 'explosao'], [115, 'super-ativacao'], [130, 'soco-forte'], [150, 'soco-forte'], [170, 'soco-forte']] } } }));
+def(35, CINE({ nome: 'regularidades-cosmicas', arte: ['super2-a', 0, 4, 4], velha: 'super-demarcacao', startup: 16, active: 8, caixa: [[60, -300, 400, 90]],
+  cine: { dur: 220, dist: 280, golpes: [[95, 50], [115, 50], [135, 50], [155, 130]], reacao: [[0, 0], [90, 1], [152, 4]],
+    cena: { falas: [[40, 'REGULARIDADES CÓSMICAS!'], [160, 'ÁREA PROTEGIDA!']], vitima: [[0, 'normal']],
+      objetos: [{ fx: 'marina-silva/s2-cosmos', de: 30, ate: 95, alvo: 'tela', k: 1.2, luz: true }, { fx: 'marina-silva/arvore', de: 60, ate: 220, alvo: 'v', dx: -40, dy: -200, k: 0.9, atras: true, uma: true },
+        { fx: 'marina-silva/cipo', de: 90, ate: 155, alvo: 'v', dy: -200, k: 0.6 }, { fx: 'marina-silva/arara', de: 115, ate: 170, alvo: 'v', dy: -400, k: 0.45 },
+        { fx: 'marina-silva/s2-placa.webp', de: 152, ate: 220, alvo: 'v', dx: 60, dy: -200, k: 0.4, anim: 'cai' }],
+      tinta: [[152, '#3aa655', 0.3]], sons: [[60, 'carregar-energia'], [155, 'queda-chao']] } } }));
+def(38, CINE({ nome: 'bird-is-the-word', arte: ['super2-a', 0, 5, 5], velha: 'super-galinha', ...PEGA, avanca: 1200,
+  cine: { dur: 220, golpes: [[85, 50], [100, 50], [115, 50], [130, 130]], reacao: [[0, 0], [130, 4]],
+    cena: { falas: [[5, 'BIRD IS THE WORD!'], [140, 'SSSSS... AAAHHH!'], [195, 'HEHEHEHE']], vitima: [[0, 'normal'], [72, 'escondido'], [130, 'normal']], esconderAtacante: [[78, 1], [126, 0]],
+      objetos: [{ fx: 'peter-griffin/galinha', de: 45, ate: 72, alvo: 'v', dx: 160, dy: -220, k: 0.9, anim: 'entra' }, { fx: 'peter-griffin/s2-nuvem-briga', de: 72, ate: 130, alvo: 'entre', dy: -220, k: 1.2 },
+        { fx: 'peter-griffin/galinha', de: 130, ate: 220, alvo: 'v', dy: -160, k: 0.7 }],
+      sons: [[85, 'soco-forte'], [100, 'chute-forte'], [115, 'soco-forte'], [130, 'queda-chao']] } } }));
+def(41, CINE({ nome: 'caneta-azul-azul-caneta', arte: ['super2-a', 0, 3, 3], velha: 'super-hit-viral', ...PEGA, avanca: 900,
+  cine: { dur: 210, golpes: [[55, 30], [65, 30], [75, 30], [85, 30], [105, 160]], reacao: [[0, 0], [50, 2], [105, 3]],
+    cena: { falas: [[5, 'CANETA AZUUUL!'], [40, 'AZUL CANETAAA!'], [150, 'CADÊ MINHA CANETA?']], vitima: [[0, 'normal']],
+      objetos: [{ fx: 'caneta-azul/notas', de: 0, ate: 40, alvo: 'a', dy: -320, k: 0.7 }, { fx: 'caneta-azul/s2-tinta', de: 104, ate: 135, alvo: 'v', dy: -230, k: 1.0, uma: true }],
+      tinta: [[55, '#2453ff', 0.25], [105, '#2453ff', 0.6]], sons: [[5, 'voz:poder'], [105, 'explosao']] } } }));
+def(44, CINE({ nome: 'levanta', arte: ['super2-a', 1, 1, 1], velha: 'super-arise', startup: 22, active: 4, recovery: 28,
+  proj: PRJ({ em: 22, vx: 900, w: 200, h: 360, y: 0, vida: 120, dmg: 30, arte: 'jin-woo/cavaleiro-sombra', k: 0.8, dy: -190 }),
+  cine: { dur: 210, golpes: [[60, 30], [75, 30], [90, 30], [105, 30], [128, 160]], reacao: [[0, 0], [40, 1], [125, 5], [160, 4]],
+    cena: { falas: [[20, 'LEVANTA!']], janela: [[5, 'SISTEMA · LEVEL UP!'], [170, 'SISTEMA · Inimigo derrotado. +1000 XP']], vitima: [[0, 'normal'], [125, 'voa'], [160, 'normal']],
+      objetos: [{ fx: 'jin-woo/portal-sombra', de: 20, ate: 60, alvo: 'v', dy: -30, k: 0.9 }, { fx: 'jin-woo/cavaleiro-sombra', de: 40, ate: 120, alvo: 'v', dx: -170, dy: -190, k: 0.7 },
+        { fx: 'jin-woo/inseto-sombra', de: 45, ate: 120, alvo: 'v', dx: 170, dy: -190, k: 0.7 }, { fx: 'jin-woo/corte-sombra', de: 124, ate: 150, alvo: 'v', dy: -220, k: 0.9, luz: true, uma: true }],
+      sons: [[20, 'teleporte'], [128, 'whoosh-forte']] } } }));
+def(47, CINE({ nome: 'maremoto', arte: ['super2-a', 1, 3, 3], velha: 'super-maremoto', startup: 22, active: 4, recovery: 28,
+  proj: PRJ({ em: 22, vx: 900, w: 300, h: 420, y: 0, vida: 130, dmg: 30, arte: 'nami/maremoto', k: 1.0, dy: -230 }),
+  cine: { dur: 220, golpes: [[5, 120], [110, 20], [125, 20], [140, 20], [172, 100]], reacao: [[0, 5], [50, 2], [172, 4]],
+    cena: { falas: [[0, 'MAREMOTO!'], [60, 'ATORDOADO!'], [110, 'BERRIES!'], [190, '+300% DE JUROS']], vitima: [[0, 'sobe'], [50, 'normal']],
+      objetos: [{ fx: 'nami/maremoto', de: 0, ate: 40, alvo: 'v', dy: -230, k: 1.0, anim: 'atravessa' }, { fx: 'nami/espuma', de: 48, ate: 70, alvo: 'v', dy: -40, k: 0.8, uma: true },
+        { fx: 'comum/tontura', de: 50, ate: 170, alvo: 'v', dy: -430, k: 0.5 }, { fx: 'nami/s2-moedas', de: 108, ate: 170, alvo: 'v', dy: -260, k: 0.8 }],
+      sons: [[0, 'explosao'], [50, 'queda-chao'], [172, 'soco-forte']] } } }));
 
 // Which special each button does: esp1 = Especial, esp2 = forward + Especial, super = Especial + heavy punch
 // with a full meter. Fighters without an entry have no specials.

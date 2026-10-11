@@ -168,6 +168,23 @@ fx('nami', 'projetil-agua', 'sheet', 'a bouncing water bolt: a swirling blue wat
 fx('nami', 'maremoto', 'sheet', 'a giant tidal wave crashing to the right: a towering curling blue wave with white foam, building up then crashing');
 fx('nami', 'espuma', 'sheet', 'a water impact splash: white foam and blue droplets bursting out and falling');
 
+// cinematic supers (owner, 11/10): the props and effects of each scene
+fx('joao-gomes', 's2-placa', 'prop', 'a rustic wooden sign on a post with chunky painted letters reading exactly "VALEU O BOI!", a little crooked, cartoon');
+fx('chico-science', 's2-antena', 'prop', 'a satellite dish antenna on a pole stuck in a lump of dark mangrove mud, slightly rusty, with a few colorful ribbons tied to it');
+fx('chico-science', 's2-caranguejo', 'sheet', 'a funny mangrove crab wearing round dark sunglasses, dancing and snapping its claws to a beat, loop');
+fx('cariani', 's2-carrinho', 'prop', 'a beauty salon cart on wheels loaded with nail polish bottles, a hair dryer, curlers and bubbling pink and green chemistry flasks');
+fx('cariani', 's2-nuvem-rosa', 'sheet', 'a cartoon explosion of pink cosmetic smoke with sparkles, little hearts and flying curlers, growing then dissolving');
+fx('eddie-murphy', 's2-banana', 'prop', 'a single ripe yellow banana, cartoon, slightly curved, facing right');
+fx('keanu', 's2-banco', 'prop', 'a plain wooden park bench with iron legs seen from the side, empty');
+fx('keanu', 's2-codigo', 'sheet', 'falling columns of bright green digital rain glyphs (abstract symbols, no readable text) streaming down, loop');
+fx('jesus', 's2-paes', 'sheet', 'round golden bread loaves multiplying: one loaf, then two, then many, then a big pile of breads raining down, warm golden glow');
+fx('ryan-gosling', 's2-carro', 'prop', 'a sleek 1970s American muscle car in dark silver seen exactly from the side facing right, headlights on, no driver visible, no logos');
+fx('marina-silva', 's2-placa', 'prop', 'a green wooden sign on a post with white painted letters reading exactly "AREA PROTEGIDA", with a little leaf drawing');
+fx('marina-silva', 's2-cosmos', 'sheet', 'a burst of cosmic sky: stars, small planets with rings and swirling galaxies spreading out in a circle, magical, loop');
+fx('peter-griffin', 's2-nuvem-briga', 'sheet', 'a classic cartoon fight cloud: a rolling white-grey dust ball with fists, feet, feathers and stars poking out, loop');
+fx('caneta-azul', 's2-tinta', 'sheet', 'a huge splash of blue ballpoint pen ink bursting out in drops and splats, then dripping down');
+fx('nami', 's2-moedas', 'sheet', 'a burst of shiny gold coins flying up and raining down with sparkles');
+
 // full-screen super backgrounds (replace the stage during the super)
 const SUPER_BG = {
   'fx-ryan-gosling-ambiente-neon': 'A Literally Me super background: a dark empty city at night bathed in hot pink and electric cyan neon light streaks, rain, lens flares, intense synthwave mood. The floor is wet reflective asphalt along the bottom 20%.',

@@ -1,7 +1,7 @@
 // Fighting game simulation tests (plan .specs/planos/jogo-luta.md): determinism, the GGPO-style
 // synctest (rewind 1-8 ticks and redo must give the same state) and frame data scenarios.
 // Usage: node test/luta-sim.js
-import { novoEstado, step, checksum, copiar, personagem, fb, F, G, PH, ST, LEFT, RIGHT, DOWN, UP, LP, HP, KK, FP } from '../app/renderer/games/luta/sim.js';
+import { novoEstado, step, checksum, copiar, personagem, arte, fb, F, G, PH, ST, LEFT, RIGHT, DOWN, UP, LP, HP, KK, FP } from '../app/renderer/games/luta/sim.js';
 import joao from '../app/renderer/games/luta/dados/joao-gomes.js';
 import chico from '../app/renderer/games/luta/dados/chico-science.js';
 
@@ -163,7 +163,26 @@ function segurar(s, n, a, b) { const ev = []; for (let i = 0; i < n; i++) step(s
   const hp = s[fb(1) + F.HP];
   ev = segurar(s, 1, SPb | HP, 0).concat(segurar(s, 120, 0, 0));
   const hits = ev.filter((e) => e.t === 'acerto' && e.m === 8).length;
-  ok(ev.some((e) => e.t === 'super') && s[fb(0) + F.METER] < 1000 && hits >= 2, `super vaquejada: gasta a barra e acerta ${hits} vezes (${hp - s[fb(1) + F.HP]} de dano)`);
+  ok(ev.some((e) => e.t === 'super') && s[fb(0) + F.METER] < 1000 && hits >= 2, `super Valeu o Boi: gasta a barra e acerta ${hits} vezes (${hp - s[fb(1) + F.HP]} de dano)`);
+
+  // the cinematic: a clean catch freezes the fight into the scene (clock stopped, scene frames), the victim falls at the end
+  s = luta(500);
+  s[fb(0) + F.METER] = 1000;
+  const evc = segurar(s, 1, SPb | HP, 0);
+  let cena = null, relogio = 0, arteA = new Set(), arteV = new Set();
+  for (let i = 0; i < 260 && !cena?.fim; i++) {
+    evc.push(...segurar(s, 1, 0, 0));
+    if (s[G.CINE] && !cena) { cena = { hp: s[fb(1) + F.HP] }; relogio = s[G.TIMER]; }
+    if (s[G.CINE]) { arteA.add(arte(s, 0)[0]); arteV.add(arte(s, 1)[0]); }
+    if (cena && !s[G.CINE] && !cena.fim) cena.fim = { timer: s[G.TIMER], st: s[fb(1) + F.ST], hp: s[fb(1) + F.HP] };
+  }
+  ok(cena?.fim && cena.fim.timer === relogio && arteA.has('super2-a') && arteA.has('super2-b') && arteV.has('dano-super') && cena.fim.st === ST.KD && hp - cena.fim.hp >= 250,
+    `super cinematográfico: a luta congela na cena (relógio parado, 12 quadros do atacante, reação de quem apanha) e quem apanhou cai (${cena?.fim ? hp - cena.fim.hp : 0} de dano)`);
+  // blocked, the super is just a blocked hit: no scene
+  s = luta(320);
+  s[fb(0) + F.METER] = 1000;
+  const evb = segurar(s, 1, SPb | HP, RIGHT).concat(segurar(s, 60, 0, RIGHT));
+  ok(evb.some((e) => e.t === 'bloqueio') && !evb.some((e) => e.t === 'cine'), 'super defendido: só um golpe bloqueado, sem cena');
 
   s = luta(300);
   s[fb(1) + F.METER] = 1000;

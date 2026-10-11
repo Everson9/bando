@@ -29,6 +29,17 @@ app.whenReady().then(async () => {
   await wait(2500);                                   // intro
   // --cena laco|onda|super: fires one of João's specials and photographs it in the air
   const cena = process.argv.includes('--cena') ? process.argv[process.argv.indexOf('--cena') + 1] : null;
+  // --cine: the player-1 fighter's cinematic super from close, 8 photos along the scene (<foto>-1.png ... -8.png)
+  if (cena === 'cine') {
+    await win.webContents.executeJavaScript('(() => { const s = window.__luta.estado(); s[16 + 6] = 1000; const m = (s[16] + s[48]) >> 1; s[16] = m - 13000; s[48] = m + 13000; })()');
+    key('I', 'keyDown'); key('U', 'keyDown'); await wait(60); key('I', 'keyUp'); key('U', 'keyUp');
+    for (let n = 1; n <= 8; n++) {
+      await wait(n === 1 ? 700 : 480);
+      const u = await win.webContents.executeJavaScript('window.__luta.desenhar(), document.getElementById("tela").toDataURL("image/png")');
+      fs.writeFileSync(foto.replace(/\.png$/, `-${n}.png`), Buffer.from(u.split(',')[1], 'base64'));
+    }
+    app.exit(0); return;
+  }
   if (cena) {
     if (cena === 'super' || cena === 'combo') await win.webContents.executeJavaScript('window.__luta.estado()[16 + 6] = 1000');
     if (cena === 'vitoria') {           // end the match by hand to photograph the victory screen

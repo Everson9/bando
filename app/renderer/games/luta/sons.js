@@ -32,6 +32,9 @@ export function criarSons(assets, slugs, volume = () => 0.7, niveis = () => ({ m
     if (e.t === 'projetil') { sfx('projetil', 0.5); voz(e.p, 'golpe-forte', e.f); }
     if (e.t === 'super') { sfx('super-ativacao', 0.8); voz(e.p, 'poder', e.f); }
     if (e.t === 'choque') sfx('explosao', 0.6);
+    // the cinematic super's beats (view.js): a sound effect or one of the fighter's voice takes
+    if (e.t === 'cena-som') { if (e.nome.startsWith('voz:')) voz(e.p, e.nome.slice(4), e.f); else sfx(e.nome, 0.8); }
+    if (e.t === 'cine') sfx('super-ativacao', 0.6);
     if (e.t === 'sem-mana') sfx('menu-erro', 0.35);
     if (e.t === 'dash') sfx('whoosh-leve', 0.35);
     if (e.t === 'contra') { sfx('teleporte', 0.6); voz(e.p, 'golpe-forte', e.f); }

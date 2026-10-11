@@ -7,7 +7,7 @@ const fs = require('fs');
 const path = require('path');
 
 const REPO = 'C:/Users/Mauro Aguiar/Desktop/meuapppfoda';
-const PROMPTS = path.join(REPO, '.specs/arte/prompts-animacao.md');
+const PROMPTS = path.join(REPO, process.env.FOLHAS_MD || '.specs/arte/prompts-animacao.md');
 const CODEX_JS = 'C:/Users/Mauro Aguiar/AppData/Roaming/npm/node_modules/@openai/codex/bin/codex.js';
 const SKIP = new Set(['bob-esponja']);
 

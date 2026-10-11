@@ -21,7 +21,8 @@ export const ROUNDS_TO_WIN = 2;
 export const MAX_ROUNDS = 3;
 
 // global slots
-export const G = { FRAME: 0, PHASE: 1, PHASEF: 2, TIMER: 3, ROUND: 4, WINS0: 5, WINS1: 6, HITSTOP: 7, RNG: 8, WINNER: 9, ROUNDWIN: 10 };
+// CINE: the cinematic super playing (its move id, 0 = none), CINEF its tick, CINEP who does it
+export const G = { FRAME: 0, PHASE: 1, PHASEF: 2, TIMER: 3, ROUND: 4, WINS0: 5, WINS1: 6, HITSTOP: 7, RNG: 8, WINNER: 9, ROUNDWIN: 10, CINE: 11, CINEF: 12, CINEP: 13 };
 const G_SIZE = 16;
 // per fighter slots
 export const F = { X: 0, Y: 1, VX: 2, VY: 3, FACE: 4, HP: 5, METER: 6, ST: 7, STF: 8, STUN: 9, MOVE: 10, HIT: 11, COMBO: 12, PREV: 13, PB_LP: 14, PB_HP: 15, PB_K: 16, PB_SP: 17, INVUL: 18, AIRATK: 19, SLIDE: 20, MHIT: 21, MANA: 22, TAP_L: 23, TAP_R: 24, DASHDIR: 25, DASHAT: 26 };
@@ -64,7 +65,7 @@ export function novoEstado(ctx, semente = 1) {
 }
 
 function iniciarRound(s, ctx) {
-  s[G.PHASE] = PH.INTRO; s[G.PHASEF] = 0; s[G.TIMER] = ROUND_TICKS; s[G.HITSTOP] = 0; s[G.ROUNDWIN] = -1;
+  s[G.PHASE] = PH.INTRO; s[G.PHASEF] = 0; s[G.TIMER] = ROUND_TICKS; s[G.HITSTOP] = 0; s[G.ROUNDWIN] = -1; s[G.CINE] = 0; s[G.CINEF] = 0;
   s.fill(0, PJ_BASE, SIZE);
   for (let p = 0; p < 2; p++) {
     const b = fb(p), meter = s[b + F.METER];
@@ -82,6 +83,7 @@ function iniciarRound(s, ctx) {
 // ---- art frame for a fighter (shared with the view and with hit detection) ----
 // returns [action, index 0-5, mirrored-walk flag]
 export function arte(s, p) {
+  if (s[G.CINE]) return arteCine(s, p);
   const b = fb(p), st = s[b + F.ST], f = s[b + F.STF];
   switch (st) {
     case ST.IDLE: return ['idle', ((f / 5) | 0) % 6];
@@ -114,6 +116,17 @@ export function arte(s, p) {
     case ST.WIN: return ['intro-vitoria', 3 + Math.min(2, (f / 10) | 0)];
   }
   return ['idle', 0];
+}
+
+// the cinematic: the attacker plays its 12 scene frames (super2-a then super2-b), the victim its comic reactions
+const ultimo = (lst, f, padrao) => { let v = padrao; for (const [t, x] of lst) { if (t <= f) v = x; else break; } return v; };
+function arteCine(s, p) {
+  const c = MOVES[s[G.CINE]].cine, f = s[G.CINEF];
+  if (p === s[G.CINEP]) {
+    const i = c.quadros ? ultimo(c.quadros, f, 0) : Math.min(11, ((f * 12) / c.dur) | 0);
+    return [i < 6 ? 'super2-a' : 'super2-b', i % 6];
+  }
+  return ['dano-super', ultimo(c.reacao, f, 0)];
 }
 
 function moveArte(s, b) {
@@ -352,6 +365,7 @@ function resolverGolpes(s, ctx, inps, ev) {
       stop = Math.max(stop, aplicarGolpe(s, 1 - p, MOVES[cid], cid, 0, -dir, ev));
       continue;
     }
+    if (m.cine && !r.bloqueio) { iniciarCine(s, p, r.id, ev); return; }
     stop = Math.max(stop, aplicarGolpe(s, p, m, r.id, r.bloqueio, dir, ev));
   }
   if (stop) s[G.HITSTOP] = stop;
@@ -395,6 +409,40 @@ function aplicarGolpe(s, pa, m, id, bloqueio, dir, ev) {
   }
   if (ev) ev.push({ f: s[G.FRAME], t: 'acerto', p: 1 - pa, m: id, dano, x: s[d + F.X], y, ko: s[d + F.HP] === 0, combo: s[d + F.COMBO] });
   return m.hitstop;
+}
+
+// ---- cinematic super (owner, 11/10): a clean catch freezes the fight into a scripted scene; the damage lands on
+// the scene's beats and the victim is knocked down at the end. The clock stops meanwhile.
+function iniciarCine(s, pa, id, ev) {
+  const a = fb(pa), d = fb(1 - pa), c = MOVES[id].cine, face = s[a + F.FACE];
+  s[G.CINE] = id; s[G.CINEF] = 0; s[G.CINEP] = pa;
+  s.fill(0, PJ_BASE, SIZE);                                   // the scene owns the screen: projectiles vanish
+  for (const b of [a, d]) { s[b + F.VX] = 0; s[b + F.VY] = 0; s[b + F.Y] = 0; s[b + F.SLIDE] = 0; s[b + F.INVUL] = 0; }
+  s[d + F.MOVE] = 0; s[d + F.COMBO] = 0; s[d + F.FACE] = -face;
+  // the victim stands `dist` in front; against a wall the attacker steps back instead
+  const dist = (c.dist || 230) * FP, lo = 140 * FP, hi = STAGE_W * FP - 140 * FP;
+  let xd = s[a + F.X] + face * dist;
+  if (xd < lo || xd > hi) { xd = Math.max(lo, Math.min(hi, xd)); s[a + F.X] = xd - face * dist; }
+  s[d + F.X] = xd;
+  if (ev) ev.push({ f: s[G.FRAME], t: 'cine', p: pa, m: id });
+}
+function passoCine(s, ctx, ev) {
+  const id = s[G.CINE], c = MOVES[id].cine, pa = s[G.CINEP], a = fb(pa), d = fb(1 - pa);
+  const f = s[G.CINEF] = (s[G.CINEF] + 1) | 0;
+  for (const [t, dano] of c.golpes) {
+    if (t !== f || s[d + F.HP] === 0) continue;
+    s[d + F.HP] = Math.max(0, s[d + F.HP] - dano);
+    ganhar(s, d, (dano / 4) | 0);
+    if (ev) ev.push({ f: s[G.FRAME], t: 'acerto', p: 1 - pa, m: id, dano, x: s[d + F.X], y: -260 * FP, ko: s[d + F.HP] === 0, combo: 0, cine: 1 });
+  }
+  if (f < c.dur) return;
+  // the end: the attacker recovers, the victim falls (knocked out when the scene emptied the bar)
+  s[G.CINE] = 0; s[G.CINEF] = 0;
+  s[a + F.MOVE] = 0; mudar(s, a, ST.LAND);
+  const dir = s[d + F.X] > s[a + F.X] ? 1 : -1;
+  if (s[d + F.HP] === 0) { mudar(s, d, ST.KO); s[d + F.SLIDE] = 1400 * dir; s[d + F.VY] = 1600; }
+  else { mudar(s, d, ST.KD); s[d + F.SLIDE] = 900 * dir; s[d + F.VY] = 0; }
+  if (ev) ev.push({ f: s[G.FRAME], t: 'cine-fim', p: pa, m: id });
 }
 
 // ---- projectiles ----
@@ -449,7 +497,9 @@ function projeteis(s, ctx, inps, ativo, ev) {
     s[q + PJ.ON] = 0;
     if (contraAtivo(s, d)) { s[d + F.HIT] = 1; if (ev) ev.push({ f: s[G.FRAME], t: 'contra', p: 1 - dono, m: s[d + F.MOVE] }); continue; }
     const dir = s[q + PJ.VX] > 0 ? 1 : -1;
-    stop = Math.max(stop, aplicarGolpe(s, dono, pr, id, podeDefender(s, d, inps[1 - dono], pr.nivel), dir, ev));
+    const bq = podeDefender(s, d, inps[1 - dono], pr.nivel);
+    if (MOVES[id].cine && !bq) { iniciarCine(s, dono, id, ev); return; }
+    stop = Math.max(stop, aplicarGolpe(s, dono, pr, id, bq, dir, ev));
   }
   if (stop) s[G.HITSTOP] = Math.max(s[G.HITSTOP], stop);
 }
@@ -567,6 +617,11 @@ export function step(s, in0, in1, ctx, ev) {
   if (s[G.HITSTOP] > 0) {                     // impact freeze: only the buttons are remembered
     s[G.HITSTOP]--;
     registrarBotoes(s, fb(0), in0 & 255); registrarBotoes(s, fb(1), in1 & 255);
+    return;
+  }
+  if (s[G.CINE]) {                            // a cinematic super plays: nobody acts, the clock stops
+    registrarBotoes(s, fb(0), in0 & 255); registrarBotoes(s, fb(1), in1 & 255);
+    passoCine(s, ctx, ev);
     return;
   }
   const inps = [in0 & 255, in1 & 255];

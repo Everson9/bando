@@ -34,7 +34,7 @@ export class AssetsLuta {
     for (const h of ['barra-vida', 'barra-super', 'relogio']) tarefas.push(() => this.carregarImg(`ui/hud-${h}.webp`));
     if (mapa) tarefas.push(() => this.carregarImg(`cenarios/${mapa}.webp`));
     for (const t of ['lute', 'ko', 'round-1', 'round-2', 'round-final', 'tempo', 'vitoria', 'empate', 'perfeito', 'super', 'combo']) tarefas.push(() => this.carregarImg(`ui/texto-${t}.webp`));
-    for (const fx of ['impacto-leve', 'impacto-forte', 'bloqueio', 'poeira', 'super-ativacao']) for (let i = 1; i <= 6; i++) tarefas.push(() => this.carregarImg(`fx/comum/${fx}/${fx}_0${i}.webp`));
+    for (const fx of ['impacto-leve', 'impacto-forte', 'bloqueio', 'poeira', 'super-ativacao', 'tontura', 'ko-explosao', 'fumaca-sumir']) for (let i = 1; i <= 6; i++) tarefas.push(() => this.carregarImg(`fx/comum/${fx}/${fx}_0${i}.webp`));
     // each fighter's own effects (projectiles, summons, the super's art)
     for (const slug of new Set(slugs)) for (const rel of Object.keys(this.manifest.arquivos || {})) if (rel.startsWith(`fx/${slug}/`)) tarefas.push(() => this.carregarImg(rel));
     let feitas = 0;
