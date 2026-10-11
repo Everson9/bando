@@ -131,7 +131,7 @@ function segurar(s, n, a, b) { const ev = []; for (let i = 0; i < n; i++) step(s
   let ev = segurar(s, 1, SPb, 0).concat(segurar(s, 40, 0, 0));
   ok(ev.some((e) => e.t === 'acerto' && e.m === 6) && s[fb(1) + F.ST] === ST.KD, 'laço do João pega de longe (380 px) e derruba');
 
-  s = luta(450);
+  s = luta(330);
   ev = segurar(s, 1, SPb | RIGHT, 0).concat(segurar(s, 80, 0, RIGHT));
   ok(ev.some((e) => e.t === 'projetil' && e.m === 7) && ev.some((e) => e.t === 'acerto' && e.m === 7), 'pisada do piseiro: a onda viaja e passa pela defesa em pé');
 
@@ -169,6 +169,31 @@ function segurar(s, n, a, b) { const ev = []; for (let i = 0; i < n; i++) step(s
   s[fb(1) + F.METER] = 1000;
   ev = segurar(s, 1, 0, SPb | HP).concat(segurar(s, 120, 0, 0));
   ok(ev.some((e) => e.t === 'super' && e.p === 1) && ev.filter((e) => e.t === 'acerto' && e.m === 11).length >= 2, 'super manguebeat do Chico acerta várias vezes');
+}
+
+// 3d. owner's gameplay round (11/10): dash, backdash, a jump that clears the opponent, mana
+{
+  const SPb = 128;
+  let s = luta(500);
+  const x0 = s[fb(0) + F.X];
+  segurar(s, 1, RIGHT, 0); segurar(s, 2, 0, 0); segurar(s, 1, RIGHT, 0); segurar(s, 16, 0, 0);
+  ok(s[fb(0) + F.X] - x0 > 120 * FP, `toque duplo pra frente = dash (${(s[fb(0) + F.X] - x0) / FP | 0} px)`);
+  s = luta(500);
+  const x1 = s[fb(0) + F.X];
+  segurar(s, 1, LEFT, 0); segurar(s, 2, 0, 0); segurar(s, 1, LEFT, 0);
+  const invul = s[fb(0) + F.INVUL];
+  segurar(s, 18, 0, 0);
+  ok(x1 - s[fb(0) + F.X] > 90 * FP && invul > 0, `toque duplo pra trás = recuo invencível no começo (${(x1 - s[fb(0) + F.X]) / FP | 0} px)`);
+  s = luta(200);
+  segurar(s, 1, UP | RIGHT, 0); segurar(s, 60, 0, 0);
+  ok(s[fb(0) + F.X] > s[fb(1) + F.X], 'pulo pra frente passa por cima do adversário');
+  s = luta(700);
+  const evm = [];
+  for (let i = 0; i < 3; i++) evm.push(...segurar(s, 1, SPb, 0), ...segurar(s, 45, 0, 0));
+  ok(evm.filter((e) => e.t === 'golpe' && e.m === 6).length === 2 && evm.some((e) => e.t === 'sem-mana'), 'mana: 2 especiais seguidos, o 3º não sai');
+  segurar(s, 150, 0, 0);
+  const ev2 = segurar(s, 1, SPb, 0);
+  ok(ev2.some((e) => e.t === 'golpe' && e.m === 6), 'a mana volta com o tempo e o especial sai de novo');
 }
 
 // 3c. every fighter's three specials fire and do their thing, against a dummy (Chico) at a few distances

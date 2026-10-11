@@ -24,7 +24,7 @@ export const MAX_ROUNDS = 3;
 export const G = { FRAME: 0, PHASE: 1, PHASEF: 2, TIMER: 3, ROUND: 4, WINS0: 5, WINS1: 6, HITSTOP: 7, RNG: 8, WINNER: 9, ROUNDWIN: 10 };
 const G_SIZE = 16;
 // per fighter slots
-export const F = { X: 0, Y: 1, VX: 2, VY: 3, FACE: 4, HP: 5, METER: 6, ST: 7, STF: 8, STUN: 9, MOVE: 10, HIT: 11, COMBO: 12, PREV: 13, PB_LP: 14, PB_HP: 15, PB_K: 16, PB_SP: 17, INVUL: 18, AIRATK: 19, SLIDE: 20, MHIT: 21 };
+export const F = { X: 0, Y: 1, VX: 2, VY: 3, FACE: 4, HP: 5, METER: 6, ST: 7, STF: 8, STUN: 9, MOVE: 10, HIT: 11, COMBO: 12, PREV: 13, PB_LP: 14, PB_HP: 15, PB_K: 16, PB_SP: 17, INVUL: 18, AIRATK: 19, SLIDE: 20, MHIT: 21, MANA: 22, TAP_L: 23, TAP_R: 24, DASHDIR: 25, DASHAT: 26 };
 const F_SIZE = 32;
 export const fb = (p) => G_SIZE + p * F_SIZE;
 // projectiles (specials): a few slots after the fighters
@@ -35,15 +35,21 @@ export const pj = (i) => PJ_BASE + i * PJ_SIZE;
 export const SIZE = PJ_BASE + PJ_N * PJ_SIZE;
 
 export const PH = { INTRO: 0, FIGHT: 1, KO: 2, END: 3 };
-export const ST = { IDLE: 0, WALKF: 1, WALKB: 2, CROUCH: 3, JUMP: 4, ATTACK: 5, BLOCK_S: 6, BLOCK_C: 7, HIT_HI: 8, HIT_LO: 9, KD: 10, KO: 11, INTRO: 12, WIN: 13, LAND: 14 };
+export const ST = { IDLE: 0, WALKF: 1, WALKB: 2, CROUCH: 3, JUMP: 4, ATTACK: 5, BLOCK_S: 6, BLOCK_C: 7, HIT_HI: 8, HIT_LO: 9, KD: 10, KO: 11, INTRO: 12, WIN: 13, LAND: 14, DASH: 15, BACKDASH: 16 };
 
 const INTRO_TICKS = 100, KO_TICKS = 170, BUFFER = 6, PREJUMP = 4, LANDING = 4;
-const JUMP_VY = 2800, GRAVITY = 140, JUMP_VX = 700;
+const JUMP_VY = 3100, GRAVITY = 140, JUMP_VX = 950;
+// dash: double tap forward / back; mana: what the specials spend, refilled over time
+const DASH_TAP = 12, DASH_TICKS = 16, DASH_VX = 1900, BACKDASH_TICKS = 16, BACKDASH_VX = 1300, BACKDASH_INVUL = 7;
+export const MANA_MAX = 1000;
+const MANA_REGEN = 2;
 const KD_FALL = 18, KD_LIE = 30, KD_UP = 16, WAKE_INVUL = 10;
 const METER_MAX = 1000;
 
 export function personagem(slug) {
-  return Object.assign({}, PERSONAGEM_PADRAO, PERSONAGENS[slug] || {}, { especiais: ESPECIAIS[slug] || null });
+  const p = Object.assign({}, PERSONAGEM_PADRAO, PERSONAGENS[slug] || {}, { especiais: ESPECIAIS[slug] || null });
+  p.andarFrente = ((p.andarFrente * 6) / 5) | 0; p.andarTras = ((p.andarTras * 6) / 5) | 0;   // owner, 11/10: walking felt slow
+  return p;
 }
 
 // ctx = { dados: [boxesP0, boxesP1], params: [personagem(slug0), personagem(slug1)] }
@@ -67,6 +73,7 @@ function iniciarRound(s, ctx) {
     s[b + F.FACE] = p ? -1 : 1;
     s[b + F.HP] = ctx.params[p].vida;
     s[b + F.METER] = meter;
+    s[b + F.MANA] = MANA_MAX;
     s[b + F.ST] = ST.INTRO;
     s[b + F.PB_LP] = s[b + F.PB_HP] = s[b + F.PB_K] = s[b + F.PB_SP] = -1000;
   }
@@ -86,6 +93,8 @@ export function arte(s, p) {
     case ST.HIT_HI: return ['defesa-dano', 3];
     case ST.HIT_LO: return ['defesa-dano', 4];
     case ST.LAND: return ['pulo', 5];
+    case ST.DASH: return ['andar', ((f / 2) | 0) % 6];
+    case ST.BACKDASH: return ['pulo', f < 10 ? 1 : 5];
     case ST.JUMP: {
       if (s[b + F.MOVE]) return moveArte(s, b);
       if (f < PREJUMP) return ['pulo', 0];
@@ -148,6 +157,9 @@ function registrarBotoes(s, b, inp) {
   if (inp & HP && !(prev & HP)) s[b + F.PB_HP] = fr;
   if (inp & KK && !(prev & KK)) s[b + F.PB_K] = fr;
   if (inp & SP && !(prev & SP)) s[b + F.PB_SP] = fr;
+  // a second tap of the same side within DASH_TAP ticks asks for a dash that way
+  if (inp & LEFT && !(prev & LEFT)) { if (fr - s[b + F.TAP_L] <= DASH_TAP) { s[b + F.DASHDIR] = -1; s[b + F.DASHAT] = fr; } s[b + F.TAP_L] = fr; }
+  if (inp & RIGHT && !(prev & RIGHT)) { if (fr - s[b + F.TAP_R] <= DASH_TAP) { s[b + F.DASHDIR] = 1; s[b + F.DASHAT] = fr; } s[b + F.TAP_R] = fr; }
   s[b + F.PREV] = inp;
 }
 const apertou = (s, b, slot) => s[G.FRAME] - s[b + slot] <= BUFFER;
@@ -176,12 +188,24 @@ function agirNoChao(s, b, inp, ev, p, prm) {
     if (e) {
       if (e.super && s[b + F.METER] >= METER_MAX && ((inp & HP) || apertou(s, b, F.PB_HP))) { consumir(s, b, F.PB_HP); return iniciarGolpe(s, b, e.super, ev, p, prm); }
       const id = frente(s, b, inp) && e.esp2 ? e.esp2 : e.esp1;
-      if (id) return iniciarGolpe(s, b, id, ev, p, prm);
+      if (id) {
+        const custo = MOVES[id].mana || 0;
+        if (s[b + F.MANA] < custo) { if (ev) ev.push({ f: s[G.FRAME], t: 'sem-mana', p }); }
+        else { s[b + F.MANA] -= custo; return iniciarGolpe(s, b, id, ev, p, prm); }
+      }
     }
   }
   if (apertou(s, b, F.PB_HP)) { consumir(s, b, F.PB_HP); return iniciarGolpe(s, b, HEAVY, ev, p); }
   if (apertou(s, b, F.PB_K)) { consumir(s, b, F.PB_K); return iniciarGolpe(s, b, baixo ? SWEEP : KICK, ev, p); }
   if (apertou(s, b, F.PB_LP)) { consumir(s, b, F.PB_LP); return iniciarGolpe(s, b, JAB, ev, p); }
+  if (s[b + F.DASHDIR] && s[G.FRAME] - s[b + F.DASHAT] <= 2) {
+    const adiante = s[b + F.DASHDIR] === s[b + F.FACE];
+    s[b + F.DASHDIR] = 0;
+    if (adiante) { mudar(s, b, ST.DASH); s[b + F.VX] = DASH_VX * s[b + F.FACE]; }
+    else { mudar(s, b, ST.BACKDASH); s[b + F.VX] = -BACKDASH_VX * s[b + F.FACE]; s[b + F.INVUL] = BACKDASH_INVUL; }
+    if (ev) ev.push({ f: s[G.FRAME], t: 'dash', p });
+    return;
+  }
   if (inp & UP) {
     mudar(s, b, ST.JUMP); s[b + F.MOVE] = 0; s[b + F.AIRATK] = 0;
     s[b + F.VX] = frente(s, b, inp) ? JUMP_VX * s[b + F.FACE] : tras(s, b, inp) ? -JUMP_VX * s[b + F.FACE] : 0;
@@ -204,6 +228,7 @@ function atualizarLutador(s, p, inp, ctx, ev) {
   s[b + F.STF] = (s[b + F.STF] + 1) | 0;
   if (s[b + F.INVUL] > 0) s[b + F.INVUL]--;
   const luta = s[G.PHASE] === PH.FIGHT;
+  if (luta && s[b + F.MANA] < MANA_MAX) s[b + F.MANA] = Math.min(MANA_MAX, s[b + F.MANA] + MANA_REGEN);
 
   switch (st) {
     case ST.INTRO: case ST.WIN: s[b + F.VX] = 0; return;
@@ -232,6 +257,12 @@ function atualizarLutador(s, p, inp, ctx, ev) {
           if (ev) ev.push({ f: s[G.FRAME], t: 'pousou', p });
         }
       }
+      return;
+    }
+    case ST.DASH: case ST.BACKDASH: {
+      // fast start, then it slows down (integer decay); back to free when it ends
+      s[b + F.VX] = ((s[b + F.VX] * 88) / 100) | 0;
+      if (s[b + F.STF] >= (st === ST.DASH ? DASH_TICKS : BACKDASH_TICKS)) { s[b + F.VX] = 0; mudar(s, b, ST.IDLE); if (luta) agirNoChao(s, b, inp, ev, p, prm); }
       return;
     }
     case ST.LAND:

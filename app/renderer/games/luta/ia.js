@@ -50,8 +50,9 @@ export class CPU {
 
     // super when the meter is full and the opponent is close
     if (esp?.super && s[b + F.METER] >= 1000 && dx < 450 && this.rnd() < this.n.especial * 3) return this.fazer(SP | HP, 2);
-    // specials: projectiles from afar, the rest up close
-    if (esp && this.rnd() < this.n.especial) {
+    // specials: projectiles from afar, the rest up close (only with mana for it)
+    const temMana = (id) => s[b + F.MANA] >= (MOVES[id]?.mana || 0);
+    if (esp && this.rnd() < this.n.especial && temMana(esp.esp1) && temMana(esp.esp2)) {
       const longe = dx > 380;
       const e1 = MOVES[esp.esp1], e2 = MOVES[esp.esp2];
       if (longe && e1?.proj && !e1.proj.escudo) return this.fazer(SP, 2);

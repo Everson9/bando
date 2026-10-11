@@ -34,7 +34,8 @@ export const TODOS = {
   nami: { nome: 'NAMI', dados: nami, voz: 'feminino', cenario: 'recife-de-coral' },
 };
 
-const ONLINE = ['joao-gomes', 'chico-science'];
+// owner, 11/10: all 14 at the online table
+const ONLINE = Object.keys(TODOS);
 export const LUTADORES = Object.fromEntries(ONLINE.map((s) => [s, TODOS[s]]));
 export const SLUGS = Object.keys(LUTADORES);
 

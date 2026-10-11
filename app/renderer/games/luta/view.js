@@ -42,6 +42,7 @@ export class Tela {
       }
       if (e.t === 'acerto' && e.combo >= 2) this.combo = { n: e.combo, p: e.p, ate: e.f + 70 };
       if (e.t === 'perfeito') this.perfeitoEm = e.f + 50;
+      if (e.t === 'sem-mana') (this.semMana ||= [0, 0])[e.p] = e.f + 24;
       if (e.t === 'bloqueio') this.efeitos.push({ fx: 'comum/bloqueio', x: e.x / FP, y: e.y / FP, t: 0, k: 0.5, luz: true });
       if (e.t === 'chao' || e.t === 'pousou') this.efeitos.push({ fx: 'comum/poeira', x: (this.ultimoX?.[e.p] ?? 0), y: -40, t: 0, k: e.t === 'chao' ? 0.7 : 0.45, luz: false });
       if (e.t === 'super') { this.superAte = e.f + 40; this.efeitos.push({ fx: 'comum/super-ativacao', x: this.ultimoX?.[e.p] ?? 0, y: -200, t: 0, k: 0.9, luz: true }); }
@@ -215,9 +216,14 @@ export class Tela {
         g.fillRect(p ? xa + wa * (1 - v) : xa, sy0 + 61 * ks, wa * v, 105 * ks);
       });
       g.drawImage(fs, sx0, sy0, 300, fs.height * ks);
+      // mana (what the specials spend): thin blue bar under the super meter; blinks red when a special was refused
+      const mana = s[b + F.MANA] / 1000, my = sy0 + fs.height * ks - 4, mw = 236, mx = p ? W - 144 - mw : 144;
+      const sem = this.semMana?.[p] && s[G.FRAME] <= this.semMana[p] && ((s[G.FRAME] >> 2) & 1);
+      g.fillStyle = 'rgba(10, 14, 30, 0.8)'; g.fillRect(mx - 2, my - 2, mw + 4, 10);
+      g.fillStyle = sem ? '#ff5a3a' : '#3fa9ff'; g.fillRect(p ? mx + mw * (1 - mana) : mx, my, mw * mana, 6);
       g.font = '700 18px "Barlow Condensed", sans-serif'; g.textBaseline = 'top'; g.lineWidth = 4; g.strokeStyle = '#0d0a12'; g.fillStyle = '#fff';
       g.textAlign = p ? 'right' : 'left';
-      const nx = p ? W - 112 : 112, ny = sy0 + fs.height * ks - 2;
+      const nx = p ? W - 112 : 112, ny = sy0 + fs.height * ks + 8;
       g.strokeText(this.nomes[p], nx, ny); g.fillText(this.nomes[p], nx, ny);
     }
     // clock and round pips
@@ -248,6 +254,7 @@ export class Tela {
     const sup = (x, w, v) => { g.fillStyle = 'rgba(0,0,0,0.5)'; g.fillRect(x, 62, w, 10); g.fillStyle = '#b066ff'; g.fillRect(x, 62, w * v, 10); };
     sup(40, 300, s[fb(0) + F.METER] / 1000);
     sup(W - 340, 300, s[fb(1) + F.METER] / 1000);
+    g.fillStyle = '#3fa9ff'; g.fillRect(40, 74, 220 * s[fb(0) + F.MANA] / 1000, 5); g.fillRect(W - 40 - 220 * s[fb(1) + F.MANA] / 1000, 74, 220 * s[fb(1) + F.MANA] / 1000, 5);
     g.font = '700 22px "Barlow Condensed", sans-serif'; g.fillStyle = '#fff'; g.textBaseline = 'top';
     g.textAlign = 'left'; g.fillText(this.nomes[0], 40, 76);
     g.textAlign = 'right'; g.fillText(this.nomes[1], W - 40, 76);

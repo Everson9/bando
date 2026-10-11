@@ -1,5 +1,13 @@
 # STATE
 
+## Pedidos do dono 11/10 (testou o preview) — em andamento, /loop
+1. Jogabilidade: dash (toque duplo frente/trás), andar +20%, pulo maior (passar por cima), mana nos especiais (I não pode ser infinito). [sim feito, faltam testes]
+2. Os 14 lutadores no online (só João/Chico era a decisão antiga).
+3. Lobby: o menu lateral de sentar/sair é ruim e bugado pra fechar/sair, **em TODOS os jogos**: trocar por lobby dentro da tela do jogo.
+4. Menu de pausa no meio do jogo (Esc/Start).
+5. Controle: aviso na tela ao conectar/desconectar, botões na ajuda/config, remapear botões.
+Não publicar. Preview: `env -u ELECTRON_RUN_AS_NODE npx electron test/luta-preview.js`.
+
 ## 11/10 ~04h45 — FIM DA NOITE (dono dormindo): jogo de luta pronto pra lançar, falta só o lançamento
 **O que o dono testa de manhã (2 min):** `env -u ELECTRON_RUN_AS_NODE npx electron test/luta-treino.js` — abre contra a CPU (médio). Tab troca modo (CPU médio/difícil/fácil, bonecos, 2 no PC), 1/2 trocam o lutador (os 14), J soco, U forte, K chute, baixo+K rasteira, **I especial, frente+I especial 2, I+U com a barra cheia = SUPER**, segurar pra trás defende.
 **Pronto e testado (nada publicado):** online pela call (rollback pelo Hub, plateia, ranking pela re-simulação, rei da mesa, revanche automática, reconexão pelo log), 14 lutadores com 42 especiais, CPU 3 níveis, treino na mesa, HUD com a arte, vitória/combo/perfeito, zoom de câmera, configurações (volumes, teclas, aviso de conflito com atalhos), balanceamento por torneio (44-59%; João x Chico 29 x 31). Revisão por outro agente: 2 bugs sérios + 10 riscos, todos corrigidos (a54ac9f).
