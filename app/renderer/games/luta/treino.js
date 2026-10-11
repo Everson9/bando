@@ -67,7 +67,6 @@ function avancar() {
     }
     step(s, in0, in1, ctx, ev);
     if (ev.length) tela.eventos(ev, som);
-    if (s[G.PHASE] === PH.END && s[G.PHASEF] === 0) s[G.PHASEF] = 1;
   }
 }
 function quadro() { avancar(); tela.desenhar(s); requestAnimationFrame(quadro); }
