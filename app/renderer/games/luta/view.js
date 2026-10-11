@@ -66,6 +66,12 @@ export class Tela {
     const sx = (x) => (x - ox) * ESCALA;
     g.save();
     if (this.tremor > 0) { g.translate((Math.random() - 0.5) * this.tremor, (Math.random() - 0.5) * this.tremor); this.tremor--; }
+    // camera zoom: closer fighters, a bit closer camera (up to 22%), eased; zooming in around a point on screen
+    // only shows less of what was already on screen, so the stage edges never show
+    const dist = Math.abs(this.ultimoX[1] - this.ultimoX[0]);
+    const zAlvo = 1 + 0.22 * Math.max(0, Math.min(1, (700 - dist) / 450));
+    this.zoom = (this.zoom ?? 1) + (zAlvo - (this.zoom ?? 1)) * 0.08;
+    if (this.zoom > 1.001) { const px = sx(mid), py = CHAO - 160; g.translate(px, py); g.scale(this.zoom, this.zoom); g.translate(-px, -py); }
 
     // stage: art drawn over STAGE_W world px, floor line at 88% of the art height
     g.fillStyle = '#16121f'; g.fillRect(-20, -20, W + 40, H + 40);
