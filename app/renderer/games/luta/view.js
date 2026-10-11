@@ -172,7 +172,7 @@ export class Tela {
     g.save(); if (o.luz) g.globalCompositeOperation = 'lighter';
     if (o.alvo === 'tela') {
       const k = Math.max(W / im.width, H / im.height) * (o.k || 1);
-      g.globalAlpha = Math.max(0, Math.min(1, t / 8, (dur - t) / 8));
+      g.globalAlpha = Math.max(0, Math.min(1, t / 8, (dur - t) / 8)) * (o.alfa ?? 1);
       g.drawImage(im, (W - im.width * k) / 2, (H - im.height * k) / 2, im.width * k, im.height * k);
       g.restore(); return;
     }
@@ -184,6 +184,7 @@ export class Tela {
     else if (o.anim === 'atravessa') { const u = t / dur; x += (-500 + 1500 * u) * face * ESCALA; }
     else if (o.anim === 'arco') { const u = Math.min(1, t / dur); x = sx(xa + (xv - xa) * u); y -= Math.sin(u * Math.PI) * 220 * ESCALA; }
     const w = (prop ? im.width : 512) * o.k * ESCALA, h = (prop ? im.height : 512) * o.k * ESCALA;
+    g.globalAlpha = o.alfa ?? 1;
     g.translate(x, y); if (face < 0) g.scale(-1, 1);
     if (o.anim === 'arco') g.rotate(t * 0.4);
     g.drawImage(im, -w / 2, -h / 2, w, h);
@@ -213,7 +214,7 @@ export class Tela {
     if (fala) {
       const t = f - fala[0], esc = t < 8 ? 0.85 + 0.15 * (1 - (1 - t / 8) ** 3) : 1, alfa = Math.max(0, Math.min(1, (60 - t) / 10));
       const tam = fala[1].length > 18 ? 58 : 76;
-      g.save(); g.globalAlpha = alfa; g.translate(W / 2, 200); g.scale(esc, esc); g.rotate(-0.03);
+      g.save(); g.globalAlpha = alfa; g.translate(W / 2, 236); g.scale(esc, esc); g.rotate(-0.03);
       g.font = `800 ${tam}px "Barlow Condensed", sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
       g.lineJoin = 'round'; g.lineWidth = 14; g.strokeStyle = '#140a1e'; g.strokeText(fala[1], 0, 0);
       g.fillStyle = '#ffd23f'; g.fillText(fala[1], 0, 0); g.restore();
@@ -222,7 +223,7 @@ export class Tela {
     if (jan) {
       const t = f - jan[0], alfa = Math.max(0, Math.min(1, t / 6, (70 - t) / 10));
       g.save(); g.globalAlpha = alfa; g.font = '700 30px "Barlow Condensed", sans-serif';
-      const w = g.measureText(jan[1]).width + 60, x = (W - w) / 2, y = 96;
+      const w = g.measureText(jan[1]).width + 60, x = (W - w) / 2, y = 150;   // under the clock and the super bars
       g.fillStyle = 'rgba(10, 30, 70, 0.88)'; g.fillRect(x, y, w, 58);
       g.strokeStyle = '#5ec8ff'; g.lineWidth = 3; g.strokeRect(x, y, w, 58);
       g.fillStyle = '#d8f1ff'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(jan[1], W / 2, y + 30); g.restore();

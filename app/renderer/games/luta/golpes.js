@@ -151,13 +151,13 @@ def(23, CINE({ nome: 'risada-fatal', arte: ['super2-a', 1, 2, 2], velha: 'super-
   proj: PRJ({ em: 18, vx: 900, w: 180, h: 220, vida: 90, dmg: 30, arte: 'eddie-murphy/ondas-risada', k: 0.65, dy: -230 }),
   cine: { dur: 200, golpes: [[25, 35], [40, 35], [55, 35], [105, 205]], reacao: [[0, 0], [105, 5], [140, 3]],
     cena: { falas: [[5, 'HÁ!'], [25, 'HÁ HÁ HÁ!'], [150, 'DO I LOOK LIKE I CARE?']], vitima: [[0, 'normal'], [105, 'voa'], [140, 'normal']],
-      objetos: [{ fx: 'eddie-murphy/ondas-risada', de: 15, ate: 60, alvo: 'entre', dy: -230, k: 0.7, luz: true }, { fx: 'eddie-murphy/s2-banana.webp', de: 62, ate: 104, alvo: 'v', dy: -150, k: 0.25, anim: 'arco' },
+      objetos: [{ fx: 'eddie-murphy/ondas-risada', de: 15, ate: 60, alvo: 'entre', dy: -230, k: 0.7, luz: true }, { fx: 'eddie-murphy/s2-banana.webp', de: 62, ate: 104, alvo: 'v', dy: -150, k: 0.11, anim: 'arco' },
         { fx: 'comum/ko-explosao', de: 104, ate: 125, alvo: 'v', dy: -200, k: 0.9, luz: true, uma: true }],
       tinta: [[140, '#2b2b2b', 0.35]], sons: [[105, 'explosao']] } } }));
 def(26, CINE({ nome: 'tirar-o-folego', arte: ['super2-a', 0, 1, 1], velha: 'super-john-wick', startup: 10, caixa: [[0, -380, 260, 380]], avanca: 1300,
   cine: { dur: 210, golpes: [[60, 25], [68, 25], [76, 25], [84, 25], [92, 25], [100, 155]], reacao: [[0, 1], [60, 2], [150, 4]],
     cena: { falas: [[5, 'VOCÊ É DE TIRAR O FÔLEGO!'], [150, '...']], vitima: [[0, 'normal']],
-      objetos: [{ fx: 'keanu/s2-codigo', de: 28, ate: 72, alvo: 'tela', k: 1, luz: true }, { fx: 'keanu/s2-banco.webp', de: 104, ate: 200, alvo: 'a', dy: -60, k: 0.42, atras: true }],
+      objetos: [{ fx: 'keanu/s2-codigo', de: 28, ate: 72, alvo: 'tela', k: 1, luz: true, alfa: 0.4 }, { fx: 'keanu/s2-banco.webp', de: 104, ate: 200, alvo: 'a', dy: -60, k: 0.42, atras: true }],
       tinta: [[5, '#ff8fc7', 0.35], [60, '#ff8fc7', 0]], sons: [[100, 'soco-forte']] } } }));
 def(29, CINE({ nome: 'multiplicacao-dos-paes', arte: ['super2-a', 1, 1, 1], velha: 'super-outra-face', ...PEGA,
   cine: { dur: 210, golpes: [[100, 40], [120, 40], [140, 40], [160, 80]], reacao: [[0, 0], [100, 4]],
@@ -174,7 +174,7 @@ def(32, CINE({ nome: 'i-drive', arte: ['super2-a', 0, 2, 2], velha: 'super-liter
 def(35, CINE({ nome: 'regularidades-cosmicas', arte: ['super2-a', 0, 4, 4], velha: 'super-demarcacao', startup: 16, active: 8, caixa: [[60, -300, 400, 90]],
   cine: { dur: 220, dist: 280, golpes: [[95, 50], [115, 50], [135, 50], [155, 130]], reacao: [[0, 0], [90, 1], [152, 4]],
     cena: { falas: [[40, 'REGULARIDADES CÓSMICAS!'], [160, 'ÁREA PROTEGIDA!']], vitima: [[0, 'normal']],
-      objetos: [{ fx: 'marina-silva/s2-cosmos', de: 30, ate: 95, alvo: 'tela', k: 1.2, luz: true }, { fx: 'marina-silva/arvore', de: 60, ate: 220, alvo: 'v', dx: -40, dy: -200, k: 0.9, atras: true, uma: true },
+      objetos: [{ fx: 'marina-silva/s2-cosmos', de: 30, ate: 95, alvo: 'tela', k: 1.2, luz: true, alfa: 0.5 }, { fx: 'marina-silva/arvore', de: 60, ate: 220, alvo: 'v', dx: -40, dy: -200, k: 0.9, atras: true, uma: true },
         { fx: 'marina-silva/cipo', de: 90, ate: 155, alvo: 'v', dy: -200, k: 0.6 }, { fx: 'marina-silva/arara', de: 115, ate: 170, alvo: 'v', dy: -400, k: 0.45 },
         { fx: 'marina-silva/s2-placa.webp', de: 152, ate: 220, alvo: 'v', dx: 60, dy: -200, k: 0.4, anim: 'cai' }],
       tinta: [[152, '#3aa655', 0.3]], sons: [[60, 'carregar-energia'], [155, 'queda-chao']] } } }));
@@ -192,7 +192,7 @@ def(41, CINE({ nome: 'caneta-azul-azul-caneta', arte: ['super2-a', 0, 3, 3], vel
 def(44, CINE({ nome: 'levanta', arte: ['super2-a', 1, 1, 1], velha: 'super-arise', startup: 22, active: 4, recovery: 28,
   proj: PRJ({ em: 22, vx: 900, w: 200, h: 360, y: 0, vida: 120, dmg: 30, arte: 'jin-woo/cavaleiro-sombra', k: 0.8, dy: -190 }),
   cine: { dur: 210, golpes: [[60, 30], [75, 30], [90, 30], [105, 30], [128, 160]], reacao: [[0, 0], [40, 1], [125, 5], [160, 4]],
-    cena: { falas: [[20, 'LEVANTA!']], janela: [[5, 'SISTEMA · LEVEL UP!'], [170, 'SISTEMA · Inimigo derrotado. +1000 XP']], vitima: [[0, 'normal'], [125, 'voa'], [160, 'normal']],
+    cena: { falas: [[20, 'LEVANTA!']], janela: [[5, 'SISTEMA · LEVEL UP!'], [170, 'SISTEMA · Derrotado! +1000 XP']], vitima: [[0, 'normal'], [125, 'voa'], [160, 'normal']],
       objetos: [{ fx: 'jin-woo/portal-sombra', de: 20, ate: 60, alvo: 'v', dy: -30, k: 0.9 }, { fx: 'jin-woo/cavaleiro-sombra', de: 40, ate: 120, alvo: 'v', dx: -170, dy: -190, k: 0.7 },
         { fx: 'jin-woo/inseto-sombra', de: 45, ate: 120, alvo: 'v', dx: 170, dy: -190, k: 0.7 }, { fx: 'jin-woo/corte-sombra', de: 124, ate: 150, alvo: 'v', dy: -220, k: 0.9, luz: true, uma: true }],
       sons: [[20, 'teleporte'], [128, 'whoosh-forte']] } } }));

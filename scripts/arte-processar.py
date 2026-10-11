@@ -35,16 +35,21 @@ def black_to_alpha(cell):
 
 
 def dark_to_alpha(cell):
-    """Opaque art the generator drew over a dark glow instead of magenta: the dark area connected to the cell's
-    border becomes transparent (grown from the edges, so the black outlines inside the drawing stay)."""
+    """Opaque art the generator drew over a dark or glowing background instead of magenta: the background is
+    grown from the cell's border through smooth color steps (a glow is a gradient), and stops at the drawing's
+    outlines, which are sharp edges."""
     a = np.asarray(cell.convert('RGB')).astype(np.int16)
-    dark = a.max(axis=2) < 70
-    fundo = np.zeros_like(dark)
-    fundo[0, :] = dark[0, :]; fundo[-1, :] = dark[-1, :]; fundo[:, 0] = dark[:, 0]; fundo[:, -1] = dark[:, -1]
+    h, w, _ = a.shape
+    fundo = np.zeros((h, w), bool)
+    fundo[0, :] = fundo[-1, :] = True; fundo[:, 0] = fundo[:, -1] = True
+    def passo(dst, src, adst, asrc):
+        return src & (np.abs(adst - asrc).sum(axis=2) < 24)
     while True:
         g = fundo.copy()
-        g[1:, :] |= fundo[:-1, :]; g[:-1, :] |= fundo[1:, :]; g[:, 1:] |= fundo[:, :-1]; g[:, :-1] |= fundo[:, 1:]
-        g &= dark
+        g[1:, :] |= passo(g[1:, :], fundo[:-1, :], a[1:, :], a[:-1, :])
+        g[:-1, :] |= passo(g[:-1, :], fundo[1:, :], a[:-1, :], a[1:, :])
+        g[:, 1:] |= passo(g[:, 1:], fundo[:, :-1], a[:, 1:], a[:, :-1])
+        g[:, :-1] |= passo(g[:, :-1], fundo[:, 1:], a[:, :-1], a[:, 1:])
         if (g == fundo).all():
             break
         fundo = g
