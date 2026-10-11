@@ -15,13 +15,15 @@ const ok = (c, m) => { console.log(`${c ? 'OK  ' : 'FALHA'} ${m}`); if (!c) falh
 let seed = 12345;
 const rnd = () => ((seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) / 4294967296);
 
-function cenario({ nome, lat = [30, 30], jitter = 20, soluco = null, atraso = 2, ticks = 12000, skew = 37 }) {
+function cenario({ nome, lat = [30, 30], jitter = 20, soluco = null, atraso = 2, ticks = 12000, skew = 37, queda = null }) {
   seed = 777;
   const inicial = novoEstado(ctx, 5);
   const fila = [];                 // {t, para, lote}
   const ultimaEntrega = [0, 0];    // keeps per-sender order (TCP)
   const espect = new Espectador(ctx, inicial);
+  const hubLog = [[], []];         // what the Hub logged from each seat (the reconnecting PC rebuilds from it)
   const enviar = (de) => (lote) => {
+    lote.bytes.forEach((b, i) => { hubLog[de][lote.de + i] = b; });
     const t0 = agora;
     let t = t0 + lat[de] + lat[1 - de] + rnd() * jitter;
     if (soluco && t0 >= soluco[0] && t0 < soluco[1]) t = Math.max(t, soluco[1] + lat[1 - de]);
@@ -34,7 +36,7 @@ function cenario({ nome, lat = [30, 30], jitter = 20, soluco = null, atraso = 2,
   const pcs = [0, 1].map((p) => new SessaoRollback({ ctx, estado: inicial, eu: p, atraso, onEnviar: enviar(p) }));
   const verdade = [[], []];        // what each player really pressed per tick of their own session
   const cur = [0, 0];
-  let agora = 0;
+  let agora = 0, voltou = -1;
   const passo = 1000 / 60;
   const prox = [0, skew];          // PC 1 starts later
   while ((pcs[0].atual < ticks || pcs[1].atual < ticks) && agora < ticks * passo * 1.5 + 5000) {
@@ -42,11 +44,25 @@ function cenario({ nome, lat = [30, 30], jitter = 20, soluco = null, atraso = 2,
     for (let i = fila.length - 1; i >= 0; i--) {
       if (fila[i].t <= agora) {
         const m = fila.splice(i, 1)[0];
+        if (queda && m.para === 1 && agora >= queda[0] && agora < queda[1]) continue;   // PC 1 is down: lost
         if (m.para === 2) espect.receber(m.de, m.lote.de, m.lote.bytes); else pcs[m.para].receber(m.lote);
       }
     }
     fila.sort((a, b) => a.t - b.t);
+    // PC 1 comes back: a new session rebuilt from the Hub's log (luta:log), like mesa.js does after a reconnect
+    if (queda && agora === queda[1]) {
+      const log = hubLog.map((a) => Uint8Array.from({ length: a.length }, (_, i) => a[i] ?? 0));
+      const f0 = Math.min(log[0].length, log[1].length), r0 = copiar(inicial);
+      for (let f = 0; f < f0; f++) step(r0, log[0][f], log[1][f], ctx);
+      const novo = new SessaoRollback({ ctx, estado: inicial, eu: 1, atraso, onEnviar: enviar(1) });
+      novo.retomar(r0, f0, [...log[1]], [...log[0]]);
+      for (let f = log[1].length; f < verdade[1].length; f++) verdade[1][f] = undefined;   // never reached the Hub: lost
+      for (let f = log[1].length; f < f0 + atraso; f++) verdade[1][f] = 0;
+      pcs[1] = novo;
+      voltou = f0;
+    }
     for (let p = 0; p < 2; p++) {
+      if (queda && p === 1 && agora >= queda[0] && agora < queda[1]) continue;     // down: no ticks
       if (agora < prox[p]) continue;
       prox[p] += passo * (p ? 1.0007 : 1);       // PC 1's clock is a little slow
       if (pcs[p].atual >= ticks) { pcs[p].enviar(true); continue; }
@@ -65,7 +81,7 @@ function cenario({ nome, lat = [30, 30], jitter = 20, soluco = null, atraso = 2,
   const fim = Math.min(pcs[0].atual, pcs[1].atual);
   for (let f = 0; f < fim; f++) step(r, verdade[0][f] ?? 0, verdade[1][f] ?? 0, ctx);
   const csA = checksum(pcs[0].s), csB = checksum(pcs[1].s), csR = checksum(r);
-  console.log(`-- ${nome}: tick A ${pcs[0].atual} B ${pcs[1].atual}, espectador ${espect.atual}`);
+  console.log(`-- ${nome}: tick A ${pcs[0].atual} B ${pcs[1].atual}, espectador ${espect.atual}${voltou >= 0 ? `, B voltou no quadro ${voltou}` : ''}`);
   for (const p of [0, 1]) console.log(`   PC${p}: ${JSON.stringify(pcs[p].stats)} dessinc ${pcs[p].dessincronias}`);
   ok(pcs[0].atual === pcs[1].atual, `${nome}: os dois chegaram ao mesmo quadro (${pcs[0].atual})`);
   ok(csA === csB && csA === csR, `${nome}: estados iguais nos dois PCs e no replay offline`);
@@ -80,6 +96,7 @@ function cenario({ nome, lat = [30, 30], jitter = 20, soluco = null, atraso = 2,
 cenario({ nome: 'rede boa (30+30 ms)', lat: [15, 15], jitter: 10, atraso: 1 });
 cenario({ nome: 'rede média (60 ms ± 20)', lat: [30, 30], jitter: 20, atraso: 2 });
 cenario({ nome: 'rede ruim + engasgo de 500 ms', lat: [50, 70], jitter: 40, atraso: 3, soluco: [60000, 60500] });
+cenario({ nome: 'Beto cai 3 s no meio e volta pelo log do Hub', lat: [30, 30], jitter: 20, atraso: 2, queda: [70000, 73000] });
 
 console.log(falhas ? `\n${falhas} falha(s)` : '\ntudo OK');
 process.exit(falhas ? 1 : 0);
