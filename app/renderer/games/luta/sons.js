@@ -29,6 +29,7 @@ export function criarSons(assets, slugs, volume = () => 0.7) {
     if (e.t === 'projetil') { sfx('projetil', 0.5); voz(e.p, 'golpe-forte', e.f); }
     if (e.t === 'super') { sfx('super-ativacao', 0.8); voz(e.p, 'poder', e.f); }
     if (e.t === 'choque') sfx('explosao', 0.6);
+    if (e.t === 'contra') { sfx('teleporte', 0.6); voz(e.p, 'golpe-forte', e.f); }
     if (e.t === 'pousou') sfx('aterrissar', 0.35);
     if (e.t === 'chao') sfx('queda-chao', 0.7);
     if (e.t === 'ko') sfx('ko', 0.8);

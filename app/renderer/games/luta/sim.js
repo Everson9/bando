@@ -155,11 +155,13 @@ const consumir = (s, b, slot) => { s[b + slot] = -1000; };
 
 function mudar(s, b, st) { s[b + F.ST] = st; s[b + F.STF] = 0; }
 
-function iniciarGolpe(s, b, id, ev, p) {
+function iniciarGolpe(s, b, id, ev, p, prm) {
   s[b + F.MOVE] = id; s[b + F.HIT] = 0; s[b + F.MHIT] = 0;
   const m = MOVES[id];
   if (m.custo) s[b + F.METER] = Math.max(0, s[b + F.METER] - m.custo);
   if (m.invul) s[b + F.INVUL] = m.invul;
+  if (m.barra) s[b + F.METER] = Math.min(METER_MAX, s[b + F.METER] + m.barra);
+  if (m.cura && prm) s[b + F.HP] = Math.min(prm.vida, s[b + F.HP] + m.cura);
   if (m.super && ev) ev.push({ f: s[G.FRAME], t: 'super', p, m: id });
   if (id !== JKICK) { mudar(s, b, ST.ATTACK); s[b + F.VX] = 0; } else { s[b + F.STF] = 0; s[b + F.AIRATK] = 1; }
   if (ev) ev.push({ f: s[G.FRAME], t: 'golpe', p, m: id });
@@ -172,9 +174,9 @@ function agirNoChao(s, b, inp, ev, p, prm) {
     consumir(s, b, F.PB_SP);
     const e = prm.especiais;
     if (e) {
-      if (e.super && s[b + F.METER] >= METER_MAX && ((inp & HP) || apertou(s, b, F.PB_HP))) { consumir(s, b, F.PB_HP); return iniciarGolpe(s, b, e.super, ev, p); }
+      if (e.super && s[b + F.METER] >= METER_MAX && ((inp & HP) || apertou(s, b, F.PB_HP))) { consumir(s, b, F.PB_HP); return iniciarGolpe(s, b, e.super, ev, p, prm); }
       const id = frente(s, b, inp) && e.esp2 ? e.esp2 : e.esp1;
-      if (id) return iniciarGolpe(s, b, id, ev, p);
+      if (id) return iniciarGolpe(s, b, id, ev, p, prm);
     }
   }
   if (apertou(s, b, F.PB_HP)) { consumir(s, b, F.PB_HP); return iniciarGolpe(s, b, HEAVY, ev, p); }
@@ -270,7 +272,7 @@ function golpeAtivo(s, b) {
   const id = s[b + F.MOVE];
   if (!id) return 0;
   const m = MOVES[id];
-  if (m.proj) return 0;                                   // the projectile does the hitting
+  if (m.proj || m.contra || !(m.caixa || !m.quadros)) return 0;   // projectile / counter / no hitbox: nothing to hit with
   const f = id === JKICK ? s[b + F.STF] - s[b + F.SLIDE] : s[b + F.STF];
   if (!(f >= m.startup && f < m.startup + m.active)) return 0;
   if (s[b + F.HIT] && !(m.multi && f - s[b + F.MHIT] >= m.multi)) return 0;
@@ -299,7 +301,11 @@ function resolverGolpes(s, ctx, inps, ev) {
     if (!hit || !hurt) continue;
     let toca = false;
     for (const h of hit) for (const u of hurt) if (sobrepoe(h, u)) toca = true;
-    if (toca) res[p] = { id, bloqueio: podeDefender(s, d, inps[1 - p], MOVES[id].nivel) };
+    if (!toca) continue;
+    const m = MOVES[id];
+    if (m.agarrao && (s[d + F.Y] > 0 || dst === ST.KD)) continue;     // a grab only catches someone on the ground
+    if (contraAtivo(s, d)) { res[p] = { id, contra: true }; continue; }
+    res[p] = { id, bloqueio: m.agarrao ? 0 : podeDefender(s, d, inps[1 - p], m.nivel) };
   }
   let stop = 0;
   for (let p = 0; p < 2; p++) {
@@ -308,9 +314,24 @@ function resolverGolpes(s, ctx, inps, ev) {
     const a = fb(p), d = fb(1 - p), m = MOVES[r.id];
     s[a + F.HIT] = 1; s[a + F.MHIT] = s[a + F.STF];
     const dir = s[d + F.X] > s[a + F.X] ? 1 : s[d + F.X] < s[a + F.X] ? -1 : s[a + F.FACE];
+    if (r.contra) {                                     // the defender's counter answers: the attacker takes it
+      const cid = s[d + F.MOVE];
+      s[d + F.HIT] = 1;
+      if (ev) ev.push({ f: s[G.FRAME], t: 'contra', p: 1 - p, m: cid });
+      stop = Math.max(stop, aplicarGolpe(s, 1 - p, MOVES[cid], cid, 0, -dir, ev));
+      continue;
+    }
     stop = Math.max(stop, aplicarGolpe(s, p, m, r.id, r.bloqueio, dir, ev));
   }
   if (stop) s[G.HITSTOP] = stop;
+}
+
+// A fighter inside the active ticks of a counter move (and it has not answered yet).
+function contraAtivo(s, d) {
+  const id = s[d + F.MOVE];
+  if (!id || s[d + F.ST] !== ST.ATTACK || s[d + F.HIT]) return false;
+  const m = MOVES[id], f = s[d + F.STF];
+  return !!m.contra && f >= m.startup && f < m.startup + m.active;
 }
 
 // One hit (a move or a projectile) of player pa on the other one. Returns the hitstop it causes.
@@ -352,7 +373,7 @@ function lancarProjetil(s, p, id, ev) {
     const q = pj(i);
     if (s[q + PJ.ON]) continue;
     s[q + PJ.ON] = 1; s[q + PJ.DONO] = p; s[q + PJ.MOVE] = id;
-    s[q + PJ.X] = s[b + F.X] + s[b + F.FACE] * 120 * FP; s[q + PJ.Y] = pr.y * FP;
+    s[q + PJ.X] = s[b + F.X] + s[b + F.FACE] * pr.x0 * FP; s[q + PJ.Y] = pr.y * FP;
     s[q + PJ.VX] = pr.vx * s[b + F.FACE]; s[q + PJ.VIDA] = pr.vida; s[q + PJ.T] = 0;
     if (ev) ev.push({ f: s[G.FRAME], t: 'projetil', p, m: id });
     return;
@@ -373,7 +394,11 @@ function projeteis(s, ctx, inps, ativo, ev) {
   for (let i = 0; i < PJ_N; i++) for (let j = i + 1; j < PJ_N; j++) {
     const a = pj(i), c = pj(j);
     if (s[a + PJ.ON] && s[c + PJ.ON] && s[a + PJ.DONO] !== s[c + PJ.DONO] && sobrepoe(caixaProjetil(s, a), caixaProjetil(s, c))) {
-      s[a + PJ.ON] = 0; s[c + PJ.ON] = 0;
+      // a shield (the blackboard) stops the other projectile and stays; two normal ones cancel
+      const ea = MOVES[s[a + PJ.MOVE]].proj.escudo, ec = MOVES[s[c + PJ.MOVE]].proj.escudo;
+      if (ea && ec) continue;
+      if (!ea) s[a + PJ.ON] = 0;
+      if (!ec) s[c + PJ.ON] = 0;
       if (ev) ev.push({ f: s[G.FRAME], t: 'choque', x: (s[a + PJ.X] + s[c + PJ.X]) >> 1, y: -s[a + PJ.Y] - 60 * FP });
     }
   }
@@ -389,7 +414,9 @@ function projeteis(s, ctx, inps, ativo, ev) {
     const box = caixaProjetil(s, q);
     if (!hurt.some((u) => sobrepoe(box, u))) continue;
     const id = s[q + PJ.MOVE], pr = MOVES[id].proj;
+    if (pr.escudo) continue;
     s[q + PJ.ON] = 0;
+    if (contraAtivo(s, d)) { s[d + F.HIT] = 1; if (ev) ev.push({ f: s[G.FRAME], t: 'contra', p: 1 - dono, m: s[d + F.MOVE] }); continue; }
     const dir = s[q + PJ.VX] > 0 ? 1 : -1;
     stop = Math.max(stop, aplicarGolpe(s, dono, pr, id, podeDefender(s, d, inps[1 - dono], pr.nivel), dir, ev));
   }

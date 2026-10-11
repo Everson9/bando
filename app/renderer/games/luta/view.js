@@ -10,14 +10,6 @@ const ESCALA = W / CAM_W;              // world px -> screen px
 const CHAO = 650;                      // floor line on screen
 const FX_TICKS = 3;                    // effect sheets: 6 cells, 3 ticks each
 
-// projectile art (sheet in fx/<path>, art faces right) and its drawing size
-const PROJ_FX = { 'onda-chao': { fx: 'joao-gomes/onda-chao', k: 0.55, dy: -50 }, 'onda-sonora': { fx: 'chico-science/onda-sonora', k: 0.6, dy: -230 }, caranguejo: { fx: 'chico-science/caranguejo', k: 0.38, dy: -55 } };
-// art drawn with a fighter during a move: effect, size, dx/dy from the feet, behind the fighter, only while active
-const MOVE_FX = {
-  6: { fx: 'joao-gomes/laco', k: 0.62, dx: 230, dy: -300, ativo: true },
-  8: { fx: 'joao-gomes/cavalo', k: 1.0, dx: -10, dy: -170, atras: true, ativo: true },
-  11: { fx: 'chico-science/onda-sonora', k: 1.25, dx: 260, dy: -230, ativo: true, luz: true },
-};
 const TEXTO_IMG = { 'SUPER!': 'super', 'LUTE!': 'lute', 'K.O.': 'ko', 'TEMPO!': 'tempo', 'ROUND 1': 'round-1', 'ROUND 2': 'round-2', 'ROUND FINAL': 'round-final', 'EMPATE': 'empate', 'PERFEITO!': 'perfeito' };
 
 export class Tela {
@@ -73,7 +65,9 @@ export class Tela {
 
     // stage: art drawn over STAGE_W world px, floor line at 88% of the art height
     g.fillStyle = '#16121f'; g.fillRect(-20, -20, W + 40, H + 40);
-    const fundo = this.a.imgs[`cenarios/${this.mapa}.webp`];
+    // a super with its own scene replaces the stage while it lasts
+    let fundo = this.a.imgs[`cenarios/${this.mapa}.webp`];
+    for (let p = 0; p < 2; p++) { const id = s[fb(p) + F.MOVE], m = id && s[fb(p) + F.ST] === ST.ATTACK ? MOVES[id] : null; if (m?.fundo && this.a.imgs[m.fundo]) fundo = this.a.imgs[m.fundo]; }
     if (fundo) {
       const k = (STAGE_W / fundo.width) * ESCALA;
       g.drawImage(fundo, -ox * ESCALA, CHAO - fundo.height * 0.88 * k, STAGE_W * ESCALA, fundo.height * k);
@@ -105,29 +99,33 @@ export class Tela {
 
   // frame i (1-6) of an effect sheet at fx/<path>/<name>_0i.webp
   fx(path, i) { const nome = path.split('/').pop(); return this.a.imgs[`fx/${path}/${nome}_0${i}.webp`]; }
+  // a move's art: a single prop image (path ending in .webp) or a 6-cell sheet animated by age t (4 ticks per cell)
+  arteFx(path, t) { return path.endsWith('.webp') ? this.a.imgs[`fx/${path}`] : this.fx(path, 1 + (((t / 4) | 0) % 6)); }
 
   projeteis(s, sx) {
     const g = this.g;
     for (let i = 0; i < PJ_N; i++) {
       const q = pj(i);
       if (!s[q + PJ.ON]) continue;
-      const m = MOVES[s[q + PJ.MOVE]], d = PROJ_FX[m.proj.tipo];
-      if (!d) continue;
-      const im = this.fx(d.fx, 1 + (((s[q + PJ.T] / 4) | 0) % 6));
+      const d = MOVES[s[q + PJ.MOVE]].proj;
+      if (!d.arte) continue;
+      const im = this.arteFx(d.arte, s[q + PJ.T]);
       if (!im) continue;
-      const t = 512 * d.k * ESCALA, x = sx(s[q + PJ.X] / FP), y = CHAO + (d.dy - s[q + PJ.Y] / FP) * ESCALA;
-      g.save(); g.translate(x, y); if (s[q + PJ.VX] < 0) g.scale(-1, 1);
-      g.drawImage(im, -t / 2, -t / 2, t, t); g.restore();
+      const k = d.k * ESCALA, w = (d.arte.endsWith('.webp') ? im.width : 512) * k, h = (d.arte.endsWith('.webp') ? im.height : 512) * k;
+      const x = sx(s[q + PJ.X] / FP), y = CHAO + (d.dy - s[q + PJ.Y] / FP) * ESCALA;
+      const face = s[q + PJ.VX] < 0 || (s[q + PJ.VX] === 0 && s[fb(s[q + PJ.DONO]) + F.FACE] < 0) ? -1 : 1;
+      g.save(); g.translate(x, y); if (face < 0) g.scale(-1, 1);
+      g.drawImage(im, -w / 2, -h / 2, w, h); g.restore();
     }
   }
 
   // art that comes with a move (the lasso, the horse, the super's sound wave), behind or in front of the fighter
   acessorio(s, p, sx, atras) {
-    const b = fb(p), id = s[b + F.MOVE], d = MOVE_FX[id];
+    const b = fb(p), id = s[b + F.MOVE], m = id ? MOVES[id] : null, d = m?.acessorio;
     if (!d || !!d.atras !== atras || s[b + F.ST] !== ST.ATTACK) return;
-    const m = MOVES[id], f = s[b + F.STF];
-    if (d.ativo && (f < m.startup || f >= m.startup + m.active)) return;
-    const im = this.fx(d.fx, 1 + (((f / 4) | 0) % 6));
+    const f = s[b + F.STF];
+    if (f < m.startup || f >= m.startup + m.active) return;
+    const im = this.arteFx(d.fx, f);
     if (!im) return;
     const g = this.g, t = 512 * d.k * ESCALA, face = s[b + F.FACE];
     const x = sx(s[b + F.X] / FP) + d.dx * ESCALA * face, y = CHAO + (d.dy - s[b + F.Y] / FP) * ESCALA;

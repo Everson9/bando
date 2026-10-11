@@ -171,6 +171,73 @@ function segurar(s, n, a, b) { const ev = []; for (let i = 0; i < n; i++) step(s
   ok(ev.some((e) => e.t === 'super' && e.p === 1) && ev.filter((e) => e.t === 'acerto' && e.m === 11).length >= 2, 'super manguebeat do Chico acerta várias vezes');
 }
 
+// 3c. every fighter's three specials fire and do their thing, against a dummy (Chico) at a few distances
+{
+  const { ESPECIAIS, MOVES } = await import('../app/renderer/games/luta/golpes.js');
+  const { contexto } = await import('../app/renderer/games/luta/apurar.js');
+  const { TODOS } = await import('../app/renderer/games/luta/elenco.js');
+  const ruins = [];
+  for (const slug of Object.keys(ESPECIAIS)) {
+    if (!TODOS[slug]) continue;
+    const c = contexto([slug, 'chico-science']);
+    for (const [botao, id] of Object.entries(ESPECIAIS[slug])) {
+      const m = MOVES[id];
+      let feito = false;
+      for (const dist of [200, 330, 480, 650]) {
+        const s = novoEstado(c, 1);
+        for (let i = 0; i < 100; i++) step(s, 0, 0, c);
+        const meio = s[fb(0) + F.X] + s[fb(1) + F.X] >> 1;
+        s[fb(0) + F.X] = meio - (dist >> 1) * FP; s[fb(1) + F.X] = meio + (dist >> 1) * FP;
+        if (botao === 'super') s[fb(0) + F.METER] = 1000;
+        const hp0 = s[fb(0) + F.HP], meter0 = s[fb(0) + F.METER];
+        if (m.cura) s[fb(0) + F.HP] = hp0 - 200;
+        const inp = botao === 'esp2' ? 128 | RIGHT : botao === 'super' ? 128 | HP : 128;
+        const ev = [];
+        step(s, inp, 0, c, ev);
+        if (m.contra) {
+          // the dummy attacks into the counter: a punch, and a sweep for the ones that duck or fall (the art dodges high)
+          const base = copiar(s);
+          for (const atk of [LP, KK | DOWN]) {
+            const t = copiar(base), ev2 = [];
+            for (let i = 0; i < m.startup + 2; i++) step(t, 0, 0, c, ev2);
+            t[fb(1) + F.X] = t[fb(0) + F.X] + Math.min(dist, 200) * FP;
+            for (let i = 0; i < 30; i++) step(t, 0, i === 0 ? atk : (atk & DOWN), c, ev2);
+            if (ev2.some((e) => e.t === 'contra') && ev2.some((e) => e.t === 'acerto' && e.m === id)) feito = true;
+          }
+        } else {
+          for (let i = 0; i < 160; i++) step(s, 0, 0, c, ev);
+          const saiu = ev.some((e) => (e.t === 'golpe' || e.t === 'super') && e.m === id);
+          if (m.dmg || m.proj?.dmg) feito = saiu && ev.some((e) => e.t === 'acerto' && e.m === id);
+          else if (m.barra) feito = saiu && s[fb(0) + F.METER] > meter0;
+          else if (m.cura) feito = saiu && s[fb(0) + F.HP] > hp0 - 200;
+          else feito = saiu;                                // shield / movement: it just has to come out
+        }
+        if (feito) break;
+      }
+      if (!feito) ruins.push(`${slug}:${m.nome}`);
+    }
+  }
+  ok(!ruins.length, `os 42 especiais dos 14 lutadores saem e fazem efeito${ruins.length ? ` (falharam: ${ruins.join(', ')})` : ''}`);
+  // synctest with specials for a few mixed pairs
+  let divergiu = null;
+  for (const par of [['balestrin', 'nami'], ['keanu', 'jesus'], ['cariani', 'jin-woo'], ['peter-griffin', 'bistecone']]) {
+    const c = contexto(par), ins = entradas(3000, par[0].length * 31 + par[1].length);
+    const s = novoEstado(c, 3), hist = [];
+    for (let i = 0; i < 3000 && !divergiu; i++) {
+      hist.push(copiar(s));
+      step(s, ins[0][i], ins[1][i], c);
+      const k = 1 + (i % 8);
+      if (i + 1 >= k) {
+        const r = copiar(hist[i + 1 - k]);
+        for (let j = i + 1 - k; j <= i; j++) step(r, ins[0][j], ins[1][j], c);
+        if (checksum(r) !== checksum(s)) divergiu = `${par.join(' x ')} no quadro ${i}`;
+      }
+      if (hist.length > 16) hist[hist.length - 17] = null;
+    }
+  }
+  ok(!divergiu, `synctest com especiais em 4 duplas variadas${divergiu ? ` (divergiu: ${divergiu})` : ''}`);
+}
+
 // 4. SIM_VER must follow the sim files (both apps and the server compare it)
 {
   const { spawnSync } = await import('node:child_process');
