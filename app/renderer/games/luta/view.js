@@ -167,7 +167,63 @@ export class Tela {
     }
   }
 
+  // HUD with the generated art (frame, portrait slot, super segments, clock); measured interiors in art px:
+  // health frame 2172x421: portrait circle center (220, 210) r 115, bar 380-1980 x 143-279;
+  // super frame 1532x225: segments [112-520] [565-968] [1013-1420] x 61-166; clock 1243x849: circle center (621, 435).
+  hudArte(s) {
+    const g = this.g, A = this.a.imgs;
+    const fv = A['ui/hud-barra-vida.webp'], fs = A['ui/hud-barra-super.webp'], fr = A['ui/hud-relogio.webp'];
+    if (!fv || !fs || !fr) return false;
+    const kv = 560 / fv.width, ks = 300 / fs.width, kr = 150 / fr.width;
+    for (let p = 0; p < 2; p++) {
+      const b = fb(p), x0 = p ? W - 14 - 560 : 14, y0 = 6;
+      const espelho = (x, w) => (p ? x0 + (fv.width - x - w) * kv : x0 + x * kv);
+      // bar fill under the frame (drains toward the center), red trail of the recent damage
+      const vida = Math.max(0, s[b + F.HP] / (this.vidaMax?.[p] || 1000));
+      this.rastro ||= [1, 1];
+      this.rastro[p] = Math.max(vida, this.rastro[p] - 0.006);
+      const bx = espelho(380, 1600), bw = 1600 * kv, by = y0 + 143 * kv, bh = 136 * kv;
+      g.fillStyle = '#2a0f12'; g.fillRect(bx, by, bw, bh);
+      const fill = (v, cor) => { g.fillStyle = cor; const w = bw * v; g.fillRect(p ? bx + bw - w : bx, by, w, bh); };
+      fill(this.rastro[p], '#d93a2b');
+      fill(vida, vida > 0.3 ? '#ffb020' : '#ff5a3a');
+      // portrait in the round slot
+      const ret = A[`retratos/${this.slugs[p]}.webp`];
+      const cx = espelho(105, 230) + 115 * kv, cy = y0 + 210 * kv, r = 113 * kv;
+      g.save(); g.beginPath(); g.arc(cx, cy, r, 0, Math.PI * 2); g.clip(); g.fillStyle = '#15171c'; g.fillRect(cx - r, cy - r, r * 2, r * 2);
+      if (ret) { const k = (r * 2.3) / Math.max(ret.width, ret.height); g.translate(cx, cy); if (p) g.scale(-1, 1); g.drawImage(ret, -ret.width * k / 2, -ret.height * k * 0.42, ret.width * k, ret.height * k); }
+      g.restore();
+      g.save(); if (p) { g.translate(x0 + 560, y0); g.scale(-1, 1); g.drawImage(fv, 0, 0, 560, fv.height * kv); } else g.drawImage(fv, x0, y0, 560, fv.height * kv); g.restore();
+      // super meter: 3 segments
+      const sx0 = p ? W - 112 - 300 : 112, sy0 = y0 + fv.height * kv - 6;
+      const meter = s[b + F.METER] / 1000;
+      [[112, 520], [565, 968], [1013, 1420]].forEach(([a0, a1], i) => {
+        const v = Math.max(0, Math.min(1, meter * 3 - i));
+        const xa = p ? sx0 + (fs.width - a1) * ks : sx0 + a0 * ks, wa = (a1 - a0) * ks;
+        g.fillStyle = '#1a1024'; g.fillRect(xa, sy0 + 61 * ks, wa, 105 * ks);
+        g.fillStyle = meter >= 1 ? ((s[G.FRAME] >> 3) & 1 ? '#d58cff' : '#b066ff') : '#9a55e8';
+        g.fillRect(p ? xa + wa * (1 - v) : xa, sy0 + 61 * ks, wa * v, 105 * ks);
+      });
+      g.drawImage(fs, sx0, sy0, 300, fs.height * ks);
+      g.font = '700 18px "Barlow Condensed", sans-serif'; g.textBaseline = 'top'; g.lineWidth = 4; g.strokeStyle = '#0d0a12'; g.fillStyle = '#fff';
+      g.textAlign = p ? 'right' : 'left';
+      const nx = p ? W - 112 : 112, ny = sy0 + fs.height * ks - 2;
+      g.strokeText(this.nomes[p], nx, ny); g.fillText(this.nomes[p], nx, ny);
+    }
+    // clock and round pips
+    const rx = W / 2 - 75;
+    g.drawImage(fr, rx, -4, 150, fr.height * kr);
+    g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = '800 40px "Barlow Condensed", sans-serif'; g.fillStyle = '#fff';
+    g.fillText(String(Math.ceil(s[G.TIMER] / 60)).padStart(2, '0'), W / 2, -4 + 435 * kr);
+    for (let p = 0; p < 2; p++) for (let k = 0; k < 2; k++) {
+      g.fillStyle = s[G.WINS0 + p] > k ? '#ffd23f' : 'rgba(255,255,255,0.22)';
+      g.beginPath(); g.arc(W / 2 + (p ? 1 : -1) * (92 + k * 20), 100, 7, 0, Math.PI * 2); g.fill();
+    }
+    return true;
+  }
+
   hud(s) {
+    if (this.hudArte(s)) return this.textoCentral(s);
     const g = this.g;
     const vida = (p) => s[fb(p) + F.HP] / (this.vidaMax?.[p] || 1000);
     const barra = (x, w, v, dir) => {
@@ -191,6 +247,11 @@ export class Tela {
       g.fillStyle = s[G.WINS0 + p] > k ? '#ffd23f' : 'rgba(255,255,255,0.25)';
       g.beginPath(); g.arc(W / 2 + (p ? 1 : -1) * (70 + k * 22), 72, 7, 0, Math.PI * 2); g.fill();
     }
+    this.textoCentral(s);
+  }
+
+  textoCentral(s) {
+    const g = this.g;
     if (this.texto && s[G.FRAME] - this.texto.desde > this.texto.dur) this.texto = null;
     let t = this.texto?.t;
     if (!t && this.superAte && s[G.FRAME] <= this.superAte) t = 'SUPER!';

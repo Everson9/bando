@@ -30,7 +30,8 @@ export class AssetsLuta {
   async carregarLuta(slugs, mapa, onProgresso = () => {}) {
     await this.iniciar();
     const tarefas = [];
-    for (const slug of new Set(slugs)) tarefas.push(() => this.carregarAtlas(slug));
+    for (const slug of new Set(slugs)) { tarefas.push(() => this.carregarAtlas(slug)); tarefas.push(() => this.carregarImg(`retratos/${slug}.webp`)); }
+    for (const h of ['barra-vida', 'barra-super', 'relogio']) tarefas.push(() => this.carregarImg(`ui/hud-${h}.webp`));
     if (mapa) tarefas.push(() => this.carregarImg(`cenarios/${mapa}.webp`));
     for (const t of ['lute', 'ko', 'round-1', 'round-2', 'round-final', 'tempo', 'vitoria', 'empate', 'perfeito', 'super']) tarefas.push(() => this.carregarImg(`ui/texto-${t}.webp`));
     for (const fx of ['impacto-leve', 'impacto-forte', 'bloqueio', 'poeira', 'super-ativacao']) for (let i = 1; i <= 6; i++) tarefas.push(() => this.carregarImg(`fx/comum/${fx}/${fx}_0${i}.webp`));
