@@ -8,6 +8,7 @@
 - Testes verdes: luta-sim (cena + super defendido), luta-rollback, luta-servidor, jogos, sim-jogos, sim-luta.
 - **A arte nova está só neste PC** (assets/ é ignorado no git): no lançamento, `node scripts/luta-subir.js --remote` sobe tudo (já era passo do lançamento).
 - Preview pra testar: `env -u ELECTRON_RUN_AS_NODE npx electron test/luta-preview.js` (treino: Tab troca modo, I+U com a barra cheia = super).
+- Depois: as 14 cenas conferidas em foto e enquadradas (f1035af); **sons próprios** dos especiais e supers, 30 sintetizados em `scripts/som-gerar.js` (d6720a4) — validados por número, o dono ainda não ouviu.
 
 ## 11/10 tarde — pedidos do dono FEITOS (dono fora, /loop; nada publicado). Ele testa de novo.
 Preview do Bando inteiro com bot: `env -u ELECTRON_RUN_AS_NODE npx electron test/luta-preview.js`.
