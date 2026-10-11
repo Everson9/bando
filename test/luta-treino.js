@@ -31,6 +31,13 @@ app.whenReady().then(async () => {
   const cena = process.argv.includes('--cena') ? process.argv[process.argv.indexOf('--cena') + 1] : null;
   if (cena) {
     if (cena === 'super') await win.webContents.executeJavaScript('window.__luta.estado()[16 + 6] = 1000');
+    if (cena === 'vitoria') {           // end the match by hand to photograph the victory screen
+      await win.webContents.executeJavaScript('(() => { const s = window.__luta.estado(); s[5] = 2; s[6] = 0; s[9] = 0; s[1] = 3; s[2] = 0; })()');
+      await wait(300);
+      const u = await win.webContents.executeJavaScript('window.__luta.desenhar(), document.getElementById("tela").toDataURL("image/png")');
+      fs.writeFileSync(foto, Buffer.from(u.split(',')[1], 'base64'));
+      app.exit(0); return;
+    }
     const teclas = { laco: ['I'], onda: ['D', 'I'], super: ['I', 'U'] }[cena];
     for (const k of teclas) key(k, 'keyDown');
     await wait(80);

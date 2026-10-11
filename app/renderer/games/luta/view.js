@@ -256,7 +256,24 @@ export class Tela {
     let t = this.texto?.t;
     if (!t && this.superAte && s[G.FRAME] <= this.superAte) t = 'SUPER!';
     if (!t && s[G.PHASE] === PH.INTRO) t = s[G.ROUND] >= 3 ? 'ROUND FINAL' : `ROUND ${s[G.ROUND]}`;
-    if (s[G.PHASE] === PH.END) t = s[G.WINNER] === 2 ? 'EMPATE' : `${this.nomes[s[G.WINNER]]} VENCEU!`;
+    if (s[G.PHASE] === PH.END) {
+      // victory: the winner's portrait big, the generated VITÓRIA! lettering and the name
+      const w = s[G.WINNER], vit = this.a.imgs['ui/texto-vitoria.webp'], ret = w < 2 && this.a.imgs[`retratos/${this.slugs[w]}.webp`];
+      if (w < 2 && vit && ret) {
+        g.save(); g.fillStyle = 'rgba(8, 6, 12, 0.55)'; g.fillRect(0, 0, W, H);
+        const rk = 420 / ret.height, rw = ret.width * rk;
+        g.translate(w ? W - 80 - rw / 2 : 80 + rw / 2, 0); if (w) g.scale(-1, 1);
+        g.drawImage(ret, -rw / 2, H - 440, rw, 420); g.restore();
+        const vk = Math.min(1, 640 / vit.width, 200 / vit.height);
+        g.drawImage(vit, W / 2 - (vit.width * vk) / 2 + (w ? -120 : 120), 170, vit.width * vk, vit.height * vk);
+        g.save(); g.font = '800 44px "Barlow Condensed", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'top';
+        g.lineWidth = 8; g.strokeStyle = '#1a0f22'; g.fillStyle = '#fff';
+        const nx = W / 2 + (w ? -120 : 120);
+        g.strokeText(this.nomes[w], nx, 190 + vit.height * vk); g.fillText(this.nomes[w], nx, 190 + vit.height * vk); g.restore();
+        return;
+      }
+      t = w === 2 ? 'EMPATE' : `${this.nomes[w]} VENCEU!`;
+    }
     if (!t) return;
     const im = TEXTO_IMG[t] && this.a.imgs[`ui/texto-${TEXTO_IMG[t]}.webp`];
     if (im) {

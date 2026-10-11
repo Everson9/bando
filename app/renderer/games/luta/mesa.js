@@ -309,8 +309,10 @@ export class LutaView {
         <div class="luta-tempo" data-tempo></div>
         <div class="luta-sub">Votos iguais: vai esse mapa. Diferentes ou aleatório: sorteio.</div></div>`;
     } else if (et === 'carregando' || (et === 'luta' && this.carregou !== tb.matchId)) {
-      const par = L.bonecos ? `carregando-${L.bonecos[0]}-x-${L.bonecos[1]}` : null;
-      const tem = par && this.assets.manifest?.arquivos?.[`telas/${par}.webp`];
+      // the matchup art exists for some pairs, in either order
+      const arq = this.assets.manifest?.arquivos || {};
+      const par = L.bonecos ? [`carregando-${L.bonecos[0]}-x-${L.bonecos[1]}`, `carregando-${L.bonecos[1]}-x-${L.bonecos[0]}`].find((n) => arq[`telas/${n}.webp`]) : null;
+      const tem = !!par;
       html = `<div class="luta-tela" style="${fundo(tem ? `telas/${par}.webp` : 'telas/versus.webp')}">
         <img class="luta-logo" style="width:min(220px,30%)" src="${this.assets.url('ui/texto-vs.webp')}" alt="VS">
         <div class="luta-tit">${esc(L.bonecos?.map((s) => LUTADORES[s]?.nome).join(' x ') || '')}</div>
