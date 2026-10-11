@@ -21,7 +21,13 @@ E quem tem a internet ruim não sabe: só quem escuta percebe.
 3. Buffer adaptativo com teto 250 ms (já feito antes deste plano) e "Leve" removido.
 
 ## Fora de escopo
-- RED no caminho do SFU (Cloudflare): não sabemos se repassa RED; fica pra quando houver medição.
+- RED no caminho do SFU (Cloudflare): **medido em 10/10, não dá.** Oferta com `red/48000` primeiro
+  (test/sfu-3mais.js com `preferAudio(tr, true)` no item do mic) e a resposta do Cloudflare veio só
+  com `opus`, `PCMU` e `PCMA`, então o puller recebe `audio/opus`. FEC forçado pelo field trial
+  `WebRTC-Audio-OpusMinPacketLossRate` também não mudou nada num teste local (perda de 1 em 10
+  descartada no receptor por encoded transform: ~9% inventado com e sem, a 64k e a 24k). Pela call
+  de 09/10, os amigos não ligam o FEC sozinhos: o Cloudflare fecha o RTCP e eles não veem a perda
+  de quem recebe. Caminho que sobra: voz direta (P2P com RED) mesmo em call de 3+, só vídeo pelo SFU.
 - Baixar o bitrate da voz sozinho quando a rede piora.
 - Detectar PC fraco engasgando e baixar a live; motivo (PC x internet) no painel.
 - Redundância maior que 1 pacote (field trial do Chromium).
