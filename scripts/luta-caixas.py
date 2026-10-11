@@ -68,7 +68,13 @@ def hitbox(m, prof):
     ys, xs = ys[keep], xs[keep]
     if len(ys) < 150:
         return []
-    return [[int(xs.min() - PX), int(ys.min() - PY), int(xs.max() + 1 - xs.min()), int(ys.max() + 1 - ys.min())]]
+    # only the tip of the limb: the last 110 px of the protrusion (a leaning body is not a hitbox)
+    # and only around the height where the very tip is (fist or foot), +-60 px
+    tip = xs.max()
+    cy = int(np.median(ys[xs >= tip - 40]))
+    sel = (xs >= tip - 110) & (np.abs(ys - cy) <= 60)
+    ys, xs = ys[sel], xs[sel]
+    return [[int(xs.min() - PX), int(ys.min() - PY), int(xs.max() + 1 - xs.min()), int(max(24, ys.max() + 1 - ys.min()))]]
 
 
 def build(slug):

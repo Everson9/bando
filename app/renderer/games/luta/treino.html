@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Pancadaria do Bando: treino</title>
+<style>
+  :root { --fundo: #0d0a12; --texto: #f2ecf8; --apoio: #b9afc6; }
+  html, body { margin: 0; height: 100%; background: var(--fundo); color: var(--texto); font: 600 15px/1.4 "Barlow Condensed", system-ui, sans-serif; }
+  body { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; }
+  canvas { width: min(100vw, calc(100vh * 16 / 9 - 60px)); aspect-ratio: 16 / 9; background: #000; image-rendering: auto; }
+  #ajuda { color: var(--apoio); font-size: 15px; text-align: center; }
+  #ajuda b { color: var(--texto); }
+</style>
+</head>
+<body>
+<canvas id="tela"></canvas>
+<div id="ajuda">carregando...</div>
+<script type="module" src="treino.js"></script>
+</body>
+</html>
