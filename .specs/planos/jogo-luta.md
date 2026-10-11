@@ -94,6 +94,8 @@ Vale ranking. Também dá para treinar sozinho contra um boneco e jogar 2 no mes
 - Testes: `test/luta-sim.js`, `test/luta-rollback.js`, `test/luta-servidor.js` (37), `test/sim-luta.js` (3 apps reais), `test/jogos.js` segue verde.
 - Desvios do plano: a escolha e o mapa vivem dentro de `playing` (sub-etapas `boneco`/`mapa`/`carregando`/`luta`/`apurando`) e não em `open`; o `setBackgroundThrottling` não precisou de IPC porque a janela principal já roda com `backgroundThrottling: false` (voz); a revanche começa sozinha 10 s depois do resultado.
 - Falta para lançar a fase 1: subir os assets pro R2 (`node scripts/luta-subir.js --remote`), Codex revisar o código, medir o ping p95 ao Hub com o dono, versão 0.2.46.
+- Também feito na mesma madrugada (adiantando fases 2-4, sem abrir online): caixas e atlas dos 14, **42 especiais** (moldes: projétil, choque, caixa própria, avanço, super invencível com multi-acerto e troca de cenário, contra-ataque, agarrão, escudo, cura, barra), **CPU** em 3 níveis, **treino na mesa** enquanto espera, **HUD com a arte**, tela de **vitória**, **combo** e **PERFEITO**, **configurações** (volumes e teclas, com aviso de conflito com os atalhos do app), **balanceamento** por torneio da CPU (`scripts/luta-torneio.js`: 44-59%, João x Chico 29 x 31 em 60), teste de **reconexão** pelo log do Hub.
+- Decisão pendente do dono: abrir os 14 no online já no lançamento (é só pôr os slugs em `ONLINE` de `elenco.js`) ou manter os 2 pra testar a rede primeiro (como decidido no interrogatório).
 
 ## Riscos e perguntas em aberto
 - **Onde o Hub mora**: é um DO único (`idFromName('main')`); se ele estiver longe do Brasil, o ping sobe e o
