@@ -3,17 +3,14 @@
 // Opened by `npx electron test/luta-treino.js` during development; the in-call table comes in phase 1.
 import { novoEstado, step, personagem, fb, F, G, PH, LEFT, RIGHT } from './sim.js';
 import { Entrada, TECLAS } from './entrada.js';
-import { Tela, carregarAssets } from './view.js';
+import { Tela } from './view.js';
+import { AssetsLuta } from './assets.js';
+import { LUTADORES } from './elenco.js';
 import { EditorCaixas } from './editor-caixas.js';
-import joao from './dados/joao-gomes.js';
-import chico from './dados/chico-science.js';
 
 const q = new URLSearchParams(location.search);
-const BASE = q.get('base') || '../../../../assets';
+const BASE = q.get('base') || '../../../../assets/jogo-luta/final';
 const SLUGS = [q.get('p1') || 'joao-gomes', q.get('p2') || 'chico-science'];
-const NOMES = { 'joao-gomes': 'JOÃO GOMES', 'chico-science': 'CHICO SCIENCE' };
-const DADOS = { 'joao-gomes': joao, 'chico-science': chico };
-const VOZ = { 'joao-gomes': 'masculino', 'chico-science': 'masculino' };
 const MODOS = [
   ['boneco', 'treino: boneco parado'],
   ['defende', 'treino: boneco que defende tudo'],
@@ -21,11 +18,12 @@ const MODOS = [
 ];
 let modo = 0;
 
-const ctx = { dados: SLUGS.map((s) => DADOS[s]), params: SLUGS.map(personagem) };
+const ctx = { dados: SLUGS.map((s) => LUTADORES[s].dados), params: SLUGS.map(personagem) };
 const canvas = document.getElementById('tela');
 const ajuda = document.getElementById('ajuda');
-const assets = await carregarAssets(BASE, SLUGS, q.get('cenario') || 'sertao-vaquejada');
-const tela = new Tela(canvas, assets, SLUGS, SLUGS.map((s) => NOMES[s] || s));
+const CENARIO = q.get('cenario') || LUTADORES[SLUGS[0]].cenario;
+const assets = await new AssetsLuta(BASE).carregarLuta(SLUGS, CENARIO, (p) => { ajuda.textContent = `carregando ${Math.round(p * 100)}%`; });
+const tela = new Tela(canvas, assets, SLUGS, SLUGS.map((s) => LUTADORES[s].nome), CENARIO);
 tela.dados = ctx.dados;
 tela.vidaMax = ctx.params.map((p) => p.vida);
 const entrada = new Entrada(window);
@@ -42,9 +40,9 @@ function tocar(arq, vol = 0.8) {
 const TAKES = { esforco: 5, 'golpe-forte': 3, dor: 5, 'dor-forte': 3, pulo: 3, nocaute: 3, vitoria: 3, poder: 3 };
 function voz(p, tipo, f) {
   const n = 1 + (((f * 2654435761) >>> 0) + p * 7) % TAKES[tipo];
-  tocar(`${BASE}/jogo-luta/som/vozes/${VOZ[SLUGS[p]] || 'masculino'}/${tipo}-${n}.ogg`);
+  tocar(assets.som(`vozes/${LUTADORES[SLUGS[p]].voz}/${tipo}-${n}.ogg`));
 }
-const sfx = (nome, vol = 0.7) => tocar(`${BASE}/jogo-luta/som/sfx/${nome}.ogg`, vol);
+const sfx = (nome, vol = 0.7) => tocar(assets.som(`sfx/${nome}.ogg`), vol);
 // move id -> impact sound (1 jab, 2 heavy, 3 kick, 4 sweep, 5 jump kick)
 const IMPACTO = [null, 'soco-leve', 'soco-forte', 'chute-leve', 'chute-forte', 'chute-forte'];
 function som(e) {
@@ -63,7 +61,7 @@ function som(e) {
 }
 
 // background music (M turns it off/on); the browser only lets it start after the first key press
-const musica = new Audio(`${BASE}/jogo-luta/som/musica/luta-2.ogg`);
+const musica = new Audio(assets.som('musica/luta-2.ogg'));
 musica.loop = true; musica.volume = 0.25;
 let musicaLigada = true;
 addEventListener('keydown', () => { if (musicaLigada && musica.paused) musica.play().catch(() => {}); });

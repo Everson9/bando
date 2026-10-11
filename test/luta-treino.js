@@ -43,8 +43,8 @@ app.whenReady().then(async () => {
   key('K', 'keyDown'); await wait(80); key('K', 'keyUp'); await wait(150);
   await win.webContents.executeJavaScript('window.__luta.desenhar()');   // a hidden window does not run rAF
   const info = await win.webContents.executeJavaScript('(() => { const s = window.__luta.estado(); return { frame: s[0], fase: s[1], hp2: s[16 + 32 + 5], x1: s[16], x2: s[48] }; })()');
-  const img = await win.webContents.capturePage();
-  fs.writeFileSync(foto, img.toPNG());
+  const url = await win.webContents.executeJavaScript('window.__luta.desenhar(), document.getElementById("tela").toDataURL("image/png")');
+  fs.writeFileSync(foto, Buffer.from(url.split(',')[1], 'base64'));
   console.log(JSON.stringify(info));
   app.exit(0);
 });

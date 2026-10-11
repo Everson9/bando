@@ -54,9 +54,8 @@ export class EditorCaixas {
     g.save();
     g.fillStyle = 'rgba(10,8,16,0.92)'; g.fillRect(0, 0, W, H);
     const acao = ACOES[this.acao], slug = this.slugs[this.p];
-    const im = this.tela.a.quadros[slug]?.[acao]?.[this.quadro];
     const ox = 380, oy = 70, k = 1.15;                   // 512 art px -> ~590 screen px
-    if (im) g.drawImage(im, ox, oy, 512 * k, 512 * k);
+    g.save(); g.translate(ox + 256 * k, oy + 480 * k); this.tela.a.desenharQuadro(g, slug, acao, this.quadro, k); g.restore();
     g.strokeStyle = 'rgba(255,255,255,0.25)'; g.strokeRect(ox, oy, 512 * k, 512 * k);
     const px = ox + 256 * k, py = oy + 480 * k;
     g.beginPath(); g.moveTo(px - 10, py); g.lineTo(px + 10, py); g.moveTo(px, py - 10); g.lineTo(px, py + 10); g.strokeStyle = '#fff'; g.stroke();

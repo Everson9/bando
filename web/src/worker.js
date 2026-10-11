@@ -252,6 +252,19 @@ export default {
       });
     }
 
+    // Fighting game assets (atlases, stages, screens, effects, sounds), uploaded by scripts/luta-subir.js.
+    // The app downloads what a fight needs and keeps it (manifest.json carries a hash per file).
+    if (url.pathname.startsWith('/luta/') && req.method === 'GET') {
+      const rel = url.pathname.slice(6);
+      if (!/^[\w\-/]+\.(webp|ogg|json)$/.test(rel) || rel.includes('..')) return new Response('not found', { status: 404 });
+      const obj = await env.FILES.get('luta/' + rel);
+      if (!obj) return new Response('not found', { status: 404 });
+      const ext = rel.split('.').pop();
+      return new Response(obj.body, {
+        headers: { 'content-type': ext === 'json' ? 'application/json' : MIME[ext], 'x-content-type-options': 'nosniff', 'cache-control': rel === 'manifest.json' ? 'no-cache' : 'public, max-age=31536000, immutable', ...cors },
+      });
+    }
+
     // electron-updater feed: latest.yml + the installer + its blockmap (for diff downloads).
     if (url.pathname.startsWith('/update/') && req.method === 'GET') {
       const name = url.pathname.slice(8).replace(/[^\w.\-]/g, '');

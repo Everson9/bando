@@ -5,7 +5,7 @@
   "assets": {
     "directory": "./public",
     "binding": "ASSETS",
-    "run_worker_first": ["/ws", "/upload", "/f/*", "/download", "/download/*", "/update/*", "/api/*"]
+    "run_worker_first": ["/ws", "/upload", "/f/*", "/luta/*", "/download", "/download/*", "/update/*", "/api/*"]
   },
   "durable_objects": {
     "bindings": [{ "name": "HUB", "class_name": "Hub" }, { "name": "GOLF", "class_name": "GolfSim" }]
