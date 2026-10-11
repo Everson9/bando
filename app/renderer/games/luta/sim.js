@@ -1,0 +1,444 @@
+// Fighting game simulation (plan .specs/planos/jogo-luta.md). Deterministic and shared: both players'
+// PCs, the spectators and the server (re-simulation for the ranking) run this exact code.
+//
+// DETERMINISM RULES (the synctest in test/luta-sim.js enforces them):
+// - The whole match state is one Int32Array (`novoEstado`). Nothing else may influence `step`.
+// - Integers only: positions are world pixels x100 (FP). Every arithmetic result goes through `| 0`;
+//   divisions are explicit and truncated. No floats, no Math.random, no clock, no object key order.
+// - Fixed order: player 0 before player 1, and hits are decided from the positions before anybody
+//   reacts, so two hits on the same tick both land (a trade).
+// - `step` may push presentation events (sounds, sparks) into `ev`; they never feed back into the state.
+//
+// Input byte per tick: bit 0 up, 1 down, 2 left, 3 right, 4 punch, 5 heavy punch, 6 kick, 7 special.
+import { MOVES, JAB, HEAVY, KICK, SWEEP, JKICK, PERSONAGEM_PADRAO, PERSONAGENS } from './golpes.js';
+
+export const UP = 1, DOWN = 2, LEFT = 4, RIGHT = 8, LP = 16, HP = 32, KK = 64, SP = 128;
+export const FP = 100;
+export const STAGE_W = 2304;            // world pixels (1536 px stage art drawn at 1.5x)
+export const CAM_W = 1600;              // world pixels the camera shows
+export const ROUND_TICKS = 60 * 60;
+export const ROUNDS_TO_WIN = 2;
+export const MAX_ROUNDS = 3;
+
+// global slots
+export const G = { FRAME: 0, PHASE: 1, PHASEF: 2, TIMER: 3, ROUND: 4, WINS0: 5, WINS1: 6, HITSTOP: 7, RNG: 8, WINNER: 9, ROUNDWIN: 10 };
+const G_SIZE = 16;
+// per fighter slots
+export const F = { X: 0, Y: 1, VX: 2, VY: 3, FACE: 4, HP: 5, METER: 6, ST: 7, STF: 8, STUN: 9, MOVE: 10, HIT: 11, COMBO: 12, PREV: 13, PB_LP: 14, PB_HP: 15, PB_K: 16, PB_SP: 17, INVUL: 18, AIRATK: 19, SLIDE: 20 };
+const F_SIZE = 32;
+export const SIZE = G_SIZE + 2 * F_SIZE;
+export const fb = (p) => G_SIZE + p * F_SIZE;
+
+export const PH = { INTRO: 0, FIGHT: 1, KO: 2, END: 3 };
+export const ST = { IDLE: 0, WALKF: 1, WALKB: 2, CROUCH: 3, JUMP: 4, ATTACK: 5, BLOCK_S: 6, BLOCK_C: 7, HIT_HI: 8, HIT_LO: 9, KD: 10, KO: 11, INTRO: 12, WIN: 13, LAND: 14 };
+
+const INTRO_TICKS = 100, KO_TICKS = 170, BUFFER = 6, PREJUMP = 4, LANDING = 4;
+const JUMP_VY = 2800, GRAVITY = 140, JUMP_VX = 700;
+const KD_FALL = 18, KD_LIE = 30, KD_UP = 16, WAKE_INVUL = 10;
+const METER_MAX = 1000;
+
+export function personagem(slug) {
+  return Object.assign({}, PERSONAGEM_PADRAO, PERSONAGENS[slug] || {});
+}
+
+// ctx = { dados: [boxesP0, boxesP1], params: [personagem(slug0), personagem(slug1)] }
+export function novoEstado(ctx, semente = 1) {
+  const s = new Int32Array(SIZE);
+  s[G.RNG] = semente | 0 || 1;
+  s[G.ROUND] = 1;
+  s[G.WINNER] = -1;
+  s[G.ROUNDWIN] = -1;
+  iniciarRound(s, ctx);
+  return s;
+}
+
+function iniciarRound(s, ctx) {
+  s[G.PHASE] = PH.INTRO; s[G.PHASEF] = 0; s[G.TIMER] = ROUND_TICKS; s[G.HITSTOP] = 0; s[G.ROUNDWIN] = -1;
+  for (let p = 0; p < 2; p++) {
+    const b = fb(p), meter = s[b + F.METER];
+    s.fill(0, b, b + F_SIZE);
+    s[b + F.X] = ((STAGE_W >> 1) + (p ? 260 : -260)) * FP;
+    s[b + F.FACE] = p ? -1 : 1;
+    s[b + F.HP] = ctx.params[p].vida;
+    s[b + F.METER] = meter;
+    s[b + F.ST] = ST.INTRO;
+    s[b + F.PB_LP] = s[b + F.PB_HP] = s[b + F.PB_K] = s[b + F.PB_SP] = -1000;
+  }
+}
+
+// ---- art frame for a fighter (shared with the view and with hit detection) ----
+// returns [action, index 0-5, mirrored-walk flag]
+export function arte(s, p) {
+  const b = fb(p), st = s[b + F.ST], f = s[b + F.STF];
+  switch (st) {
+    case ST.IDLE: return ['idle', ((f / 5) | 0) % 6];
+    case ST.WALKF: return ['andar', ((f / 5) | 0) % 6];
+    case ST.WALKB: return ['andar', 5 - (((f / 5) | 0) % 6)];
+    case ST.CROUCH: return ['defesa-dano', 0];
+    case ST.BLOCK_C: return ['defesa-dano', 1];
+    case ST.BLOCK_S: return ['defesa-dano', 2];
+    case ST.HIT_HI: return ['defesa-dano', 3];
+    case ST.HIT_LO: return ['defesa-dano', 4];
+    case ST.LAND: return ['pulo', 5];
+    case ST.JUMP: {
+      if (s[b + F.MOVE]) return moveArte(s, b);
+      if (f < PREJUMP) return ['pulo', 0];
+      const vy = s[b + F.VY];
+      if (f < PREJUMP + 4) return ['pulo', 1];
+      if (vy > 800) return ['pulo', 2];
+      if (vy > -800) return ['pulo', 3];
+      return ['pulo', 4];
+    }
+    case ST.ATTACK: return moveArte(s, b);
+    case ST.KD: case ST.KO: {
+      if (f < KD_FALL) return ['nocaute', ((f * 3) / KD_FALL) | 0];
+      if (st === ST.KO || f < KD_FALL + KD_LIE) return ['nocaute', 3];
+      return ['nocaute', f < KD_FALL + KD_LIE + (KD_UP >> 1) ? 4 : 5];
+    }
+    case ST.INTRO: return ['intro-vitoria', Math.min(2, (f / 10) | 0)];
+    case ST.WIN: return ['intro-vitoria', 3 + Math.min(2, (f / 10) | 0)];
+  }
+  return ['idle', 0];
+}
+
+function moveArte(s, b) {
+  const m = MOVES[s[b + F.MOVE]], f = s[b + F.STF];
+  const i = f < m.startup ? 1 : f < m.startup + m.active ? 2 : 3;
+  return [m.arte[0], m.arte[i]];
+}
+
+// ---- boxes in world FP (screen-down y: 0 = floor, negative = up) ----
+function caixas(s, p, ctx, tipo) {
+  const b = fb(p);
+  const [acao, i] = arte(s, p);
+  const q = ctx.dados[p].quadros[acao];
+  const lst = q && q[i] && q[i][tipo];
+  if (!lst || !lst.length) return null;
+  const face = s[b + F.FACE], px = s[b + F.X], py = -s[b + F.Y];
+  const out = [];
+  for (const [x, y, w, h] of lst) {
+    const x0 = face > 0 ? x : -(x + w);
+    out.push([px + x0 * FP, py + y * FP, w * FP, h * FP]);
+  }
+  return out;
+}
+
+const sobrepoe = (a, c) => a[0] < c[0] + c[2] && c[0] < a[0] + a[2] && a[1] < c[1] + c[3] && c[1] < a[1] + a[3];
+
+// ---- input helpers ----
+const frente = (s, b, inp) => (s[b + F.FACE] > 0 ? inp & RIGHT : inp & LEFT) !== 0;
+const tras = (s, b, inp) => (s[b + F.FACE] > 0 ? inp & LEFT : inp & RIGHT) !== 0;
+
+function registrarBotoes(s, b, inp) {
+  const prev = s[b + F.PREV], fr = s[G.FRAME];
+  if (inp & LP && !(prev & LP)) s[b + F.PB_LP] = fr;
+  if (inp & HP && !(prev & HP)) s[b + F.PB_HP] = fr;
+  if (inp & KK && !(prev & KK)) s[b + F.PB_K] = fr;
+  if (inp & SP && !(prev & SP)) s[b + F.PB_SP] = fr;
+  s[b + F.PREV] = inp;
+}
+const apertou = (s, b, slot) => s[G.FRAME] - s[b + slot] <= BUFFER;
+const consumir = (s, b, slot) => { s[b + slot] = -1000; };
+
+function mudar(s, b, st) { s[b + F.ST] = st; s[b + F.STF] = 0; }
+
+function iniciarGolpe(s, b, id, ev, p) {
+  s[b + F.MOVE] = id; s[b + F.HIT] = 0;
+  if (id !== JKICK) { mudar(s, b, ST.ATTACK); s[b + F.VX] = 0; } else { s[b + F.STF] = 0; s[b + F.AIRATK] = 1; }
+  if (ev) ev.push({ f: s[G.FRAME], t: 'golpe', p, m: id });
+}
+
+// Ground fighter that can act: attacks first, then jump, crouch, walk.
+function agirNoChao(s, b, inp, ev, p, prm) {
+  const baixo = (inp & DOWN) !== 0;
+  if (apertou(s, b, F.PB_HP)) { consumir(s, b, F.PB_HP); return iniciarGolpe(s, b, HEAVY, ev, p); }
+  if (apertou(s, b, F.PB_K)) { consumir(s, b, F.PB_K); return iniciarGolpe(s, b, baixo ? SWEEP : KICK, ev, p); }
+  if (apertou(s, b, F.PB_LP)) { consumir(s, b, F.PB_LP); return iniciarGolpe(s, b, JAB, ev, p); }
+  if (inp & UP) {
+    mudar(s, b, ST.JUMP); s[b + F.MOVE] = 0; s[b + F.AIRATK] = 0;
+    s[b + F.VX] = frente(s, b, inp) ? JUMP_VX * s[b + F.FACE] : tras(s, b, inp) ? -JUMP_VX * s[b + F.FACE] : 0;
+    return;
+  }
+  const st = s[b + F.ST];
+  if (baixo) { if (st !== ST.CROUCH) mudar(s, b, ST.CROUCH); s[b + F.VX] = 0; return; }
+  if (frente(s, b, inp)) { if (st !== ST.WALKF) mudar(s, b, ST.WALKF); s[b + F.VX] = prm.andarFrente * s[b + F.FACE]; return; }
+  if (tras(s, b, inp)) { if (st !== ST.WALKB) mudar(s, b, ST.WALKB); s[b + F.VX] = -prm.andarTras * s[b + F.FACE]; return; }
+  if (st !== ST.IDLE) mudar(s, b, ST.IDLE);
+  s[b + F.VX] = 0;
+}
+
+const livre = (st) => st === ST.IDLE || st === ST.WALKF || st === ST.WALKB || st === ST.CROUCH;
+
+function atualizarLutador(s, p, inp, ctx, ev) {
+  const b = fb(p), prm = ctx.params[p];
+  registrarBotoes(s, b, inp);
+  const st = s[b + F.ST];
+  s[b + F.STF] = (s[b + F.STF] + 1) | 0;
+  if (s[b + F.INVUL] > 0) s[b + F.INVUL]--;
+  const luta = s[G.PHASE] === PH.FIGHT;
+
+  switch (st) {
+    case ST.INTRO: case ST.WIN: s[b + F.VX] = 0; return;
+    case ST.ATTACK: {
+      const m = MOVES[s[b + F.MOVE]];
+      if (s[b + F.STF] >= m.startup + m.active + m.recovery) { s[b + F.MOVE] = 0; mudar(s, b, ST.IDLE); if (luta) agirNoChao(s, b, inp, ev, p, prm); }
+      return;
+    }
+    case ST.JUMP: {
+      const f = s[b + F.STF];
+      if (f === PREJUMP) s[b + F.VY] = JUMP_VY;
+      if (f > PREJUMP) {
+        if (luta && !s[b + F.AIRATK] && (apertou(s, b, F.PB_K) || apertou(s, b, F.PB_LP) || apertou(s, b, F.PB_HP))) {
+          consumir(s, b, F.PB_K); consumir(s, b, F.PB_LP); consumir(s, b, F.PB_HP);
+          s[b + F.MOVE] = JKICK; s[b + F.HIT] = 0; s[b + F.AIRATK] = 1; s[b + F.SLIDE] = f; // SLIDE keeps when the air attack began
+          if (ev) ev.push({ f: s[G.FRAME], t: 'golpe', p, m: JKICK });
+        }
+        if (s[b + F.MOVE] === JKICK && f - s[b + F.SLIDE] >= MOVES[JKICK].startup + MOVES[JKICK].active) s[b + F.MOVE] = 0;
+        s[b + F.VY] = (s[b + F.VY] - GRAVITY) | 0;
+        s[b + F.Y] = (s[b + F.Y] + s[b + F.VY]) | 0;
+        if (s[b + F.Y] <= 0 && s[b + F.VY] < 0) {
+          s[b + F.Y] = 0; s[b + F.VY] = 0; s[b + F.VX] = 0; s[b + F.MOVE] = 0; s[b + F.SLIDE] = 0;
+          mudar(s, b, ST.LAND);
+          if (ev) ev.push({ f: s[G.FRAME], t: 'pousou', p });
+        }
+      }
+      return;
+    }
+    case ST.LAND:
+      if (s[b + F.STF] >= LANDING) { mudar(s, b, ST.IDLE); if (luta) agirNoChao(s, b, inp, ev, p, prm); }
+      return;
+    case ST.BLOCK_S: case ST.BLOCK_C: case ST.HIT_HI: case ST.HIT_LO:
+      s[b + F.STUN]--;
+      if (s[b + F.STUN] <= 0) { s[b + F.COMBO] = 0; mudar(s, b, ST.IDLE); if (luta) agirNoChao(s, b, inp, ev, p, prm); }
+      return;
+    case ST.KD: {
+      const f = s[b + F.STF];
+      if (s[b + F.Y] > 0 || s[b + F.VY] > 0) {          // knocked out of the air: fall
+        s[b + F.VY] = (s[b + F.VY] - GRAVITY) | 0;
+        s[b + F.Y] = (s[b + F.Y] + s[b + F.VY]) | 0;
+        if (s[b + F.Y] <= 0) { s[b + F.Y] = 0; s[b + F.VY] = 0; }
+      }
+      if (f === KD_FALL && ev) ev.push({ f: s[G.FRAME], t: 'chao', p });
+      if (f >= KD_FALL + KD_LIE + KD_UP) { s[b + F.COMBO] = 0; s[b + F.INVUL] = WAKE_INVUL; mudar(s, b, ST.IDLE); }
+      return;
+    }
+    case ST.KO: {
+      if (s[b + F.Y] > 0 || s[b + F.VY] > 0) {
+        s[b + F.VY] = (s[b + F.VY] - GRAVITY) | 0;
+        s[b + F.Y] = (s[b + F.Y] + s[b + F.VY]) | 0;
+        if (s[b + F.Y] <= 0) { s[b + F.Y] = 0; s[b + F.VY] = 0; }
+      }
+      if (s[b + F.STF] === KD_FALL && ev) ev.push({ f: s[G.FRAME], t: 'chao', p });
+      return;
+    }
+  }
+  // free on the ground
+  if (luta) agirNoChao(s, b, inp, ev, p, prm);
+  else { s[b + F.VX] = 0; if (st !== ST.IDLE) mudar(s, b, ST.IDLE); }
+}
+
+// ---- hits ----
+function golpeAtivo(s, b) {
+  const id = s[b + F.MOVE];
+  if (!id || s[b + F.HIT]) return 0;
+  const m = MOVES[id];
+  const f = id === JKICK ? s[b + F.STF] - s[b + F.SLIDE] : s[b + F.STF];
+  return f >= m.startup && f < m.startup + m.active ? id : 0;
+}
+
+function podeDefender(s, d, inp, nivel) {
+  const st = s[d + F.ST];
+  if (!(livre(st) || st === ST.BLOCK_S || st === ST.BLOCK_C)) return 0;
+  if (!tras(s, d, inp)) return 0;
+  const agachado = (inp & DOWN) !== 0;
+  if (agachado) return nivel === 'pulo' ? 0 : ST.BLOCK_C;
+  return nivel === 'baixo' ? 0 : ST.BLOCK_S;
+}
+
+// Decide hits of both players from the same snapshot, then apply (trades are possible).
+function resolverGolpes(s, ctx, inps, ev) {
+  const res = [null, null];
+  for (let p = 0; p < 2; p++) {
+    const a = fb(p), d = fb(1 - p);
+    const id = golpeAtivo(s, a);
+    if (!id) continue;
+    const dst = s[d + F.ST];
+    if (s[d + F.INVUL] > 0 || dst === ST.KO || (dst === ST.KD && s[d + F.STF] >= KD_FALL)) continue;
+    const hit = caixas(s, p, ctx, 'hit'), hurt = caixas(s, 1 - p, ctx, 'hurt');
+    if (!hit || !hurt) continue;
+    let toca = false;
+    for (const h of hit) for (const u of hurt) if (sobrepoe(h, u)) toca = true;
+    if (toca) res[p] = { id, bloqueio: podeDefender(s, d, inps[1 - p], MOVES[id].nivel) };
+  }
+  let stop = 0;
+  for (let p = 0; p < 2; p++) {
+    const r = res[p];
+    if (!r) continue;
+    const a = fb(p), d = fb(1 - p), m = MOVES[r.id];
+    s[a + F.HIT] = 1;
+    const dir = s[d + F.X] > s[a + F.X] ? 1 : s[d + F.X] < s[a + F.X] ? -1 : s[a + F.FACE];
+    stop = Math.max(stop, m.hitstop);
+    const y = -s[d + F.Y] - 260 * FP;
+    if (r.bloqueio) {
+      mudar(s, d, r.bloqueio); s[d + F.STUN] = m.blockstun; s[d + F.VX] = 0;
+      s[d + F.SLIDE] = m.push * dir;
+      ganhar(s, a, (m.dmg / 4) | 0); ganhar(s, d, (m.dmg / 8) | 0);
+      if (ev) ev.push({ f: s[G.FRAME], t: 'bloqueio', p: 1 - p, m: r.id, x: s[d + F.X], y });
+      continue;
+    }
+    const combo = s[d + F.COMBO];
+    const escala = 100 - 10 * Math.min(combo, 5);
+    const dano = ((m.dmg * escala) / 100) | 0;
+    s[d + F.HP] = Math.max(0, s[d + F.HP] - dano);
+    s[d + F.COMBO] = combo + 1;
+    s[d + F.MOVE] = 0;
+    ganhar(s, a, (m.dmg / 2) | 0); ganhar(s, d, (m.dmg / 4) | 0);
+    const noAr = s[d + F.Y] > 0;
+    if (s[d + F.HP] === 0) {
+      mudar(s, d, ST.KO); s[d + F.VX] = 0; s[d + F.SLIDE] = 1400 * dir; s[d + F.VY] = noAr ? 0 : 1600;
+    } else if (m.derruba || noAr) {
+      mudar(s, d, ST.KD); s[d + F.VX] = 0; s[d + F.SLIDE] = 900 * dir; if (!noAr) s[d + F.VY] = 0;
+    } else {
+      const baixo = m.nivel === 'baixo' || s[d + F.ST] === ST.CROUCH;
+      mudar(s, d, baixo ? ST.HIT_LO : ST.HIT_HI); s[d + F.STUN] = m.hitstun; s[d + F.VX] = 0;
+      s[d + F.SLIDE] = m.push * dir;
+    }
+    if (ev) ev.push({ f: s[G.FRAME], t: 'acerto', p: 1 - p, m: r.id, dano, x: s[d + F.X], y, ko: s[d + F.HP] === 0 });
+  }
+  if (stop) s[G.HITSTOP] = stop;
+}
+
+function ganhar(s, b, n) { s[b + F.METER] = Math.min(METER_MAX, s[b + F.METER] + n); }
+
+// ---- movement, pushing, walls ----
+function mover(s, ctx) {
+  for (let p = 0; p < 2; p++) {
+    const b = fb(p);
+    let vx = s[b + F.VX];
+    const slide = s[b + F.SLIDE];
+    if (s[b + F.ST] !== ST.JUMP && slide) {            // knockback slide decays by 1/8 per tick
+      vx = (vx + slide) | 0;
+      const nx = slide - ((slide / 8) | 0);
+      s[b + F.SLIDE] = Math.abs(nx) < 60 ? 0 : nx;
+    }
+    s[b + F.X] = (s[b + F.X] + vx) | 0;
+  }
+  // push boxes: keep the two bodies apart when they are at similar height
+  const a = fb(0), c = fb(1);
+  const half = ((ctx.dados[0].pushW + ctx.dados[1].pushW) >> 1) * FP;
+  const dy = Math.abs(s[a + F.Y] - s[c + F.Y]);
+  const dx = s[c + F.X] - s[a + F.X];
+  if (dy < 200 * FP && Math.abs(dx) < half) {
+    const over = half - Math.abs(dx);
+    const lado = dx > 0 ? 1 : dx < 0 ? -1 : s[a + F.FACE];
+    const h1 = over >> 1, h2 = over - h1;
+    s[a + F.X] -= h1 * lado; s[c + F.X] += h2 * lado;
+  }
+  // camera width: they cannot be further apart than the screen
+  const maxD = (CAM_W - 220) * FP;
+  const d2 = s[c + F.X] - s[a + F.X];
+  if (Math.abs(d2) > maxD) {
+    const ex = Math.abs(d2) - maxD, e1 = ex >> 1, e2 = ex - e1, sg = d2 > 0 ? 1 : -1;
+    s[a + F.X] += e1 * sg; s[c + F.X] -= e2 * sg;
+  }
+  // stage walls
+  for (let p = 0; p < 2; p++) {
+    const b = fb(p), w = (ctx.dados[p].pushW >> 1) * FP;
+    if (s[b + F.X] < w) s[b + F.X] = w;
+    if (s[b + F.X] > STAGE_W * FP - w) s[b + F.X] = STAGE_W * FP - w;
+  }
+  // face each other when free on the ground
+  for (let p = 0; p < 2; p++) {
+    const b = fb(p), o = fb(1 - p);
+    if (livre(s[b + F.ST]) && s[b + F.Y] === 0) {
+      const dd = s[o + F.X] - s[b + F.X];
+      if (dd > 0) s[b + F.FACE] = 1; else if (dd < 0) s[b + F.FACE] = -1;
+    }
+  }
+}
+
+// ---- round flow ----
+function fluxo(s, ctx, ev) {
+  const fase = s[G.PHASE];
+  s[G.PHASEF] = (s[G.PHASEF] + 1) | 0;
+  if (fase === PH.INTRO) {
+    if (s[G.PHASEF] >= INTRO_TICKS) {
+      s[G.PHASE] = PH.FIGHT; s[G.PHASEF] = 0;
+      for (let p = 0; p < 2; p++) mudar(s, fb(p), ST.IDLE);
+      if (ev) ev.push({ f: s[G.FRAME], t: 'lute' });
+    }
+    return;
+  }
+  if (fase === PH.FIGHT) {
+    s[G.TIMER] = Math.max(0, s[G.TIMER] - 1);
+    const hp0 = s[fb(0) + F.HP], hp1 = s[fb(1) + F.HP];
+    let w = -2;
+    if (hp0 === 0 && hp1 === 0) w = 2;
+    else if (hp1 === 0) w = 0;
+    else if (hp0 === 0) w = 1;
+    else if (s[G.TIMER] === 0) {
+      // time over: higher hp share wins (cross-multiplied, integers)
+      const a = hp0 * ctx.params[1].vida, c = hp1 * ctx.params[0].vida;
+      w = a > c ? 0 : c > a ? 1 : 2;
+      if (ev) ev.push({ f: s[G.FRAME], t: 'tempo' });
+    }
+    if (w !== -2) {
+      s[G.PHASE] = PH.KO; s[G.PHASEF] = 0; s[G.ROUNDWIN] = w;
+      if (w === 0 || w === 2) s[G.WINS0]++;
+      if (w === 1 || w === 2) s[G.WINS1]++;
+      if (ev && s[G.TIMER] > 0) ev.push({ f: s[G.FRAME], t: 'ko', p: w });
+    }
+    return;
+  }
+  if (fase === PH.KO) {
+    const w = s[G.ROUNDWIN];
+    if (s[G.PHASEF] === 70) for (let p = 0; p < 2; p++) {
+      const b = fb(p);
+      if ((w === p) && s[b + F.ST] !== ST.KO) { mudar(s, b, ST.WIN); s[b + F.VX] = 0; s[b + F.SLIDE] = 0; }
+    }
+    if (s[G.PHASEF] >= KO_TICKS) {
+      const w0 = s[G.WINS0], w1 = s[G.WINS1];
+      const acabou = w0 >= ROUNDS_TO_WIN || w1 >= ROUNDS_TO_WIN || s[G.ROUND] >= MAX_ROUNDS;
+      if (acabou) {
+        s[G.PHASE] = PH.END; s[G.PHASEF] = 0;
+        s[G.WINNER] = w0 > w1 ? 0 : w1 > w0 ? 1 : 2;
+        if (ev) ev.push({ f: s[G.FRAME], t: 'fim', p: s[G.WINNER] });
+      } else {
+        s[G.ROUND]++;
+        iniciarRound(s, ctx);
+        if (ev) ev.push({ f: s[G.FRAME], t: 'round', n: s[G.ROUND] });
+      }
+    }
+  }
+}
+
+// One 60 Hz tick. Mutates `s` in place.
+export function step(s, in0, in1, ctx, ev) {
+  s[G.FRAME] = (s[G.FRAME] + 1) | 0;
+  if (s[G.PHASE] === PH.END) return;
+  if (s[G.HITSTOP] > 0) {                     // impact freeze: only the buttons are remembered
+    s[G.HITSTOP]--;
+    registrarBotoes(s, fb(0), in0 & 255); registrarBotoes(s, fb(1), in1 & 255);
+    return;
+  }
+  const inps = [in0 & 255, in1 & 255];
+  // in KO / intro nobody takes input
+  const ativo = s[G.PHASE] === PH.FIGHT;
+  atualizarLutador(s, 0, ativo ? inps[0] : 0, ctx, ev);
+  atualizarLutador(s, 1, ativo ? inps[1] : 0, ctx, ev);
+  mover(s, ctx);
+  if (ativo) resolverGolpes(s, ctx, inps, ev);
+  fluxo(s, ctx, ev);
+}
+
+// FNV-1a over the state words (Math.imul keeps it in 32 bits on every machine).
+export function checksum(s) {
+  let h = 0x811c9dc5 | 0;
+  for (let i = 0; i < s.length; i++) {
+    let v = s[i];
+    for (let k = 0; k < 4; k++) { h ^= v & 255; h = Math.imul(h, 0x01000193); v >>>= 8; }
+  }
+  return h >>> 0;
+}
+
+export function copiar(s) { return new Int32Array(s); }

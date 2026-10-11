@@ -1,0 +1,128 @@
+// Fighting game simulation tests (plan .specs/planos/jogo-luta.md): determinism, the GGPO-style
+// synctest (rewind 1-8 ticks and redo must give the same state) and frame data scenarios.
+// Usage: node test/luta-sim.js
+import { novoEstado, step, checksum, copiar, personagem, fb, F, G, PH, ST, LEFT, RIGHT, DOWN, UP, LP, HP, KK, FP } from '../app/renderer/games/luta/sim.js';
+import joao from '../app/renderer/games/luta/dados/joao-gomes.js';
+import chico from '../app/renderer/games/luta/dados/chico-science.js';
+
+const ctx = { dados: [joao, chico], params: [personagem('joao-gomes'), personagem('chico-science')] };
+let falhas = 0;
+const ok = (cond, msg) => { console.log(`${cond ? 'OK  ' : 'FALHA'} ${msg}`); if (!cond) falhas++; };
+
+// deterministic "random" inputs, with held buttons like a person (changes every few ticks)
+function entradas(n, semente) {
+  let x = semente >>> 0 || 1;
+  const r = () => { x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; x >>>= 0; return x; };
+  const out = [new Uint8Array(n), new Uint8Array(n)];
+  for (let p = 0; p < 2; p++) {
+    let cur = 0;
+    for (let i = 0; i < n; i++) { if (r() % 7 === 0) cur = r() & 0x7f; out[p][i] = cur; }
+  }
+  return out;
+}
+
+function rodar(n, ins, ate = n, s = novoEstado(ctx, 7)) {
+  for (let i = 0; i < ate; i++) step(s, ins[0][i], ins[1][i], ctx);
+  return s;
+}
+
+// 1. same inputs, same result
+{
+  const N = 10000, ins = entradas(N, 42);
+  const a = checksum(rodar(N, ins)), b = checksum(rodar(N, ins));
+  ok(a === b, `10 mil quadros duas vezes dão o mesmo checksum (${a.toString(16)})`);
+  const meio = rodar(N, ins, 5000), salvo = copiar(meio);
+  for (let i = 5000; i < N; i++) step(salvo, ins[0][i], ins[1][i], ctx);
+  ok(checksum(salvo) === a, 'salvar no meio, carregar e seguir dá o mesmo checksum');
+  const s = rodar(N, ins);
+  ok(s[G.PHASE] === PH.END || s[G.ROUND] >= 1, `partida aleatória termina ou segue sem quebrar (fase ${s[G.PHASE]}, round ${s[G.ROUND]}, vencedor ${s[G.WINNER]})`);
+}
+
+// 2. synctest: every tick, rewind k ticks and redo with the same inputs
+{
+  const N = 6000, ins = entradas(N, 99);
+  const s = novoEstado(ctx, 7), hist = [];
+  let divergiu = -1, maxMs = 0;
+  for (let i = 0; i < N && divergiu < 0; i++) {
+    hist.push(copiar(s));
+    step(s, ins[0][i], ins[1][i], ctx);
+    const k = 1 + (i % 8);
+    if (i + 1 >= k) {
+      const t0 = performance.now();
+      const r = copiar(hist[i + 1 - k]);
+      for (let j = i + 1 - k; j <= i; j++) step(r, ins[0][j], ins[1][j], ctx);
+      maxMs = Math.max(maxMs, performance.now() - t0);
+      if (checksum(r) !== checksum(s)) divergiu = i;
+    }
+    if (hist.length > 16) hist[hist.length - 17] = null;
+  }
+  ok(divergiu < 0, `synctest em ${N} quadros sem divergência${divergiu >= 0 ? ` (divergiu no ${divergiu})` : ''}`);
+  ok(maxMs < 2, `refazer até 8 quadros leva ${maxMs.toFixed(3)} ms (< 2 ms)`);
+}
+
+// helpers for scenarios: skip the intro, put fighters at a distance
+function luta(dist = 200) {
+  const s = novoEstado(ctx, 1);
+  for (let i = 0; i < 100; i++) step(s, 0, 0, ctx);
+  const meio = s[fb(0) + F.X] + s[fb(1) + F.X] >> 1;
+  s[fb(0) + F.X] = meio - (dist >> 1) * FP; s[fb(1) + F.X] = meio + (dist >> 1) * FP;
+  return s;
+}
+function segurar(s, n, a, b) { const ev = []; for (let i = 0; i < n; i++) step(s, a, b, ctx, ev); return ev; }
+
+// 3. scenarios
+{
+  let s = luta();
+  ok(s[G.PHASE] === PH.FIGHT, 'depois da intro a luta começa');
+  const hp = s[fb(1) + F.HP];
+  let ev = segurar(s, 1, LP, 0); ev = ev.concat(segurar(s, 20, 0, 0));
+  const acerto = ev.find((e) => e.t === 'acerto');
+  ok(acerto && s[fb(1) + F.HP] < hp, `soco de perto acerta (${acerto ? `quadro ${acerto.f}, dano ${acerto.dano}` : 'não acertou'})`);
+
+  s = luta();
+  ev = segurar(s, 1, LP, RIGHT).concat(segurar(s, 20, 0, RIGHT));      // P2 faces left, so RIGHT = back
+  ok(ev.some((e) => e.t === 'bloqueio') && s[fb(1) + F.HP] === ctx.params[1].vida, 'segurar para trás defende o soco');
+
+  s = luta();
+  ev = segurar(s, 1, KK | DOWN, RIGHT).concat(segurar(s, 30, DOWN, RIGHT));
+  ok(ev.some((e) => e.t === 'acerto'), 'rasteira passa pela defesa em pé');
+
+  s = luta();
+  ev = segurar(s, 1, KK | DOWN, RIGHT | DOWN).concat(segurar(s, 30, DOWN, RIGHT | DOWN));
+  ok(ev.some((e) => e.t === 'bloqueio'), 'defesa agachada segura a rasteira');
+
+  s = luta();
+  ev = segurar(s, 1, KK | DOWN, 0).concat(segurar(s, 8, 0, 0));
+  ok(s[fb(1) + F.ST] === ST.KD, 'rasteira derruba');
+
+  s = luta(600);
+  ev = segurar(s, 1, LP, 0).concat(segurar(s, 20, 0, 0));
+  ok(!ev.some((e) => e.t === 'acerto'), 'soco de longe não acerta');
+
+  s = luta();
+  s[G.TIMER] = 2; s[fb(1) + F.HP] = 500;
+  segurar(s, 3, 0, 0);
+  ok(s[G.PHASE] === PH.KO && s[G.ROUNDWIN] === 0 && s[G.WINS0] === 1, 'tempo acabou: vence quem tem mais vida');
+
+  s = luta();
+  s[fb(1) + F.HP] = 10;
+  ev = segurar(s, 1, HP, 0).concat(segurar(s, 30, 0, 0));
+  ok(s[fb(1) + F.ST] === ST.KO && ev.some((e) => e.t === 'ko'), 'soco forte com pouca vida é K.O.');
+  segurar(s, 400, 0, 0);
+  ok(s[G.ROUND] === 2 && s[G.PHASE] !== PH.END, 'depois do K.O. vem o round 2');
+
+  // match: P1 wins two rounds
+  s = luta();
+  for (let r = 0; r < 2; r++) { s[fb(1) + F.HP] = 1; segurar(s, 1, LP, 0); segurar(s, 450, 0, 0); for (let i = 0; s[G.PHASE] !== PH.FIGHT && i < 300; i++) step(s, 0, 0, ctx); const m = s[fb(0) + F.X] + s[fb(1) + F.X] >> 1; s[fb(0) + F.X] = m - 100 * FP; s[fb(1) + F.X] = m + 100 * FP; }
+  ok(s[G.PHASE] === PH.END && s[G.WINNER] === 0, `melhor de 3: dois rounds ganhos encerram a partida (vencedor ${s[G.WINNER]})`);
+
+  s = luta();
+  segurar(s, 1, UP | RIGHT, 0);
+  segurar(s, 20, 0, 0);
+  ok(s[fb(0) + F.Y] > 0, 'pulo sai do chão');
+  segurar(s, 60, 0, 0);
+  ok(s[fb(0) + F.Y] === 0 && s[fb(0) + F.ST] !== ST.JUMP, 'e volta ao chão');
+}
+
+console.log(falhas ? `\n${falhas} falha(s)` : '\ntudo OK');
+process.exit(falhas ? 1 : 0);
