@@ -262,6 +262,8 @@ export class LutaView {
   loop() {
     if (!this.vivo) return;
     if (!this.host.isConnected) return this.destroy();
+    // the pause belongs to one fight: when the round/match ends or the training stops it closes by itself
+    if (this.pausa && !this.emLuta()) { this.pausa = false; this.desenharCamada(); }
     this.entrada.ativo = (!!this.sess || !!this.treino) && !this.pausa && !this.configAberta;
     const botao = this.entrada.botaoApertado(0);
     if (botao != null) {
