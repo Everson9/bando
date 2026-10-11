@@ -43,41 +43,41 @@ const SUPER = (o) => { const m = ESP(Object.assign({ custo: 1000, super: true, h
 const def = (id, o) => { MOVES[id] = o; return id; };
 
 // João Gomes
-def(6, ESP({ nome: 'laco', arte: ['laco'], startup: 14, active: 8, recovery: 20, dmg: 80, hitstun: 0, derruba: true, caixa: [[60, -300, 330, 70]], hitstop: 8 }));
-def(7, ESP({ nome: 'pisada-piseiro', arte: ['pisada-piseiro'], startup: 16, active: 4, recovery: 22,
-  proj: PRJ({ em: 16, vx: 900, w: 150, h: 70, y: 0, vida: 70, dmg: 70, nivel: 'baixo', arte: 'joao-gomes/onda-chao', k: 0.55, dy: -50 }) }));
+def(6, ESP({ nome: 'laco', arte: ['laco'], startup: 15, active: 8, recovery: 22, dmg: 76, hitstun: 0, derruba: true, caixa: [[60, -300, 330, 70]], hitstop: 8 }));
+def(7, ESP({ nome: 'pisada-piseiro', arte: ['pisada-piseiro'], startup: 18, active: 4, recovery: 24,
+  proj: PRJ({ em: 18, vx: 850, w: 150, h: 70, y: 0, vida: 70, dmg: 64, nivel: 'baixo', arte: 'joao-gomes/onda-chao', k: 0.55, dy: -50 }) }));
 def(8, SUPER({ nome: 'super-vaquejada', arte: ['super-vaquejada'], startup: 18, active: 36, recovery: 24, dmg: 70, hitstun: 22,
   caixa: [[0, -380, 260, 380]], avanca: 1400, multi: 9, acessorio: { fx: 'joao-gomes/cavalo', k: 1.0, dx: -10, dy: -170, atras: true } }));
 // Chico Science
 def(9, ESP({ nome: 'alfaia', arte: ['alfaia'], startup: 15, active: 4, recovery: 18,
-  proj: PRJ({ em: 15, vx: 1100, h: 160, vida: 80, dmg: 65, push: 800, arte: 'chico-science/onda-sonora', k: 0.6, dy: -230 }) }));
+  proj: PRJ({ em: 15, vx: 1100, h: 160, vida: 80, dmg: 67, push: 800, arte: 'chico-science/onda-sonora', k: 0.6, dy: -230 }) }));
 def(10, ESP({ nome: 'caranguejo', arte: ['caranguejo'], startup: 20, active: 4, recovery: 24,
-  proj: PRJ({ em: 20, vx: 420, w: 110, h: 80, y: 0, vida: 200, dmg: 55, nivel: 'baixo', hitstun: 22, blockstun: 14, push: 500, arte: 'chico-science/caranguejo', k: 0.38, dy: -55 }) }));
+  proj: PRJ({ em: 20, vx: 440, w: 110, h: 80, y: 0, vida: 200, dmg: 60, nivel: 'baixo', hitstun: 22, blockstun: 14, push: 500, arte: 'chico-science/caranguejo', k: 0.38, dy: -55 }) }));
 def(11, SUPER({ nome: 'super-manguebeat', arte: ['super-manguebeat'], startup: 20, active: 40, recovery: 22, dmg: 65, hitstun: 20, invul: 26,
   caixa: [[-80, -420, 620, 420]], multi: 12, acessorio: { fx: 'chico-science/onda-sonora', k: 1.25, dx: 260, dy: -230, luz: true } }));
 // Balestrin: close and heavy
-def(12, ESP({ nome: 'supino-humano', arte: ['supino-humano'], startup: 10, active: 4, recovery: 28, dmg: 150, derruba: true, agarrao: true, caixa: [[30, -380, 150, 380]], hitstop: 10 }));
+def(12, ESP({ nome: 'supino-humano', arte: ['supino-humano'], startup: 12, active: 4, recovery: 30, dmg: 125, derruba: true, agarrao: true, caixa: [[30, -380, 150, 380]], hitstop: 10 }));
 def(13, ESP({ nome: 'pre-treino', arte: ['pre-treino'], startup: 8, active: 30, recovery: 10, barra: 350, acessorio: { fx: 'balestrin/aura-pre-treino', k: 0.95, dx: 0, dy: -230, luz: true } }));
-def(14, SUPER({ nome: 'super-dia-de-perna', arte: ['super-dia-de-perna'], startup: 18, active: 42, recovery: 24, dmg: 75, hitstun: 22,
+def(14, SUPER({ nome: 'super-dia-de-perna', arte: ['super-dia-de-perna'], startup: 18, active: 42, recovery: 24, dmg: 62, hitstun: 22,
   caixa: [[-160, -220, 560, 220]], multi: 10, acessorio: { fx: 'balestrin/rachadura', k: 0.9, dx: 120, dy: -70 } }));
 // Cariani: chemistry zoner
-def(15, ESP({ nome: 'formula-molecular', arte: ['formula-molecular'], startup: 14, active: 4, recovery: 20,
-  proj: PRJ({ em: 14, vx: 1000, w: 90, h: 90, y: 200, vida: 90, dmg: 75, arte: 'cariani/ampola.webp', k: 0.22, dy: -45 }) }));
+def(15, ESP({ nome: 'formula-molecular', arte: ['formula-molecular'], startup: 12, active: 4, recovery: 18,
+  proj: PRJ({ em: 12, vx: 1000, w: 90, h: 90, y: 200, vida: 90, dmg: 85, arte: 'cariani/ampola.webp', k: 0.22, dy: -45 }) }));
 def(16, ESP({ nome: 'aula-na-lousa', arte: ['aula-na-lousa'], startup: 16, active: 4, recovery: 18,
   proj: PRJ({ em: 16, vx: 0, x0: 170, w: 150, h: 320, y: 0, vida: 240, escudo: true, arte: 'cariani/lousa.webp', k: 0.44, dy: -120 }) }));
 def(17, SUPER({ nome: 'super-reacao-em-cadeia', arte: ['super-reacao-em-cadeia'], startup: 20, active: 40, recovery: 22, dmg: 60,
   caixa: [[100, -400, 640, 400]], multi: 10, acessorio: { fx: 'cariani/explosao-quimica', k: 1.1, dx: 420, dy: -220, luz: true } }));
 // Bistecone: chaotic streamer
 def(18, ESP({ nome: 'chat-spam', arte: ['chat-spam'], startup: 12, active: 4, recovery: 18,
-  proj: PRJ({ em: 12, vx: 1250, w: 100, h: 100, y: 180, vida: 70, dmg: 50, arte: 'bistecone/emotes', k: 0.32, dy: -50 }) }));
+  proj: PRJ({ em: 12, vx: 1250, w: 100, h: 100, y: 180, vida: 70, dmg: 58, arte: 'bistecone/emotes', k: 0.32, dy: -50 }) }));
 def(19, ESP({ nome: 'donate-surpresa', arte: ['donate-surpresa'], startup: 18, active: 4, recovery: 22,
-  proj: PRJ({ em: 18, vx: 0, x0: 320, w: 140, h: 160, y: 0, vida: 30, dmg: 95, derruba: true, arte: 'bistecone/caixa-donate.webp', k: 0.3, dy: -80 }) }));
+  proj: PRJ({ em: 18, vx: 0, x0: 320, w: 140, h: 160, y: 0, vida: 30, dmg: 105, derruba: true, arte: 'bistecone/caixa-donate.webp', k: 0.3, dy: -80 }) }));
 def(20, SUPER({ nome: 'super-raid', arte: ['super-raid'], startup: 20, active: 45, recovery: 22, dmg: 55,
   caixa: [[60, -400, 720, 400]], multi: 9, acessorio: { fx: 'bistecone/raid', k: 1.15, dx: 400, dy: -200 } }));
 // Eddie Murphy: comic chaos
 def(21, ESP({ nome: 'risada', arte: ['risada'], startup: 14, active: 4, recovery: 22,
-  proj: PRJ({ em: 14, vx: 700, w: 160, h: 200, vida: 90, dmg: 40, hitstun: 40, arte: 'eddie-murphy/ondas-risada', k: 0.6, dy: -230 }) }));
-def(22, ESP({ nome: 'troca-de-personagem', arte: ['troca-de-personagem'], startup: 12, active: 16, recovery: 22, dmg: 95, derruba: true,
+  proj: PRJ({ em: 14, vx: 700, w: 160, h: 200, vida: 90, dmg: 55, hitstun: 40, arte: 'eddie-murphy/ondas-risada', k: 0.6, dy: -230 }) }));
+def(22, ESP({ nome: 'troca-de-personagem', arte: ['troca-de-personagem'], startup: 12, active: 16, recovery: 20, dmg: 105, derruba: true,
   caixa: [[0, -300, 210, 300]], avanca: 1100 }));
 def(23, SUPER({ nome: 'super-burro', arte: ['super-burro'], startup: 20, active: 4, recovery: 30, invul: 22,
   proj: PRJ({ em: 20, vx: 650, w: 220, h: 260, y: 0, vida: 140, dmg: 240, derruba: true, hitstop: 12, arte: 'eddie-murphy/burro', k: 0.7, dy: -150 }) }));
@@ -89,7 +89,7 @@ def(26, SUPER({ nome: 'super-john-wick', arte: ['super-john-wick'], startup: 16,
   caixa: [[0, -380, 250, 380]], avanca: 900, multi: 6, acessorio: { fx: 'keanu/flash-disparo', k: 0.6, dx: 200, dy: -270, luz: true } }));
 // Jesus: support and counters
 def(27, ESP({ nome: 'multiplicacao', arte: ['multiplicacao'], startup: 16, active: 4, recovery: 20, cura: 80,
-  proj: PRJ({ em: 16, vx: 800, vida: 90, dmg: 45, arte: 'jesus/paes-e-peixes', k: 0.34, dy: -60 }) }));
+  proj: PRJ({ em: 16, vx: 800, vida: 90, dmg: 58, arte: 'jesus/paes-e-peixes', k: 0.34, dy: -60 }) }));
 def(28, ESP({ nome: 'andar-sobre-aguas', arte: ['andar-sobre-aguas'], startup: 6, active: 26, recovery: 10, avanca: 1000, invul: 14,
   acessorio: { fx: 'jesus/agua', k: 0.8, dx: 0, dy: -30, atras: true, luz: true } }));
 def(29, SUPER({ nome: 'super-outra-face', arte: ['super-outra-face'], startup: 6, active: 60, recovery: 14, dmg: 300, derruba: true, contra: true, invul: 0,
@@ -130,11 +130,11 @@ def(44, SUPER({ nome: 'super-arise', arte: ['super-arise'], startup: 22, active:
   proj: PRJ({ em: 22, vx: 900, w: 200, h: 360, y: 0, vida: 120, dmg: 240, derruba: true, hitstop: 12, arte: 'jin-woo/cavaleiro-sombra', k: 0.8, dy: -190 }) }));
 // Nami: water zoner
 def(45, ESP({ nome: 'prisao-aquatica', arte: ['prisao-aquatica'], startup: 14, active: 4, recovery: 22,
-  proj: PRJ({ em: 14, vx: 800, w: 140, h: 140, vida: 90, dmg: 60, hitstun: 45, arte: 'nami/bolha', k: 0.45, dy: -70 }) }));
+  proj: PRJ({ em: 14, vx: 800, w: 140, h: 140, vida: 90, dmg: 55, hitstun: 34, arte: 'nami/bolha', k: 0.45, dy: -70 }) }));
 def(46, ESP({ nome: 'fluxo-refluxo', arte: ['fluxo-refluxo'], startup: 12, active: 4, recovery: 18, cura: 50,
   proj: PRJ({ em: 12, vx: 1200, w: 110, h: 100, y: 190, vida: 70, dmg: 50, arte: 'nami/projetil-agua', k: 0.42, dy: -55 }) }));
 def(47, SUPER({ nome: 'super-maremoto', arte: ['super-maremoto'], startup: 22, active: 4, recovery: 28, invul: 24,
-  proj: PRJ({ em: 22, vx: 900, w: 300, h: 420, y: 0, vida: 130, dmg: 250, derruba: true, hitstop: 12, arte: 'nami/maremoto', k: 1.0, dy: -230 }) }));
+  proj: PRJ({ em: 22, vx: 900, w: 300, h: 420, y: 0, vida: 130, dmg: 230, derruba: true, hitstop: 12, arte: 'nami/maremoto', k: 1.0, dy: -230 }) }));
 
 // Which special each button does: esp1 = Especial, esp2 = forward + Especial, super = Especial + heavy punch
 // with a full meter. Fighters without an entry have no specials.
@@ -161,8 +161,8 @@ export const PERSONAGEM_PADRAO = { andarFrente: 520, andarTras: 420, vida: 1000 
 export const PERSONAGENS = {
   'joao-gomes': { andarFrente: 560, andarTras: 440 },
   'chico-science': { andarFrente: 540, andarTras: 440 },
-  balestrin: { andarFrente: 430, andarTras: 360, vida: 1150 },
-  'peter-griffin': { andarFrente: 420, andarTras: 350, vida: 1200 },
+  balestrin: { andarFrente: 430, andarTras: 360, vida: 1100 },
+  'peter-griffin': { andarFrente: 420, andarTras: 350, vida: 1150 },
   cariani: { andarFrente: 500, andarTras: 420, vida: 1050 },
   keanu: { andarFrente: 580, andarTras: 470 },
   'ryan-gosling': { andarFrente: 570, andarTras: 460 },
