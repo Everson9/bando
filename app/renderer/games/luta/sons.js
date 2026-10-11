@@ -1,0 +1,49 @@
+// Fight sounds from the sim's events (plan jogo-luta.md): impacts, falls, round/KO, fighter grunts. The take
+// of each grunt is picked from (tick, player), so a rollback replaying a tick picks the same one.
+import { LUTADORES } from './elenco.js';
+
+const TAKES = { esforco: 5, 'golpe-forte': 3, dor: 5, 'dor-forte': 3, pulo: 3, nocaute: 3, vitoria: 3, poder: 3 };
+const IMPACTO = [null, 'soco-leve', 'soco-forte', 'chute-leve', 'chute-forte', 'chute-forte'];   // by move id
+
+export function criarSons(assets, slugs, volume = () => 0.7) {
+  const audios = new Map();
+  const tocar = (arq, vol) => {
+    const v = vol * volume();
+    if (v <= 0) return;
+    let a = audios.get(arq);
+    if (!a) { a = new Audio(arq); audios.set(arq, a); }
+    const c = a.cloneNode(); c.volume = Math.min(1, v); c.play().catch(() => {});
+  };
+  const sfx = (nome, vol = 0.7) => tocar(assets.som(`sfx/${nome}.ogg`), vol);
+  const voz = (p, tipo, f) => {
+    const n = 1 + ((((f * 2654435761) >>> 0) + p * 7) % TAKES[tipo]);
+    tocar(assets.som(`vozes/${LUTADORES[slugs[p]]?.voz || 'masculino'}/${tipo}-${n}.ogg`), 0.8);
+  };
+  const evento = (e) => {
+    if (e.t === 'golpe') {
+      sfx(e.m === 2 || e.m === 4 ? 'whoosh-forte' : 'whoosh-leve', 0.45);
+      if (e.m === 2) voz(e.p, 'golpe-forte', e.f); else if (e.f % 3 === 0) voz(e.p, 'esforco', e.f);
+    }
+    if (e.t === 'acerto') { sfx(IMPACTO[e.m] || 'soco-leve', 0.9); voz(e.p, e.ko ? 'nocaute' : e.dano > 60 ? 'dor-forte' : 'dor', e.f); }
+    if (e.t === 'bloqueio') sfx('bloqueio', 0.6);
+    if (e.t === 'pousou') sfx('aterrissar', 0.35);
+    if (e.t === 'chao') sfx('queda-chao', 0.7);
+    if (e.t === 'ko') sfx('ko', 0.8);
+    if (e.t === 'tempo') sfx('tempo-acabando', 0.3);
+    if (e.t === 'round') sfx('round-comeca', 0.5);
+    if (e.t === 'fim') { sfx('vitoria-jingle', 0.6); if (e.p < 2) voz(e.p, 'vitoria', e.f); }
+  };
+  // background loop at low volume; the browser lets it start only after a user gesture
+  let musica = null, nomeMusica = null;
+  const tocarMusica = (nome) => {
+    if (nomeMusica === nome) return;
+    musica?.pause();
+    musica = new Audio(assets.som(`musica/${nome}.ogg`));
+    nomeMusica = nome;
+    musica.loop = true; musica.volume = 0.22 * volume();
+    musica.play().catch(() => {});
+  };
+  const pararMusica = () => { musica?.pause(); musica = null; nomeMusica = null; };
+  const ajustarVolume = () => { if (musica) musica.volume = 0.22 * volume(); };
+  return { evento, sfx, tocarMusica, pararMusica, ajustarVolume };
+}

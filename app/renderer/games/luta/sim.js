@@ -414,8 +414,8 @@ function fluxo(s, ctx, ev) {
 
 // One 60 Hz tick. Mutates `s` in place.
 export function step(s, in0, in1, ctx, ev) {
+  if (s[G.PHASE] === PH.END) return;          // the match is over: the state freezes (both PCs end identical)
   s[G.FRAME] = (s[G.FRAME] + 1) | 0;
-  if (s[G.PHASE] === PH.END) return;
   if (s[G.HITSTOP] > 0) {                     // impact freeze: only the buttons are remembered
     s[G.HITSTOP]--;
     registrarBotoes(s, fb(0), in0 & 255); registrarBotoes(s, fb(1), in1 & 255);

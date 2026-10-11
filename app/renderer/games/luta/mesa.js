@@ -1,0 +1,310 @@
+// The fight table inside the call (plan .specs/planos/jogo-luta.md). Same shape as the golf/pool views:
+// new LutaView(host, opts), update(table, myId) on every game:update, frames(d) for luta:frames, destroy().
+// Steps follow table.luta.etapa: boneco (pick) -> mapa (vote) -> carregando (assets, then 'pronto') ->
+// luta (rollback session for the two fighters, spectator replay for everyone else) -> apurando -> result.
+import { novoEstado, step, G, PH } from './sim.js';
+import { SessaoRollback, Espectador } from './rollback.js';
+import { contexto } from './apurar.js';
+import { Entrada, TECLAS } from './entrada.js';
+import { Tela } from './view.js';
+import { AssetsLuta } from './assets.js';
+import { criarSons } from './sons.js';
+import { LUTADORES, SLUGS, MAPAS } from './elenco.js';
+import { SIM_VER } from './versao.js';
+
+const NOME_MAPA = { 'sertao-vaquejada': 'Vaquejada', 'mangue-recife': 'Mangue', academia: 'Academia', laboratorio: 'Laboratório', 'estudio-live': 'Estúdio de live', floresta: 'Floresta', 'rua-neon': 'Rua neon', 'masmorra-portal': 'Masmorra', 'mar-da-galileia': 'Mar da Galileia', 'recife-de-coral': 'Recife de coral', 'quintal-suburbio': 'Quintal', 'palco-show': 'Palco' };
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const PASSO = 1000 / 60;
+
+let estiloPosto = false;
+function estilo() {
+  if (estiloPosto) return;
+  estiloPosto = true;
+  const st = document.createElement('style');
+  st.textContent = `
+  .luta-host { position: relative; width: 100%; aspect-ratio: 16 / 9; max-height: 100%; background: #000; border-radius: var(--r-md, 10px); overflow: hidden; }
+  .luta-host canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .luta-tela { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 18px;
+    background: #0d0a12 center / cover no-repeat; color: var(--text, #EEF0F3); font: 600 15px/1.4 "Barlow Condensed", system-ui, sans-serif; text-align: center; }
+  .luta-tela::before { content: ''; position: absolute; inset: 0; background: rgba(8, 6, 12, 0.55); }
+  .luta-tela > * { position: relative; }
+  .luta-tit { font-size: 30px; font-weight: 800; letter-spacing: 0.5px; text-shadow: 0 2px 0 #000; }
+  .luta-sub { color: var(--muted, #A3AAB6); font-size: 15px; }
+  .luta-grade { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; max-width: 92%; }
+  .luta-card { position: relative; width: 132px; border-radius: var(--r-md, 10px); border: 2px solid var(--line, #2A2F3A); background: rgba(21, 23, 28, 0.85); padding: 6px; cursor: pointer; color: inherit; font: inherit; }
+  .luta-card img { width: 100%; aspect-ratio: 1; object-fit: contain; display: block; }
+  .luta-card.mapa img { aspect-ratio: 3 / 2; object-fit: cover; border-radius: 6px; }
+  .luta-card b { display: block; font-size: 15px; font-weight: 700; margin-top: 4px; }
+  .luta-card.cursor { border-color: var(--accent, #C8F25A); }
+  .luta-card.ok { border-color: var(--accent, #C8F25A); background: rgba(200, 242, 90, 0.16); }
+  .luta-card .marca { position: absolute; top: 6px; font-size: 13px; font-weight: 800; padding: 1px 6px; border-radius: 4px; }
+  .luta-card .marca.p1 { left: 6px; background: #d9443a; color: #fff; }
+  .luta-card .marca.p2 { right: 6px; background: #3a7bd9; color: #fff; }
+  .luta-barra { width: min(420px, 80%); height: 12px; border-radius: 6px; background: rgba(255,255,255,0.12); overflow: hidden; }
+  .luta-barra i { display: block; height: 100%; background: var(--accent, #C8F25A); width: 0; }
+  .luta-tempo { font-size: 22px; font-weight: 800; color: var(--accent, #C8F25A); }
+  .luta-logo { width: min(520px, 70%); }
+  .luta-aviso { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); background: rgba(14, 15, 18, 0.88); color: var(--text, #EEF0F3);
+    font: 600 15px/1.4 "Barlow Condensed", system-ui, sans-serif; padding: 6px 12px; border-radius: var(--r-sm, 6px); pointer-events: none; }
+  `;
+  document.head.appendChild(st);
+}
+
+export class LutaView {
+  // opts: { net, roomId, now(): server ms, nameOf(uid), volume(), base: assets URL, onGone(view) }
+  constructor(host, opts) {
+    estilo();
+    this.host = host; this.o = opts;
+    host.classList.add('luta-host');
+    this.canvas = document.createElement('canvas');
+    this.camada = document.createElement('div');
+    this.aviso = document.createElement('div'); this.aviso.className = 'luta-aviso'; this.aviso.hidden = true;
+    host.append(this.canvas, this.camada, this.aviso);
+    this.assets = new AssetsLuta(opts.base);
+    this.assets.iniciar();
+    this.entrada = new Entrada(window);
+    this.sons = null;
+    this.tb = null; this.me = null;
+    this.matchId = null;        // fight currently set up (session or spectator)
+    this.carregou = null;       // matchId whose assets are loaded
+    this.cursor = 0; this.cursorMapa = MAPAS.length; // last slot = random
+    this.ultimoEnvioCursor = 0;
+    this.pendentes = [];        // luta:frames that arrived before the fight was set up
+    this.onKey = (e) => this.tecla(e);
+    window.addEventListener('keydown', this.onKey);
+    this.vivo = true;
+    this.loop();
+    this.iv = setInterval(() => this.avancar(), 4);
+  }
+
+  destroy() {
+    this.vivo = false;
+    clearInterval(this.iv);
+    window.removeEventListener('keydown', this.onKey);
+    this.entrada.fechar();
+    this.sons?.pararMusica();
+    this.host.classList.remove('luta-host');
+    this.canvas.remove(); this.camada.remove(); this.aviso.remove();
+    this.o.onGone?.(this);
+  }
+
+  assento() { return this.tb ? this.tb.seats.findIndex((s) => s.userId === this.me) : -1; }
+  pedir(move) {
+    return this.o.net.request('game:move', { roomId: this.o.roomId, matchId: this.tb?.matchId, move }).then((r) => { if (r && !r.ok) this.avisar(r.error); return r; });
+  }
+  avisar(txt, ms = 2500) {
+    this.aviso.textContent = txt; this.aviso.hidden = false;
+    clearTimeout(this.avisoT); this.avisoT = setTimeout(() => { this.aviso.hidden = true; }, ms);
+  }
+
+  update(tb, me) {
+    const antes = this.tb;
+    this.tb = tb; this.me = me;
+    if (!this.sons) this.sons = criarSons(this.assets, tb.luta?.bonecos || SLUGS.slice(0, 2), this.o.volume);
+    this.sons.ajustarVolume();
+    const L = tb.luta, et = tb.phase === 'playing' ? L?.etapa : null;
+    if (et === 'boneco' && antes?.luta?.etapa !== 'boneco') {
+      const e = L.escolha[me]; this.cursor = Math.max(0, SLUGS.indexOf(e?.boneco));
+      this.sons.tocarMusica('selecao');
+    }
+    if (et === 'mapa' && antes?.luta?.etapa !== 'mapa') this.cursorMapa = MAPAS.length;
+    if ((et === 'carregando' || et === 'luta' || et === 'apurando') && this.carregou !== tb.matchId && this.carregando !== tb.matchId) this.carregar(tb);
+    if (et === 'luta' && this.carregou === tb.matchId && this.matchId !== tb.matchId) this.montarLuta(tb);
+    if (tb.phase === 'open' && this.matchId && tb.result?.matchId === this.matchId) this.resultado = tb.result;
+    if (tb.phase === 'open' && !tb.result) { this.matchId = null; this.sess = null; this.esp = null; }
+    this.desenharCamada();
+  }
+
+  async carregar(tb) {
+    const mid = tb.matchId, L = tb.luta;
+    this.carregando = mid;
+    this.sons = criarSons(this.assets, L.bonecos, this.o.volume);
+    try {
+      await Promise.all([
+        this.assets.carregarLuta(L.bonecos, L.mapa, (p) => { this.progresso = p; this.desenharCamada(); }),
+        this.medirPing(),
+      ]);
+    } catch (e) { this.avisar('Não consegui baixar a luta: ' + e.message, 5000); }
+    if (!this.vivo || this.tb?.matchId !== mid) return;
+    this.carregou = mid; this.carregando = null;
+    if (this.assento() >= 0 && this.tb.luta?.etapa === 'carregando') this.pedir({ tipo: 'pronto', simVer: SIM_VER });
+    if (this.tb.luta?.etapa === 'luta') this.montarLuta(this.tb);
+    this.desenharCamada();
+  }
+
+  // Sets up the fight: rollback session for a fighter, replay for a spectator. Joining mid-fight (or back
+  // from a reconnect) starts from the server's log.
+  async montarLuta(tb) {
+    const L = tb.luta, mid = tb.matchId;
+    this.matchId = mid; this.resultado = null; this.fimEnviado = false;
+    const ctx = contexto(L.bonecos);
+    const inicial = novoEstado(ctx, L.semente);
+    const eu = this.assento();
+    this.tela = new Tela(this.canvas, this.assets, L.bonecos, L.bonecos.map((s, i) => `${LUTADORES[s]?.nome || s} · ${this.o.nameOf(tb.seats[i]?.userId)}`), L.mapa);
+    this.tela.dados = ctx.dados; this.tela.vidaMax = ctx.params.map((p) => p.vida);
+    this.inicio = L.inicio;
+    this.sons.tocarMusica(Math.random() < 0.5 ? 'luta-1' : 'luta-2');
+    const atrasado = this.o.now() > L.inicio + 1500;
+    const evento = (ev) => this.tela?.eventos(ev, this.sons.evento);
+    if (eu >= 0) {
+      this.sess = new SessaoRollback({ ctx, estado: inicial, eu, atraso: this.atrasoPorPing(),
+        onEnviar: (lote) => this.o.net.request('game:input', { roomId: this.o.roomId, matchId: mid, ...lote }).then((r) => {
+          if (r && !r.ok && r.error === 'buraco' && Number.isInteger(r.ate) && this.sess) { this.sess.ultimoEnviado = r.ate; }
+        }),
+        onEvento: evento });
+      this.esp = null;
+    } else {
+      this.esp = new Espectador(ctx, inicial);
+      this.sess = null;
+    }
+    if (atrasado) {
+      const r = await this.o.net.request('luta:log', { roomId: this.o.roomId, matchId: mid }).catch(() => null);
+      if (!this.vivo || this.matchId !== mid) return;
+      if (r?.ok) {
+        const dec = (x) => Uint8Array.from(atob(x || ''), (c) => c.charCodeAt(0));
+        const ins = [dec(r.in0), dec(r.in1)];
+        if (this.esp) { this.esp.receber(0, 0, [...ins[0]]); this.esp.receber(1, 0, [...ins[1]]); this.esp.avancar([], true); }
+        else {
+          const f0 = Math.min(ins[0].length, ins[1].length), s = novoEstado(ctx, L.semente);
+          for (let f = 0; f < f0; f++) step(s, ins[0][f], ins[1][f], ctx);
+          this.sess.retomar(s, f0, [...ins[eu]], [...ins[1 - eu]]);
+        }
+      }
+    }
+    for (const d of this.pendentes.splice(0)) this.frames(d);
+    this.desenharCamada();
+  }
+
+  // Round trip to the Hub, measured while the assets load: 5 small requests, the second worst counts.
+  async medirPing() {
+    const t = [];
+    for (let i = 0; i < 5; i++) {
+      const t0 = performance.now();
+      await this.o.net.request('game:get', { roomId: this.o.roomId }).catch(() => null);
+      t.push(performance.now() - t0);
+    }
+    t.sort((a, b) => a - b);
+    this.rtt = Math.round(t[3]);
+  }
+  // Inputs go me -> Hub -> opponent (about one round trip): 1 tick of input delay up to ~40 ms, 2 up to ~100, 3 above.
+  atrasoPorPing() {
+    const rtt = this.rtt ?? 60;
+    return rtt <= 40 ? 1 : rtt <= 100 ? 2 : 3;
+  }
+
+  frames(d) {
+    if (!this.tb || d.matchId !== this.tb.matchId) return;
+    if (this.matchId !== d.matchId) { this.pendentes.push(d); if (this.pendentes.length > 2000) this.pendentes.shift(); return; }
+    if (this.sess) { if (d.assento !== this.sess.eu) this.sess.receber(d); }
+    else if (this.esp) this.esp.receber(d.assento, d.de, d.bytes);
+  }
+
+  avancar() {
+    if (!this.vivo || !this.sess || this.o.now() < this.inicio) return;
+    const agora = performance.now();
+    this.acc = (this.acc ?? 0) + Math.min(250, agora - (this.ultimo ?? agora));
+    this.ultimo = agora;
+    while (this.acc >= PASSO) {
+      this.acc -= PASSO;
+      const inp = this.entrada.teclado(TECLAS.solo) | this.entrada.controle(0);
+      this.sess.tick(inp);
+      const s = this.sess.s;
+      if (s[G.PHASE] === PH.END && !this.fimEnviado) {
+        this.fimEnviado = true;
+        this.sess.enviar(true);
+        const st = this.sess.stats;
+        this.pedir({ tipo: 'fim', quadro: this.sess.atual, metricas: { ...st, maxMs: Math.round(st.maxMs * 100) / 100, dessinc: this.sess.dessincronias, atraso: this.sess.atraso, rtt: this.rtt ?? null } });
+      }
+    }
+  }
+
+  loop() {
+    if (!this.vivo) return;
+    if (!this.host.isConnected) return this.destroy();
+    this.entrada.ativo = !!this.sess;
+    if (this.esp && this.tela) {
+      // once the fight is over no more inputs come to push the spectator's safety margin: drop it
+      const acabou = this.tb?.luta?.etapa !== 'luta';
+      if (acabou) this.esp.folga = 0;
+      const ev = []; this.esp.avancar(ev, acabou); if (ev.length) this.tela.eventos(ev, this.sons.evento);
+    }
+    const s = this.sess?.s || this.esp?.s;
+    if (s && this.tela) this.tela.desenhar(s);
+    else if (!this.camada.firstChild) this.canvas.getContext('2d').clearRect(0, 0, this.canvas.width, this.canvas.height);
+    if (this.tb?.luta?.prazo) { const el = this.camada.querySelector('[data-tempo]'); if (el) el.textContent = Math.max(0, Math.ceil((this.tb.luta.prazo - this.o.now()) / 1000)); }
+    requestAnimationFrame(() => this.loop());
+  }
+
+  // ---- screens over the canvas (pick, vote, loading, idle) ----
+  desenharCamada() {
+    const tb = this.tb;
+    if (!tb) return;
+    const L = tb.luta, et = tb.phase === 'playing' ? L?.etapa : null, eu = this.assento();
+    const fundo = (rel) => `background-image:url('${this.assets.url(rel)}')`;
+    let html = '';
+    if (!et) {
+      const r = tb.result;
+      html = `<div class="luta-tela" style="${fundo('telas/titulo.webp')}"><img class="luta-logo" src="${this.assets.url('ui/texto-logo.webp')}" alt="Pancadaria do Bando">
+        ${r ? `<div class="luta-tit">${r.draw ? 'Empate' : r.winners.length ? `${esc(this.o.nameOf(r.winners[0]))} venceu` : 'Sem resultado'}</div><div class="luta-sub">${esc(r.how)}${r.ranked ? '' : ' · não contou no ranking'}${tb.seats.length === 2 ? ' · a próxima começa sozinha' : ''}</div>`
+          : `<div class="luta-sub">${tb.seats.length < 2 ? 'Esperando o segundo lutador sentar' : 'Mesa cheia: quem abriu começa'}${tb.aviso ? ` · ${esc(tb.aviso)}` : ''}</div>`}</div>`;
+    } else if (et === 'boneco') {
+      const marcas = (slug) => tb.seats.map((s, i) => { const e = L.escolha[s.userId]; return e?.boneco === slug ? `<span class="marca p${i + 1}">${i + 1}P${e.ok ? ' ✓' : ''}</span>` : ''; }).join('');
+      const meu = eu >= 0 ? L.escolha[this.me] : null;
+      html = `<div class="luta-tela" style="${fundo('telas/selecao.webp')}"><div class="luta-tit">Escolha seu lutador</div>
+        <div class="luta-grade">${SLUGS.map((slug, i) => `<button class="luta-card ${eu >= 0 && i === this.cursor && !meu?.ok ? 'cursor' : ''} ${meu?.ok && meu.boneco === slug ? 'ok' : ''}" data-boneco="${slug}"><img src="${this.assets.url(`retratos/${slug}.webp`)}" alt=""><b>${esc(LUTADORES[slug].nome)}</b>${marcas(slug)}</button>`).join('')}</div>
+        <div class="luta-tempo" data-tempo></div>
+        <div class="luta-sub">${eu >= 0 ? (meu?.ok ? 'Esperando o outro escolher' : 'Setas ou A/D escolhem · Enter ou J confirma · ou clique') : 'Os lutadores estão escolhendo'}</div></div>`;
+    } else if (et === 'mapa') {
+      const meu = eu >= 0 ? L.escolha[this.me] : null;
+      const votos = (m) => tb.seats.map((s, i) => { const e = L.escolha[s.userId]; return e?.mapa === m && e.mapaOk ? `<span class="marca p${i + 1}">${i + 1}P</span>` : ''; }).join('');
+      const card = (m, i, img, nome) => `<button class="luta-card mapa ${eu >= 0 && i === this.cursorMapa && !meu?.mapaOk ? 'cursor' : ''} ${meu?.mapaOk && meu.mapa === m ? 'ok' : ''}" data-mapa="${m}">${img ? `<img src="${img}" alt="">` : '<img alt="" style="background:#2a2f3a">'}<b>${esc(nome)}</b>${votos(m)}</button>`;
+      html = `<div class="luta-tela" style="${fundo('telas/selecao.webp')}"><div class="luta-tit">Vote no mapa</div>
+        <div class="luta-grade">${MAPAS.map((m, i) => card(m, i, this.assets.url(`cenarios/${m}.webp`), NOME_MAPA[m] || m)).join('')}${card('aleatorio', MAPAS.length, '', 'Aleatório')}</div>
+        <div class="luta-tempo" data-tempo></div>
+        <div class="luta-sub">Votos iguais: vai esse mapa. Diferentes ou aleatório: sorteio.</div></div>`;
+    } else if (et === 'carregando' || (et === 'luta' && this.carregou !== tb.matchId)) {
+      const par = L.bonecos ? `carregando-${L.bonecos[0]}-x-${L.bonecos[1]}` : null;
+      const tem = par && this.assets.manifest?.arquivos?.[`telas/${par}.webp`];
+      html = `<div class="luta-tela" style="${fundo(tem ? `telas/${par}.webp` : 'telas/versus.webp')}">
+        <img class="luta-logo" style="width:min(220px,30%)" src="${this.assets.url('ui/texto-vs.webp')}" alt="VS">
+        <div class="luta-tit">${esc(L.bonecos?.map((s) => LUTADORES[s]?.nome).join(' x ') || '')}</div>
+        <div class="luta-sub">${esc(NOME_MAPA[L.mapa] || L.mapa || '')}</div>
+        <div class="luta-barra"><i style="width:${Math.round((this.progresso || 0) * 100)}%"></i></div></div>`;
+    } else if (et === 'apurando') html = '';
+    if (this.camada.dataset.sig !== html) { this.camada.innerHTML = html; this.camada.dataset.sig = html; }
+    this.camada.onclick = (e) => {
+      const b = e.target.closest('[data-boneco]'), m = e.target.closest('[data-mapa]');
+      if (b && eu >= 0 && L?.etapa === 'boneco') { this.cursor = SLUGS.indexOf(b.dataset.boneco); this.pedir({ tipo: 'boneco', slug: b.dataset.boneco, ok: true }); }
+      if (m && eu >= 0 && L?.etapa === 'mapa') { this.cursorMapa = m.dataset.mapa === 'aleatorio' ? MAPAS.length : MAPAS.indexOf(m.dataset.mapa); this.pedir({ tipo: 'mapa', mapa: m.dataset.mapa, ok: true }); }
+    };
+  }
+
+  tecla(e) {
+    const tb = this.tb, L = tb?.luta;
+    if (!L || tb.phase !== 'playing' || this.assento() < 0) return;
+    const t = e.target;
+    if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || ''))) return;
+    const esq = ['ArrowLeft', 'KeyA'].includes(e.code), dir = ['ArrowRight', 'KeyD'].includes(e.code), ok = ['Enter', 'KeyJ', 'Space'].includes(e.code);
+    if (!esq && !dir && !ok) return;
+    if (L.etapa === 'boneco' && !L.escolha[this.me]?.ok) {
+      e.preventDefault();
+      if (esq || dir) {
+        this.cursor = (this.cursor + (dir ? 1 : SLUGS.length - 1)) % SLUGS.length;
+        this.sons?.sfx('menu-mover', 0.4);
+        // the cursor counts if the time runs out: send it, at most ~3 times a second
+        if (Date.now() - this.ultimoEnvioCursor > 300) { this.ultimoEnvioCursor = Date.now(); this.pedir({ tipo: 'boneco', slug: SLUGS[this.cursor] }); }
+      } else { this.sons?.sfx('selecionar-lutador', 0.6); this.pedir({ tipo: 'boneco', slug: SLUGS[this.cursor], ok: true }); }
+      this.desenharCamada();
+    } else if (L.etapa === 'mapa' && !L.escolha[this.me]?.mapaOk) {
+      e.preventDefault();
+      const n = MAPAS.length + 1;
+      if (esq || dir) {
+        this.cursorMapa = (this.cursorMapa + (dir ? 1 : n - 1)) % n;
+        this.sons?.sfx('menu-mover', 0.4);
+        const m = this.cursorMapa === MAPAS.length ? 'aleatorio' : MAPAS[this.cursorMapa];
+        if (Date.now() - this.ultimoEnvioCursor > 300) { this.ultimoEnvioCursor = Date.now(); this.pedir({ tipo: 'mapa', mapa: m }); }
+      } else { this.sons?.sfx('menu-confirmar', 0.6); this.pedir({ tipo: 'mapa', mapa: this.cursorMapa === MAPAS.length ? 'aleatorio' : MAPAS[this.cursorMapa], ok: true }); }
+      this.desenharCamada();
+    }
+  }
+}

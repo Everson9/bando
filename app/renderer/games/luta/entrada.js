@@ -14,7 +14,9 @@ const PAD = [[2, LP], [3, HP], [0, KK], [1, SP], [5, SP]];
 export class Entrada {
   constructor(alvo = window) {
     this.down = new Set();
-    this.on = (e) => { if (this.ativo) { this.down.add(e.code); if (this.captura(e.code)) e.preventDefault(); } };
+    // keys typed into a text field (chat, search) are not fighting moves
+    const digitando = (e) => { const t = e.target; return !!t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || '')); };
+    this.on = (e) => { if (this.ativo && !digitando(e)) { this.down.add(e.code); if (this.captura(e.code)) e.preventDefault(); } };
     this.off = (e) => { this.down.delete(e.code); };
     this.blur = () => this.down.clear();
     this.ativo = true;

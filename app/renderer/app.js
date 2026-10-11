@@ -3495,7 +3495,9 @@ function openWatchAdd() {
 // One table per voice room, held by the server (rules, clocks, ranking). The tile sits on the stage
 // next to the video; a click on the board sends the move, the server answers with game:update.
 const game = { roomId: null, table: null, offset: 0, sel: null, golf: null, golfHost: null };
-const GAME_NAMES = { chess: 'Xadrez', damas: 'Damas', golf: 'Minigolfe', pool: 'Sinuca' };
+const GAME_NAMES = { chess: 'Xadrez', damas: 'Damas', golf: 'Minigolfe', pool: 'Sinuca', luta: 'Luta' };
+// Games drawn by their own view object (golf-view, pool-view, luta/mesa) instead of the board tile.
+const VIEW_GAMES = new Set(['golf', 'pool', 'luta']);
 const POOL_MODES = { eight: 'Bola 8', rotation: 'Sinuquinha', killer: 'Mata-mata' };
 const GAME_COLORS = ['w', 'b'];
 const GAME_HOW = { mate: 'xeque-mate', tempo: 'acabou o tempo', 'desistência': 'desistência', 'W.O.': 'W.O.', caiu: 'caiu e não voltou', saiu: 'saiu da sala', 'sem lances': 'ficou sem lances', acordo: 'empate combinado', afogamento: 'afogamento', 'repetição': 'repetição', material: 'material insuficiente', '50 lances': '50 lances', '20 lances de dama': '20 lances só de dama', fechada: 'mesa fechada', 'todos caíram': 'todo mundo caiu', parada: 'parada demais', 'sala apagada': 'sala apagada' };
@@ -3517,7 +3519,7 @@ net.on('game:update', ({ roomId, table, now }) => {
   const before = game.table;
   game.table = table;
   if (!table) { game.sel = null; golfDrop(); if (S.focusKey === 'game') S.focusKey = null; mark('stage'); return; }
-  if (table.game !== 'golf' && table.game !== 'pool') golfDrop();
+  if (!VIEW_GAMES.has(table.game)) golfDrop();
   else game.golf?.update(table, S.me.id);
   // Sounds only for what just happened, once per app session: joining a call where a table is already
   // open (or the stage being rebuilt) used to play them again out of nowhere (owner, 09/10).
@@ -3529,15 +3531,15 @@ net.on('game:update', ({ roomId, table, now }) => {
   // A match starting takes the stage; a new turn drops a half-made selection.
   if (table.phase === 'playing' && before?.phase !== 'playing' && game.hidden !== table.matchId) S.focusKey = 'game';
   if (table.turn !== before?.turn || table.matchId !== before?.matchId) game.sel = null;
-  if (table.game !== 'golf' && table.game !== 'pool' && table.phase === 'playing') {
+  if (!VIEW_GAMES.has(table.game) && table.phase === 'playing') {
     if (before?.phase === 'playing' && table.turn !== before.turn) sfx(table.turn && gameSeatOf(table, S.me.id) === GAME_COLORS.indexOf(table.turn) ? 'myTurn' : 'move', gameVolume);
     else if (before && before.phase !== 'playing' && gameSeatOf(table, S.me.id) === 0) sfx('myTurn', gameVolume);
   }
-  if (table.game !== 'golf' && table.game !== 'pool' && table.phase === 'playing' && (table.turn !== before?.turn || before?.phase !== 'playing')) {
+  if (!VIEW_GAMES.has(table.game) && table.phase === 'playing' && (table.turn !== before?.turn || before?.phase !== 'playing')) {
     const mine = gameSeatOf(table, S.me.id) === GAME_COLORS.indexOf(table.turn);
     gameBanner(mine ? 'Sua vez!' : `Vez de ${user(table.seats[GAME_COLORS.indexOf(table.turn)]?.userId).name}`, mine);
   }
-  if (table.result && table.result.matchId !== before?.result?.matchId && table.game !== 'golf' && table.game !== 'pool') sfx(table.result.winners.includes(S.me.id) ? 'win' : 'pass', gameVolume);
+  if (table.result && table.result.matchId !== before?.result?.matchId && !VIEW_GAMES.has(table.game)) sfx(table.result.winners.includes(S.me.id) ? 'win' : 'pass', gameVolume);
   const res = table.result;
   if (res && res.matchId !== before?.result?.matchId) {
     toast(res.draw ? `Empate · ${howText(res.how)}` : res.winners.length ? `${res.winners.map((w) => user(w).name).join(' e ')} venceu · ${howText(res.how)}` : `Partida encerrada sem resultado · ${howText(res.how)}`);
@@ -3545,6 +3547,8 @@ net.on('game:update', ({ roomId, table, now }) => {
   mark('stage');
 });
 const gameSeatOf = (t, uid) => t.seats.findIndex((s) => s.userId === uid);
+// The fight's inputs (both seats, relayed by the Hub) go straight to the fight view.
+net.on('luta:frames', (d) => { if (d.roomId === engine.roomId && game.table?.game === 'luta') game.golf?.frames?.(d); });
 const gameOnce = new Set(); // end-of-match notices already shown in this app session (a new 3D view must not replay them)
 const firstTime = (k) => (gameOnce.has(k) ? false : (gameOnce.add(k), true));
 // "Sua vez!" / "Vez de X" over the board for a moment (after the redraw that the update triggers).
@@ -3581,6 +3585,7 @@ function renderGameTile(el, body) {
   if (!tb) return;
   if (tb.game === 'golf') return renderGolfTile(body, tb);
   if (tb.game === 'pool') return renderPoolTile(body, tb);
+  if (tb.game === 'luta') return renderLutaTile(body, tb);
   const me = gameSeatOf(tb, S.me.id), myColor = me >= 0 ? GAME_COLORS[me] : null;
   const playing = tb.phase === 'playing';
   const myTurn = playing && myColor === tb.turn;
@@ -3775,6 +3780,62 @@ function renderPoolTile(body, tb) {
   if (side.dataset.sig !== html) { side.innerHTML = html; side.dataset.sig = html; }
   updateGameClocks();
 }
+// Luta (plan jogo-luta.md): the fight view on the left (kept across redraws), seats, queue and buttons on the right.
+function renderLutaTile(body, tb) {
+  if (body.dataset.kind !== 'luta') {
+    body.innerHTML = `<div class="game-box golf"><div class="golf-host luta-slot"></div><div class="game-side"></div></div>`;
+    body.dataset.kind = 'luta'; body.dataset.sig = '';
+  }
+  const host = $('.golf-host', body);
+  if (game.golfHost !== host) {
+    golfDrop();
+    game.golfHost = host;
+    import('./games/luta/mesa.js').then(({ LutaView }) => {
+      if (game.golfHost !== host || !host.isConnected) return;
+      game.golf = new LutaView(host, {
+        net, roomId: engine.roomId,
+        now: () => Date.now() + game.offset,
+        nameOf: (u) => user(u).name, volume: gameVolume,
+        base: LS.get('lutaAssets', null) || `${S.server}/luta`,
+        onGone: (v) => { if (game.golf === v) { game.golf = null; game.golfHost = null; } },
+      });
+      if (game.table) game.golf.update(game.table, S.me.id);
+    }).catch((e) => toast('A luta não abriu: ' + e.message, true));
+  }
+  const playing = tb.phase === 'playing', L = tb.luta, et = playing ? L?.etapa : null;
+  const me = gameSeatOf(tb, S.me.id), inQueue = tb.queue.includes(S.me.id);
+  const LUTA_NOMES = { 'joao-gomes': 'João Gomes', 'chico-science': 'Chico Science' };
+  const rows = [0, 1].map((i) => {
+    const st = tb.seats[i];
+    if (!st) return `<div class="gplayer empty"><span class="gav empty"></span><span class="muted">Lugar vago</span></div>`;
+    const boneco = L?.bonecos?.[i] || L?.escolha?.[st.userId]?.boneco;
+    return `<div class="gplayer"><span class="gav">${avatar(user(st.userId))}</span><span class="gname">${esc(user(st.userId).name)}${st.userId === S.me.id ? ' <small class="muted">(você)</small>' : ''}</span>${boneco && playing ? `<span class="gstrokes">${esc(LUTA_NOMES[boneco] || boneco)}</span>` : ''}${tb.away?.[st.userId] ? '<small class="gaway">caiu, esperando voltar</small>' : ''}</div>`;
+  }).join('');
+  const res = tb.result;
+  const ETAPA = { boneco: 'Escolhendo lutadores', mapa: 'Votando no mapa', carregando: 'Carregando a luta', luta: 'Lutando!', apurando: 'Conferindo o resultado' };
+  let status;
+  if (playing) status = `<b class="gturn">${ETAPA[et] || ''}</b>${me >= 0 && et === 'luta' ? '<br>WASD/setas movem · J soco · U soco forte · K chute · baixo+K rasteira · segurar pra trás defende · controle USB funciona' : ''}`;
+  else if (res) status = `<b class="gresult">${res.draw ? 'Empate' : res.winners.length ? `${esc(res.winners.map((w) => user(w).name).join(' e '))} venceu` : 'Sem resultado'}</b> · ${esc(howText(res.how))}${res.ranked ? '' : ' · não conta no ranking'}`;
+  else status = tb.aviso ? esc(tb.aviso) : tb.seats.length < 2 ? 'Luta 1x1: quem vence fica, o próximo da fila entra. Melhor de 3.' : 'Mesa cheia, esperando começar';
+  const btns = [];
+  if (me < 0 && !inQueue) btns.push(!playing && tb.seats.length < 2 ? ['gsit', 'Sentar', 'primary'] : ['gsit', 'Entrar na fila', 'primary']);
+  if (inQueue) btns.push(['gstand', 'Sair da fila']);
+  if (!playing && tb.seats.length === 2 && canManageGame(tb)) btns.push(['gstart', 'Começar', 'primary']);
+  if (me >= 0) btns.push(['gleave', 'Sair do jogo', playing ? 'danger' : '']);
+  btns.push(['ghide', 'Esconder', 'ghost']);
+  if (canManageGame(tb)) btns.push(['gclose', 'Fechar mesa', 'ghost']);
+  const inRoom = new Set((S.voice[engine.roomId] || []).map((p) => p.userId));
+  const seated = new Set([...tb.seats.map((x) => x.userId), ...tb.queue]);
+  const watching = [...inRoom].filter((u) => !seated.has(u));
+  const html = `<div class="gtitle">Luta <small class="muted">· melhor de 3 · 60 s</small></div>
+    ${rows}
+    <div class="gstatus">${status}</div>
+    <div class="gbtns">${btns.map(([a, l, k]) => `<button class="btn ${k || ''}" data-act="${a}">${l}</button>`).join('')}</div>
+    ${tb.queue.length ? `<div class="glist">Próximos: ${tb.queue.map((qq, i) => `<b>${i + 1}. ${esc(user(qq).name)}</b>`).join(' ')}</div>` : ''}
+    ${watching.length ? `<div class="glist">Assistindo: ${watching.map((w) => esc(user(w).name)).join(', ')}</div>` : ''}`;
+  const side = $('.game-side', body);
+  if (side.dataset.sig !== html) { side.innerHTML = html; side.dataset.sig = html; }
+}
 // Clocks and the W.O. countdown tick here, without redrawing the board.
 function updateGameClocks() {
   const tb = game.table;
@@ -3841,7 +3902,7 @@ function openGameAdd() {
   const m = modal(`
     <div class="modal-head"><h2>Abrir mesa</h2><p>Quem está na call senta ou entra na fila; o resto assiste no quadrado.</p></div>
     <div class="modal-body">
-      <div class="field"><span>Jogo</span><div class="seg" data-k="game"><button class="on" data-v="chess">Xadrez</button><button data-v="damas">Damas</button><button data-v="golf">Minigolfe</button><button data-v="pool">Sinuca</button></div></div>
+      <div class="field"><span>Jogo</span><div class="seg" data-k="game"><button class="on" data-v="chess">Xadrez</button><button data-v="damas">Damas</button><button data-v="golf">Minigolfe</button><button data-v="pool">Sinuca</button><button data-v="luta">Luta</button></div></div>
       <div class="field" data-only="pool" hidden><span>Modo</span><div class="seg" data-k="mode"><button class="on" data-v="eight">Bola 8</button><button data-v="rotation">Sinuquinha</button><button data-v="killer">Mata-mata</button></div><small class="muted" data-mode-hint>Lisas x listradas, depois a 8. 2 jogadores.</small></div>
       <div class="field" data-only="golf" hidden><span>Mapa</span><div class="seg" data-k="course">${GOLF_COURSES.map((c, i) => `<button class="${i ? '' : 'on'}" data-v="${i}">${esc(c.name)}</button>`).join('')}</div><small class="muted">A próxima partida na mesa vai pro outro mapa.</small></div>
       <div class="field" data-only="board"><span>Tempo de cada jogador</span><div class="seg" data-k="clock"><button class="on" data-v="0">Sem tempo</button><button data-v="180">3 min</button><button data-v="300">5 min</button><button data-v="600">10 min</button></div></div>
@@ -3853,7 +3914,7 @@ function openGameAdd() {
     pick[seg.dataset.k] = seg.dataset.k === 'game' || seg.dataset.k === 'mode' ? b.dataset.v : +b.dataset.v;
     $('[data-only="pool"]', m.el).hidden = pick.game !== 'pool';
     $('[data-mode-hint]', m.el).textContent = { eight: 'Lisas x listradas, depois a 8. 2 jogadores.', rotation: 'Acerta sempre a menor bola; cada bola vale o número dela. 2 jogadores.', killer: 'Cada um tem sua bola e 3 vidas. De 2 a 5 jogadores.' }[pick.mode];
-    $('[data-only="board"]', m.el).hidden = pick.game === 'golf' || pick.game === 'pool';
+    $('[data-only="board"]', m.el).hidden = pick.game === 'golf' || pick.game === 'pool' || pick.game === 'luta';
     $('[data-only="golf"]', m.el).hidden = pick.game !== 'golf';
   })));
   $('[data-x]', m.el).onclick = () => m.close();

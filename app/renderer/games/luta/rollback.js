@@ -36,6 +36,21 @@ export class SessaoRollback {
     this.confirmado = -1;
   }
 
+  // Back after a reconnect: `estado` is the state at tick f0 (re-simulated from the server's log), `meus` and
+  // `deles` are both seats' inputs the server holds. The session continues from there.
+  retomar(estado, f0, meus, deles) {
+    this.s = copiar(estado); this.atual = f0;
+    this.estados = new Array(RING);
+    this.local.clear(); this.remoto.clear(); this.previsto.clear();
+    for (let f = Math.max(0, f0 - RING); f < meus.length; f++) this.local.set(f, meus[f]);
+    for (let f = meus.length; f < f0 + this.atraso; f++) this.local.set(f, 0);
+    for (let f = Math.max(0, f0 - RING); f < deles.length; f++) this.remoto.set(f, deles[f]);
+    this.ultimoEnviado = meus.length - 1;
+    this.ultimoRemoto = deles.length - 1;
+    this.confirmado = Math.min(this.ultimoRemoto, this.atual - 1);
+    this.csLocal.clear(); this.csRemoto.clear();
+  }
+
   // Opponent's batch as relayed by the Hub: { de, bytes:[...], atual, cs: [[tick, checksum]...] }
   receber(lote) {
     if (typeof lote.atual === 'number') this.remotoAtual = Math.max(this.remotoAtual, lote.atual);
