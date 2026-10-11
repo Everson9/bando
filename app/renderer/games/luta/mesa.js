@@ -134,12 +134,16 @@ export class LutaView {
     const mid = tb.matchId, L = tb.luta;
     this.carregando = mid;
     this.sons = criarSons(this.assets, L.bonecos, this.o.volume, this.niveis);
+    let ok = true;
     try {
       await Promise.all([
         this.assets.carregarLuta(L.bonecos, L.mapa, (p) => { this.progresso = p; this.desenharCamada(); }),
         this.medirPing(),
       ]);
-    } catch (e) { this.avisar('Não consegui baixar a luta: ' + e.message, 5000); }
+      // without the fighters' art there is no fight to show: don't say 'ready' (the server cancels in 30 s)
+      ok = L.bonecos.every((x) => this.assets.atlas[x]?.paginas?.every(Boolean));
+    } catch (e) { ok = false; }
+    if (!ok) { this.carregando = null; this.avisar('Não consegui baixar a arte da luta. Confira a internet.', 8000); return; }
     if (!this.vivo || this.tb?.matchId !== mid) return;
     this.carregou = mid; this.carregando = null;
     if (this.assento() >= 0 && this.tb.luta?.etapa === 'carregando') this.pedir({ tipo: 'pronto', simVer: SIM_VER });

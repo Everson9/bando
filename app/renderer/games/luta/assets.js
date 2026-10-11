@@ -48,6 +48,7 @@ export class AssetsLuta {
   async carregarAtlas(slug) {
     if (this.atlas[slug]) return this.atlas[slug];
     const r = await fetch(this.url(`personagens/${slug}/atlas.json`));
+    if (!r.ok) throw new Error(`atlas de ${slug}: ${r.status}`);
     const meta = await r.json();
     const paginas = await Promise.all(Array.from({ length: meta.paginas }, (_, p) => img(this.url(`personagens/${slug}/atlas-${p}.webp`))));
     this.atlas[slug] = { meta, paginas };
