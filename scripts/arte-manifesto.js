@@ -182,7 +182,7 @@ for (const it of items) {
 
 // Light effects (flashes, glows, energy) are drawn on pure black and composited additively in the game:
 // the generator refuses magenta behind glows anyway, and black-to-alpha is the standard VFX path.
-const LUZ = new Set(['fx-comum-impacto-forte', 'fx-comum-bloqueio', 'fx-comum-ko-explosao', 'fx-comum-super-ativacao',
+const LUZ = new Set(['fx-comum-impacto-leve', 'fx-jesus-agua', 'fx-comum-impacto-forte', 'fx-comum-bloqueio', 'fx-comum-ko-explosao', 'fx-comum-super-ativacao',
   'fx-comum-aura', 'fx-comum-fumaca-sumir', 'fx-comum-cura', 'fx-balestrin-aura-pre-treino', 'fx-cariani-explosao-quimica',
   'fx-cariani-nuvem-veneno', 'fx-cariani-moleculas', 'fx-eddie-murphy-ondas-risada', 'fx-keanu-flash-disparo',
   'fx-jesus-luz-divina', 'fx-jesus-projetil-luz', 'fx-ryan-gosling-rastro-escorpiao', 'fx-chico-science-onda-sonora',

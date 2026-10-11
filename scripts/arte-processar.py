@@ -28,7 +28,7 @@ OUT = ROOT / 'assets' / 'jogo-luta' / 'final'
 def black_to_alpha(cell):
     a = np.asarray(cell.convert('RGB')).astype(np.float32)
     alpha = a.max(axis=2)
-    alpha = np.clip((alpha - 12) * (255 / 230), 0, 255)            # crush the near-black haze
+    alpha = np.clip((alpha - 40) * (255 / 200), 0, 255)            # crush the dark haze (generator leaves ~20-35)
     safe = np.maximum(alpha, 1)[..., None] / 255
     rgb = np.clip(a / safe, 0, 255)                                 # un-premultiply so colors stay bright
     return np.dstack([rgb, alpha]).astype(np.uint8)
