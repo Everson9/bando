@@ -44,11 +44,30 @@ function voz(p, tipo, f) {
   const n = 1 + (((f * 2654435761) >>> 0) + p * 7) % TAKES[tipo];
   tocar(`${BASE}/jogo-luta/som/vozes/${VOZ[SLUGS[p]] || 'masculino'}/${tipo}-${n}.ogg`);
 }
+const sfx = (nome, vol = 0.7) => tocar(`${BASE}/jogo-luta/som/sfx/${nome}.ogg`, vol);
+// move id -> impact sound (1 jab, 2 heavy, 3 kick, 4 sweep, 5 jump kick)
+const IMPACTO = [null, 'soco-leve', 'soco-forte', 'chute-leve', 'chute-forte', 'chute-forte'];
 function som(e) {
-  if (e.t === 'golpe') { if (e.m === 2) voz(e.p, 'golpe-forte', e.f); else if (e.f % 3 === 0) voz(e.p, 'esforco', e.f); }
-  if (e.t === 'acerto') voz(e.p, e.ko ? 'nocaute' : e.dano > 60 ? 'dor-forte' : 'dor', e.f);
-  if (e.t === 'fim' && e.p < 2) voz(e.p, 'vitoria', e.f);
+  if (e.t === 'golpe') {
+    sfx(e.m === 2 || e.m === 4 ? 'whoosh-forte' : 'whoosh-leve', 0.45);
+    if (e.m === 2) voz(e.p, 'golpe-forte', e.f); else if (e.f % 3 === 0) voz(e.p, 'esforco', e.f);
+  }
+  if (e.t === 'acerto') { sfx(IMPACTO[e.m] || 'soco-leve', 0.9); voz(e.p, e.ko ? 'nocaute' : e.dano > 60 ? 'dor-forte' : 'dor', e.f); }
+  if (e.t === 'bloqueio') sfx('bloqueio', 0.6);
+  if (e.t === 'pousou') sfx('aterrissar', 0.35);
+  if (e.t === 'chao') sfx('queda-chao', 0.7);
+  if (e.t === 'ko') sfx('ko', 0.8);
+  if (e.t === 'tempo') sfx('tempo-acabando', 0.3);
+  if (e.t === 'round') sfx('round-comeca', 0.5);
+  if (e.t === 'fim') { sfx('vitoria-jingle', 0.6); if (e.p < 2) voz(e.p, 'vitoria', e.f); }
 }
+
+// background music (M turns it off/on); the browser only lets it start after the first key press
+const musica = new Audio(`${BASE}/jogo-luta/som/musica/luta-2.ogg`);
+musica.loop = true; musica.volume = 0.25;
+let musicaLigada = true;
+addEventListener('keydown', () => { if (musicaLigada && musica.paused) musica.play().catch(() => {}); });
+sfx('round-comeca', 0.5);
 
 // ---- one scheduler for the 60 Hz sim, fed by requestAnimationFrame and a backup timer ----
 const PASSO = 1000 / 60;
@@ -81,7 +100,7 @@ function textoAjuda() {
   const ctrl = m === '2p'
     ? '<b>P1</b> WASD, C soco, F soco forte, V chute · <b>P2</b> setas, Num1 soco, Num4 forte, Num2 chute'
     : '<b>Mover</b> WASD/setas · <b>J</b> soco · <b>U</b> soco forte · <b>K</b> chute · <b>baixo+K</b> rasteira · segurar para trás defende';
-  ajuda.innerHTML = `${MODOS[modo][1]} · ${ctrl}<br><b>Tab</b> troca o modo · <b>R</b> recomeça · <b>F1</b> caixas de acerto · <b>F2</b> editor de caixas · controle USB funciona`;
+  ajuda.innerHTML = `${MODOS[modo][1]} · ${ctrl}<br><b>Tab</b> troca o modo · <b>R</b> recomeça · <b>M</b> música · <b>F1</b> caixas de acerto · <b>F2</b> editor de caixas · controle USB funciona`;
 }
 textoAjuda();
 addEventListener('keydown', (e) => {
@@ -89,6 +108,7 @@ addEventListener('keydown', (e) => {
   if (editor.tecla(e)) return;
   if (e.code === 'Tab') { e.preventDefault(); modo = (modo + 1) % MODOS.length; s = novoEstado(ctx, 1); textoAjuda(); }
   if (e.code === 'KeyR') s = novoEstado(ctx, 1);
+  if (e.code === 'KeyM') { musicaLigada = !musicaLigada; if (musicaLigada) musica.play().catch(() => {}); else musica.pause(); }
   if (e.code === 'F1') { e.preventDefault(); tela.caixas = !tela.caixas; }
 });
 
