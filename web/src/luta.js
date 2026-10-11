@@ -71,7 +71,7 @@ export const lutaMethods = {
     const now = Date.now();
     const escolha = {};
     t.seats.forEach((s, i) => { escolha[s.userId] = { boneco: SLUGS[i % SLUGS.length], ok: false, mapa: 'aleatorio', mapaOk: false }; });
-    if (t.luta?.matchId) this.lutaApagarLog(t.luta.matchId);
+    if (t.matchId) this.lutaApagarLog(t.matchId);
     Object.assign(t, { phase: 'playing', state: null, turn: null, clocks: null, turnAt: now, moveAt: now, startedAt: now, drawOffer: null, away: {}, result: null, settled: false, aviso: null });
     t.matchId = [...crypto.getRandomValues(new Uint8Array(8))].map((x) => x.toString(16).padStart(2, '0')).join('');
     t.luta = { etapa: 'boneco', prazo: now + this.gameT(T_BONECO), escolha, simVer: SIM_VER };
@@ -101,10 +101,12 @@ export const lutaMethods = {
   lutaCancelar(roomId, t, motivo, sai = null) {
     if (t.matchId) this.lutaApagarLog(t.matchId);
     if (sai) { t.seats = t.seats.filter((s) => s.userId !== sai); t.queue = t.queue.filter((q) => q !== sai); }
+    const fora = [];
     while (t.seats.length < 2 && t.queue.length) {
       const nxt = t.queue.shift(), sock = this.voiceList(roomId).find((p) => p.userId === nxt);
-      if (sock) t.seats.push({ userId: nxt, sid: sock.socketId });
+      if (sock) t.seats.push({ userId: nxt, sid: sock.socketId }); else fora.push(nxt);
     }
+    t.queue.unshift(...fora);       // not in the call this second: keeps the place
     if (t.by && !t.seats.some((s) => s.userId === t.by)) t.by = t.seats[0]?.userId || null;
     Object.assign(t, { phase: 'open', luta: null, state: null, turn: null, away: {}, settled: false, aviso: motivo, moveAt: Date.now() });
     console.log(JSON.stringify({ ev: 'luta:cancelada', motivo }));
@@ -193,7 +195,7 @@ export const lutaMethods = {
         const txt = JSON.stringify(mv.metricas);
         if (txt.length <= 1500) L.metricas[assento] = mv.metricas;
       }
-      if (L.fim[0] && L.fim[1]) { this.lutaApurar(roomId); return { ok: true }; }
+      if (L.fim[0] && L.fim[1]) { this.gameSet(roomId, t); this.lutaApurar(roomId); return { ok: true }; }
       L.fimAt ||= Date.now() + this.gameT(T_FIM);
       this.gameSet(roomId, t);
       return { ok: true };
@@ -209,8 +211,8 @@ export const lutaMethods = {
     this.lutaEtapa(t, 'apurando');
     this.gameSet(roomId, t);
     const [in0, in1] = this.lutaEntradas(matchId);
-    // only what both seats really sent, up to the furthest claimed end
-    const ate = Math.max(L.fim[0] || 0, L.fim[1] || 0) || Math.min(in0.length, in1.length);
+    // every input both seats really sent (the claimed end only triggers the check; the sim decides)
+    const ate = Math.min(in0.length, in1.length);
     const req = { kind: 'luta', slugs: L.bonecos, semente: L.semente, in0: b64(in0.subarray(0, ate)), in1: b64(in1.subarray(0, ate)), matchId };
     let r;
     try {
@@ -224,6 +226,12 @@ export const lutaMethods = {
       if (!cur || cur.matchId !== matchId || cur.luta?.etapa !== 'apurando') return;
       console.log(JSON.stringify({ ev: 'luta:apurada', acabou: r?.acabou, vencedor: r?.vencedor, quadro: r?.quadro, fim: L.fim, metricas: cur.luta.metricas }));
       const ids = cur.seats.map((s) => s.userId);
+      if (r && !r.acabou && Date.now() < cur.luta.inicio + Math.ceil((MAX_QUADROS / 60) * 1000)) {
+        // somebody said "it's over" and it isn't: the fight goes on (inputs were accepted meanwhile)
+        cur.luta.etapa = 'luta'; cur.luta.fim = [null, null]; cur.luta.fimAt = 0; cur.luta.falsos = (cur.luta.falsos || 0) + 1;
+        console.log(JSON.stringify({ ev: 'luta:fim-falso', quadro: r.quadro, falsos: cur.luta.falsos }));
+        return this.gameSet(roomId, cur);
+      }
       if (!r || !r.acabou) return this.gameFinish(roomId, cur, { how: 'inconclusiva' });
       if (r.vencedor === 2) return this.gameFinish(roomId, cur, { draw: true, how: 'empate' });
       return this.gameFinish(roomId, cur, { winners: [ids[r.vencedor]], how: `${r.rounds[0]} x ${r.rounds[1]}` });
@@ -233,11 +241,12 @@ export const lutaMethods = {
   // One batch of a fighter's own inputs. Synchronous on purpose: no other event runs in between.
   lutaInput(att, me, d) {
     const t = this.gameGet(d.roomId);
-    if (!t || t.game !== 'luta' || t.phase !== 'playing' || t.luta?.etapa !== 'luta' || d.matchId !== t.matchId) return { ok: false, error: 'fora da luta' };
+    if (!t || t.game !== 'luta' || t.phase !== 'playing' || (t.luta?.etapa !== 'luta' && t.luta?.etapa !== 'apurando') || d.matchId !== t.matchId) return { ok: false, error: 'fora da luta' };
     const assento = t.seats.findIndex((s) => s.userId === me.id && s.sid === att.sid);
     if (assento < 0) return { ok: false, error: 'Você não está nesta luta' };
     // own brake: ~30 batches/s are normal, a loop is not
     const bk = (this._lutaRl ||= new Map()), now = Date.now();
+    if (bk.size > 200) for (const [k, v] of bk) if (now - v.at > 60_000) bk.delete(k);
     const s = bk.get(att.sid) || { tok: 60, at: now };
     s.tok = Math.min(60, s.tok + ((now - s.at) / 1000) * 45); s.at = now; bk.set(att.sid, s);
     if (s.tok < 1) return { ok: false, error: 'lotes demais' };
@@ -290,6 +299,12 @@ export function lutaHandlers(H, guard) {
       if (g) return g;
       const t = this.gameGet(d.roomId);
       if (!t || t.game !== 'luta' || t.matchId !== d.matchId || !t.luta) return { ok: false, error: 'fora da luta' };
+      // a few per socket: it reads the whole fight (a rejoin or a late spectator needs it once)
+      const lim = (this._lutaLogRl ||= new Map()), agora = Date.now(), q = lim.get(att.sid) || { tok: 4, at: agora };
+      q.tok = Math.min(4, q.tok + (agora - q.at) / 5000); q.at = agora; lim.set(att.sid, q);
+      if (lim.size > 200) for (const [k, v] of lim) if (agora - v.at > 60_000) lim.delete(k);
+      if (q.tok < 1) return { ok: false, error: 'devagar' };
+      q.tok -= 1;
       const [a, b] = this.lutaEntradas(t.matchId);
       const rt = this.lutaRt(t.matchId);
       return { ok: true, in0: b64(a), in1: b64(b), ultimo: rt.ultimo };

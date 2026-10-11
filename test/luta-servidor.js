@@ -142,6 +142,7 @@ const until = async (fn, ms = 8000, step = 50) => { const t0 = Date.now(); while
           if (a === 1 && pararB && s.atual >= pararB) continue;          // Beto "cai": para de mandar
           if (s.s[G.PHASE] === PH.END) { if (!fins[a]) { fins[a] = true; mover([P0, P1][a], { tipo: 'fim', quadro: s.atual, metricas: s.stats }); } continue; }
           if (fimFalso && s.atual >= fimFalso && !fins[a]) { fins[a] = true; mover([P0, P1][a], { tipo: 'fim', quadro: s.atual }); }
+          if (fimFalso && fins[a]) continue;                   // after the false claim both go silent
           s.tick(roteiro(a, s));
         }
         esp.avancar([]);
@@ -228,7 +229,9 @@ const until = async (fn, ms = 8000, step = 50) => { const t0 = Date.now(); while
     await until(() => T(A)?.luta?.etapa === 'carregando');
     const antes = JSON.stringify(await rank());
     const m3 = await lutar(() => 0, { fimFalso: 120 });
-    ok(m3.acabou && m3.result.how === 'inconclusiva' && !m3.result.ranked, 'os dois dizem que acabou no quadro 120: re-simulação não confirma, sem ranking', JSON.stringify(m3.result));
+    const voltou = A.games.some((u) => u.table?.matchId === m3.matchId && u.table?.luta?.falsos >= 1 && u.table.luta.etapa === 'luta');
+    ok(voltou, 'os dois dizem que acabou no quadro 120: a re-simulação não confirma e a luta continua (ninguém anula a partida assim)');
+    ok(m3.acabou && !m3.result.ranked && !m3.result.winners.length, `depois os dois param de mandar botão: sem ranking (${m3.result.how})`, JSON.stringify(m3.result));
     ok(JSON.stringify(await rank()) === antes, 'ranking não mudou');
   } else ok(false, 'terceira luta não começou');
 

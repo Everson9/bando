@@ -233,7 +233,19 @@ export const gameMethods = {
         seats[i] = { userId: nxt, sid: sock.socketId };
       }
       if (t.game === 'golf') { t.course = ((t.course || 0) + 1) % COURSES.length; t.holes = COURSES[t.course].holes.length; }
-      if (t.game === 'luta') { if (t.matchId) this.lutaApagarLog(t.matchId); t.lastLuta = t.luta ? { bonecos: t.luta.bonecos, mapa: t.luta.mapa } : null; t.luta = null; }
+      if (t.game === 'luta') {
+        if (t.matchId) this.lutaApagarLog(t.matchId);
+        t.lastLuta = t.luta ? { bonecos: t.luta.bonecos, mapa: t.luta.mapa } : null; t.luta = null;
+        // who left while the result was being checked leaves the seat (and the queue) now; the queue fills it
+        t.queue = t.queue.filter((q) => !(t.left || []).includes(q));
+        for (const uid of t.left || []) {
+          const i = seats.findIndex((x) => x.userId === uid);
+          if (i < 0) continue;
+          seats.splice(i, 1);
+          const nxt = t.queue.find((q) => this.voiceList(roomId).some((p) => p.userId === q));
+          if (nxt) { t.queue = t.queue.filter((q) => q !== nxt); seats.push({ userId: nxt, sid: this.voiceList(roomId).find((p) => p.userId === nxt).socketId }); }
+        }
+      }
       Object.assign(t, { phase: 'open', seats, ready: [], left: [], lastState: t.state, state: null, turn: null, clocks: null, turnAt: null, drawOffer: null, away: {}, moveAt: Date.now() });
       t.rev = (t.rev || 0) + 1;
       this.sql.exec('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', 'game:' + roomId, JSON.stringify(t));
@@ -244,7 +256,9 @@ export const gameMethods = {
   // Every deadline: time out, a dropped player who didn't come back, a stuck table.
   async gameAlarm() {
     const rows = [...this.sql.exec("SELECT k FROM kv WHERE k LIKE 'game:%'")].map((r) => r.k.slice(5));
-    for (const roomId of rows) await this.withGame(roomId, () => this.gameTick(roomId));
+    for (const roomId of rows) {
+      try { await this.withGame(roomId, () => this.gameTick(roomId)); } catch (e) { console.error('gameTick', roomId, e); }
+    }
     this.gameSchedule();
   },
   gameTick(roomId) {
@@ -252,7 +266,8 @@ export const gameMethods = {
     if (!t) return;
     const now = Date.now();
     const inRoom = this.voiceList(roomId).length > 0;
-    if (t.game === 'luta' && inRoom) {
+    if (t.game === 'luta') {
+      if (!inRoom) { if (t.phase === 'playing') { if (t.luta?.etapa === 'luta' || t.luta?.etapa === 'apurando') return this.gameFinish(roomId, t, { how: 'todos saíram' }); return this.lutaCancelar(roomId, t, 'todos saíram'); } return this.gameSet(roomId, null); }
       const rev = t.rev;
       this.lutaTick(roomId, t);
       const t2 = this.gameGet(roomId);
@@ -300,7 +315,7 @@ export const gameMethods = {
           if (why === 'drop') { (t.away ||= {})[seat.userId] = Date.now() + this.gameT(10_000); return this.gameSet(roomId, t); }
           return this.gameOut(roomId, t, seat.userId, 'saiu');
         }
-        if (et === 'apurando') return;
+        if (et === 'apurando') { if (why !== 'drop') { (t.left ||= []).includes(seat.userId) || t.left.push(seat.userId); this.gameSet(roomId, t); } return; }
         return this.lutaCancelar(roomId, t, `${this.users[seat.userId]?.name || 'Alguém'} saiu antes da luta`, why === 'drop' ? null : seat.userId);
       }
       if (t.phase === 'playing' && seat) {
@@ -469,7 +484,7 @@ export function gameHandlers(H) {
         if (!GAMES[d.game]) return { ok: false, error: 'Jogo desconhecido' };
         if (d.game === 'luta' && !lutaVerOk(att.ver)) return { ok: false, error: 'Atualize o Bando pra lutar' };
         if (d.game === 'pool' && !MODES[d.mode]) return { ok: false, error: 'Modo de sinuca desconhecido' };
-        const clock = d.game === 'golf' ? 0 : CLOCKS.includes(+d.clock) ? +d.clock : 0;
+        const clock = d.game === 'golf' || d.game === 'luta' ? 0 : CLOCKS.includes(+d.clock) ? +d.clock : 0;
         const holes = d.game === 'golf' ? COURSES[0].holes.length : null; // golf: always the whole course (owner, 08/10)
         const now = Date.now();
         this.gameStat('opened');

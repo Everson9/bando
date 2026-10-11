@@ -92,6 +92,8 @@ export class LutaView {
   destroy() {
     this.vivo = false;
     this.treino?.sons?.pararMusica();
+    clearTimeout(this.treinoT); clearTimeout(this.avisoT);
+    this.treino = null;
     clearInterval(this.iv);
     window.removeEventListener('keydown', this.onKey);
     this.entrada.fechar();
@@ -133,6 +135,7 @@ export class LutaView {
   async carregar(tb) {
     const mid = tb.matchId, L = tb.luta;
     this.carregando = mid;
+    this.sons?.pararMusica();
     this.sons = criarSons(this.assets, L.bonecos, this.o.volume, this.niveis);
     let ok = true;
     try {
@@ -163,21 +166,28 @@ export class LutaView {
     this.tela.dados = ctx.dados; this.tela.vidaMax = ctx.params.map((p) => p.vida);
     this.inicio = L.inicio;
     this.sons.tocarMusica(Math.random() < 0.5 ? 'luta-1' : 'luta-2');
-    const atrasado = this.o.now() > L.inicio + 1500;
+    const atrasado = this.o.now() > L.inicio + 200;
     const evento = (ev) => this.tela?.eventos(ev, this.sons.evento);
     if (eu >= 0) {
-      this.sess = new SessaoRollback({ ctx, estado: inicial, eu, atraso: this.atrasoPorPing(),
+      const sess = new SessaoRollback({ ctx, estado: inicial, eu, atraso: this.atrasoPorPing(),
         onEnviar: (lote) => this.o.net.request('game:input', { roomId: this.o.roomId, matchId: mid, ...lote }).then((r) => {
-          if (r && !r.ok && r.error === 'buraco' && Number.isInteger(r.ate) && this.sess) { this.sess.ultimoEnviado = r.ate; }
+          // the server holds up to r.ate: resend from there (only for this session)
+          if (r && !r.ok && r.error === 'buraco' && Number.isInteger(r.ate)) sess.ultimoEnviado = r.ate;
         }),
         onEvento: evento });
+      this.sess = sess;
       this.esp = null;
     } else {
       this.esp = new Espectador(ctx, inicial);
       this.sess = null;
     }
     if (atrasado) {
-      const r = await this.o.net.request('luta:log', { roomId: this.o.roomId, matchId: mid }).catch(() => null);
+      let r = null;
+      for (let k = 0; k < 4 && !r?.ok; k++) {
+        if (k) await new Promise((ok) => setTimeout(ok, 700 * k));
+        if (!this.vivo || this.matchId !== mid) return;
+        r = await this.o.net.request('luta:log', { roomId: this.o.roomId, matchId: mid }).catch(() => null);
+      }
       if (!this.vivo || this.matchId !== mid) return;
       if (r?.ok) {
         const dec = (x) => Uint8Array.from(atob(x || ''), (c) => c.charCodeAt(0));
@@ -265,7 +275,7 @@ export class LutaView {
     this.o.onFocar?.();                    // the training needs the big tile
     this.desenharCamada();
     this.avisar('carregando o treino...', 1500);
-    await this.assets.carregarLuta(slugs, mapa);
+    try { await this.assets.carregarLuta(slugs, mapa); } catch { if (this.treino?.slugs === slugs) { this.pararTreino(); this.avisar('Não consegui carregar o treino. Confira a internet.', 5000); } return; }
     if (!this.vivo || !this.treino || this.treino.slugs !== slugs) return;
     const ctx = { dados: slugs.map((x) => TODOS[x].dados), params: slugs.map(personagem) };
     const tela = new Tela(this.canvas, this.assets, slugs, slugs.map((x) => TODOS[x].nome), mapa);
@@ -285,7 +295,7 @@ export class LutaView {
       const ev = [];
       step(t.s, this.entrada.teclado(this.mapa) | this.entrada.controle(0), t.cpu.entrada(t.s), t.ctx, ev);
       if (ev.length) t.tela.eventos(ev, t.sons.evento);
-      if (t.s[G.PHASE] === PH.END && t.s[G.PHASEF] === 0 && !t.fim) { t.fim = true; setTimeout(() => { if (this.treino === t) this.comecarTreino(t.slugs); }, 4000); }
+      if (t.s[G.PHASE] === PH.END && t.s[G.PHASEF] === 0 && !t.fim) { t.fim = true; this.treinoT = setTimeout(() => { if (this.vivo && this.treino === t) this.comecarTreino(t.slugs); }, 4000); }
     }
   }
 
