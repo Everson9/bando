@@ -111,6 +111,17 @@ async function main() {
   ana.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
   await wait(300);
   ok(await js(ana, 'return !window.__bando.game.golf?.treino'), 'Esc sai do treino');
+  // Settings: Ana remaps the punch to L and closes; it is kept on her PC.
+  await clicar(ana, '[data-config]');
+  await wait(300);
+  await shot(ana, 'luta-config');
+  await clicar(ana, '[data-tecla="soco"]');
+  ana.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'L' });
+  await wait(200);
+  const cfg = await js(ana, `return JSON.parse(localStorage.getItem('bando.lutaConfig') || 'null')`);
+  ok(cfg?.teclas?.soco === 'KeyL', 'configurações: o soco foi pra tecla L e ficou salvo', JSON.stringify(cfg?.teclas));
+  await clicar(ana, '[data-config-padrao]');
+  await clicar(ana, '[data-config-fechar]');
   await btn(beto, 'gsit');
   await btn(caio, 'gsit');
   a = await poll(ana, (s) => s?.seats.length === 2 && s.queue.length === 1);

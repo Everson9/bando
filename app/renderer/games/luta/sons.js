@@ -5,10 +5,11 @@ import { TODOS as LUTADORES } from './elenco.js';
 const TAKES = { esforco: 5, 'golpe-forte': 3, dor: 5, 'dor-forte': 3, pulo: 3, nocaute: 3, vitoria: 3, poder: 3 };
 const IMPACTO = [null, 'soco-leve', 'soco-forte', 'chute-leve', 'chute-forte', 'chute-forte'];   // by move id
 
-export function criarSons(assets, slugs, volume = () => 0.7) {
+// volume(): the app's game volume (follows deafen); niveis(): this PC's fight settings { musica, efeitos, vozes }
+export function criarSons(assets, slugs, volume = () => 0.7, niveis = () => ({ musica: 0.6, efeitos: 0.85, vozes: 0.85 })) {
   const audios = new Map();
-  const tocar = (arq, vol) => {
-    const v = vol * volume();
+  const tocar = (arq, vol, tipo = 'efeitos') => {
+    const v = vol * volume() * (niveis()[tipo] ?? 1);
     if (v <= 0) return;
     let a = audios.get(arq);
     if (!a) { a = new Audio(arq); audios.set(arq, a); }
@@ -17,7 +18,7 @@ export function criarSons(assets, slugs, volume = () => 0.7) {
   const sfx = (nome, vol = 0.7) => tocar(assets.som(`sfx/${nome}.ogg`), vol);
   const voz = (p, tipo, f) => {
     const n = 1 + ((((f * 2654435761) >>> 0) + p * 7) % TAKES[tipo]);
-    tocar(assets.som(`vozes/${LUTADORES[slugs[p]]?.voz || 'masculino'}/${tipo}-${n}.ogg`), 0.8);
+    tocar(assets.som(`vozes/${LUTADORES[slugs[p]]?.voz || 'masculino'}/${tipo}-${n}.ogg`), 0.8, 'vozes');
   };
   const evento = (e) => {
     if (e.t === 'golpe') {
@@ -44,10 +45,10 @@ export function criarSons(assets, slugs, volume = () => 0.7) {
     musica?.pause();
     musica = new Audio(assets.som(`musica/${nome}.ogg`));
     nomeMusica = nome;
-    musica.loop = true; musica.volume = 0.22 * volume();
+    musica.loop = true; musica.volume = Math.min(1, 0.35 * volume() * (niveis().musica ?? 0.6));
     musica.play().catch(() => {});
   };
   const pararMusica = () => { musica?.pause(); musica = null; nomeMusica = null; };
-  const ajustarVolume = () => { if (musica) musica.volume = 0.22 * volume(); };
+  const ajustarVolume = () => { if (musica) musica.volume = Math.min(1, 0.35 * volume() * (niveis().musica ?? 0.6)); };
   return { evento, sfx, tocarMusica, pararMusica, ajustarVolume };
 }

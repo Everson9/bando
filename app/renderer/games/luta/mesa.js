@@ -11,6 +11,7 @@ import { AssetsLuta } from './assets.js';
 import { criarSons } from './sons.js';
 import { LUTADORES, SLUGS, MAPAS, TODOS } from './elenco.js';
 import { CPU } from './ia.js';
+import { carregarConfig, salvarConfig, mapaTeclas, nomeTecla, ACOES, PADRAO_CONFIG } from './config.js';
 import { personagem } from './sim.js';
 import { SIM_VER } from './versao.js';
 
@@ -66,9 +67,13 @@ export class LutaView {
     // a click inside the fight (cards, buttons, the fight itself) focuses the tile and never toggles it off
     this.onClique = (e) => { e.stopPropagation(); this.o.onFocar?.(); };
     host.addEventListener('click', this.onClique);
+    this.camada.addEventListener('input', (e) => { const k = e.target?.dataset?.vol; if (!k) return; this.cfg[k] = +e.target.value; salvarConfig(this.cfg); this.sons?.ajustarVolume(); this.treino?.sons?.ajustarVolume(); });
     this.assets = new AssetsLuta(opts.base);
     this.assets.iniciar();
     this.entrada = new Entrada(window);
+    this.cfg = carregarConfig();
+    this.mapa = mapaTeclas(this.cfg);
+    this.niveis = () => this.cfg;
     this.sons = null;
     this.tb = null; this.me = null;
     this.matchId = null;        // fight currently set up (session or spectator)
@@ -109,7 +114,7 @@ export class LutaView {
   update(tb, me) {
     const antes = this.tb;
     this.tb = tb; this.me = me;
-    if (!this.sons) this.sons = criarSons(this.assets, tb.luta?.bonecos || SLUGS.slice(0, 2), this.o.volume);
+    if (!this.sons) this.sons = criarSons(this.assets, tb.luta?.bonecos || SLUGS.slice(0, 2), this.o.volume, this.niveis);
     this.sons.ajustarVolume();
     const L = tb.luta, et = tb.phase === 'playing' ? L?.etapa : null;
     if (et && this.treino) this.pararTreino();
@@ -128,7 +133,7 @@ export class LutaView {
   async carregar(tb) {
     const mid = tb.matchId, L = tb.luta;
     this.carregando = mid;
-    this.sons = criarSons(this.assets, L.bonecos, this.o.volume);
+    this.sons = criarSons(this.assets, L.bonecos, this.o.volume, this.niveis);
     try {
       await Promise.all([
         this.assets.carregarLuta(L.bonecos, L.mapa, (p) => { this.progresso = p; this.desenharCamada(); }),
@@ -217,7 +222,7 @@ export class LutaView {
     this.ultimo = agora;
     while (this.acc >= PASSO) {
       this.acc -= PASSO;
-      const inp = this.entrada.teclado(TECLAS.solo) | this.entrada.controle(0);
+      const inp = this.entrada.teclado(this.mapa) | this.entrada.controle(0);
       this.sess.tick(inp);
       const s = this.sess.s;
       if (s[G.PHASE] === PH.END && !this.fimEnviado) {
@@ -261,7 +266,7 @@ export class LutaView {
     const ctx = { dados: slugs.map((x) => TODOS[x].dados), params: slugs.map(personagem) };
     const tela = new Tela(this.canvas, this.assets, slugs, slugs.map((x) => TODOS[x].nome), mapa);
     tela.vidaMax = ctx.params.map((x) => x.vida);
-    const sons = criarSons(this.assets, slugs, this.o.volume);
+    const sons = criarSons(this.assets, slugs, this.o.volume, this.niveis);
     this.treino = { slugs, ctx, s: novoEstado(ctx, 1), cpu: new CPU(1, 'medio', ctx, 5), tela, sons, acc: 0, ultimo: performance.now() };
     this.avisar('Treino · J soco · U forte · K chute · I especial · I+U super · 1/2 trocam · Esc sai', 6000);
   }
@@ -274,10 +279,23 @@ export class LutaView {
     while (t.acc >= PASSO) {
       t.acc -= PASSO;
       const ev = [];
-      step(t.s, this.entrada.teclado(TECLAS.solo) | this.entrada.controle(0), t.cpu.entrada(t.s), t.ctx, ev);
+      step(t.s, this.entrada.teclado(this.mapa) | this.entrada.controle(0), t.cpu.entrada(t.s), t.ctx, ev);
       if (ev.length) t.tela.eventos(ev, t.sons.evento);
       if (t.s[G.PHASE] === PH.END && t.s[G.PHASEF] === 0 && !t.fim) { t.fim = true; setTimeout(() => { if (this.treino === t) this.comecarTreino(t.slugs); }, 4000); }
     }
+  }
+
+  // ---- settings (this PC only) ----
+  aplicarConfig() { salvarConfig(this.cfg); this.mapa = mapaTeclas(this.cfg); this.sons?.ajustarVolume(); this.treino?.sons?.ajustarVolume(); this.desenharCamada(); }
+  telaConfig() {
+    const slider = (k, rot, ic) => `<label style="display:flex;align-items:center;gap:10px;font-size:16px"><img src="${this.assets.url(`ui/hud-icones/hud-icones_0${ic}.webp`)}" alt="" style="width:34px;height:34px">${rot}
+      <input type="range" min="0" max="1" step="0.05" value="${this.cfg[k]}" data-vol="${k}" style="width:180px;accent-color:var(--accent,#C8F25A)"></label>`;
+    const teclas = ACOES.map(([k, rot]) => `<button class="luta-card" style="width:auto;padding:6px 12px" data-tecla="${k}"><b>${rot}: ${this.esperandoTecla === k ? 'aperte a tecla…' : esc(nomeTecla(this.cfg.teclas[k]))}</b></button>`).join('');
+    return `<div class="luta-tela" style="background-image:url('${this.assets.url('telas/configuracoes.webp')}')"><div class="luta-tit">Configurações</div>
+      <div style="display:flex;flex-direction:column;gap:8px">${slider('musica', 'Música', 2)}${slider('efeitos', 'Efeitos', 3)}${slider('vozes', 'Vozes', 1)}</div>
+      <div class="luta-sub">Teclas (clique e aperte a nova; as setas também movem sempre)</div>
+      <div class="luta-grade">${teclas}</div>
+      <div class="luta-grade"><button class="luta-card" style="width:auto;padding:6px 14px" data-config-padrao><b>Voltar ao padrão</b></button><button class="luta-card ok" style="width:auto;padding:6px 14px" data-config-fechar><b>Pronto</b></button></div></div>`;
   }
 
   // ---- screens over the canvas (pick, vote, loading, idle) ----
@@ -292,7 +310,7 @@ export class LutaView {
       html = `<div class="luta-tela" style="${fundo('telas/titulo.webp')}"><img class="luta-logo" src="${this.assets.url('ui/texto-logo.webp')}" alt="Pancadaria do Bando">
         ${r ? `<div class="luta-tit">${r.draw ? 'Empate' : r.winners.length ? `${esc(this.o.nameOf(r.winners[0]))} venceu` : 'Sem resultado'}</div><div class="luta-sub">${esc(r.how)}${r.ranked ? '' : ' · não contou no ranking'}${tb.seats.length === 2 ? ' · a próxima começa sozinha' : ''}</div>`
           : `<div class="luta-sub">${tb.seats.length < 2 ? 'Esperando o segundo lutador sentar' : 'Mesa cheia: quem abriu começa'}${tb.aviso ? ` · ${esc(tb.aviso)}` : ''}</div>`}
-        <button class="luta-card" style="width:auto;padding:8px 16px" data-treinar><b>Treinar contra o computador</b></button></div>`;
+        <div class="luta-grade"><button class="luta-card" style="width:auto;padding:8px 16px" data-treinar><b>Treinar contra o computador</b></button><button class="luta-card" style="width:auto;padding:8px 16px" data-config><b>Configurações</b></button></div></div>`;
     } else if (et === 'boneco') {
       const marcas = (slug) => tb.seats.map((s, i) => { const e = L.escolha[s.userId]; return e?.boneco === slug ? `<span class="marca p${i + 1}">${i + 1}P${e.ok ? ' ✓' : ''}</span>` : ''; }).join('');
       const meu = eu >= 0 ? L.escolha[this.me] : null;
@@ -320,9 +338,15 @@ export class LutaView {
         <div class="luta-barra"><i style="width:${Math.round((this.progresso || 0) * 100)}%"></i></div></div>`;
     } else if (et === 'apurando') html = '';
     if (this.treino) html = '';
+    if (this.configAberta) html = this.telaConfig();
     if (this.camada.dataset.sig !== html) { this.camada.innerHTML = html; this.camada.dataset.sig = html; }
     this.camada.onclick = (e) => {
       if (e.target.closest('[data-treinar]')) return this.comecarTreino();
+      if (e.target.closest('[data-config]')) { this.configAberta = true; return this.desenharCamada(); }
+      if (e.target.closest('[data-config-fechar]')) { this.configAberta = false; this.esperandoTecla = null; return this.desenharCamada(); }
+      if (e.target.closest('[data-config-padrao]')) { this.cfg = { ...PADRAO_CONFIG, teclas: { ...PADRAO_CONFIG.teclas } }; this.aplicarConfig(); return; }
+      const tk = e.target.closest('[data-tecla]');
+      if (tk) { this.esperandoTecla = tk.dataset.tecla; return this.desenharCamada(); }
       const b = e.target.closest('[data-boneco]'), m = e.target.closest('[data-mapa]');
       if (b && eu >= 0 && L?.etapa === 'boneco') { this.cursor = SLUGS.indexOf(b.dataset.boneco); this.pedir({ tipo: 'boneco', slug: b.dataset.boneco, ok: true }); }
       if (m && eu >= 0 && L?.etapa === 'mapa') { this.cursorMapa = m.dataset.mapa === 'aleatorio' ? MAPAS.length : MAPAS.indexOf(m.dataset.mapa); this.pedir({ tipo: 'mapa', mapa: m.dataset.mapa, ok: true }); }
@@ -330,6 +354,12 @@ export class LutaView {
   }
 
   tecla(e) {
+    if (this.configAberta && this.esperandoTecla) {
+      e.preventDefault();
+      if (e.code !== 'Escape') this.cfg.teclas[this.esperandoTecla] = e.code;
+      this.esperandoTecla = null; this.aplicarConfig();
+      return;
+    }
     if (this.treino) {
       const t = e.target;
       if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || ''))) return;
