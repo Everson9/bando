@@ -7,16 +7,21 @@ import { Tela } from './view.js';
 import { AssetsLuta } from './assets.js';
 import { TODOS as LUTADORES } from './elenco.js';
 import { EditorCaixas } from './editor-caixas.js';
+import { CPU } from './ia.js';
 
 const q = new URLSearchParams(location.search);
 const BASE = q.get('base') || '../../../../assets/jogo-luta/final';
 const SLUGS = [q.get('p1') || 'joao-gomes', q.get('p2') || 'chico-science'];
 const MODOS = [
+  ['cpu-medio', 'contra o computador (médio)'],
+  ['cpu-dificil', 'contra o computador (difícil)'],
+  ['cpu-facil', 'contra o computador (fácil)'],
   ['boneco', 'treino: boneco parado'],
   ['defende', 'treino: boneco que defende tudo'],
   ['2p', '2 jogadores no mesmo PC'],
 ];
-let modo = 0;
+let modo = q.get('modo') ? Math.max(0, MODOS.findIndex(([m]) => m === q.get('modo'))) : 0;
+let cpu = null;
 
 const ctx = { dados: SLUGS.map((s) => LUTADORES[s].dados), params: SLUGS.map(personagem) };
 const canvas = document.getElementById('tela');
@@ -83,7 +88,8 @@ function avancar() {
     if (m === '2p') { in0 = entrada.teclado(TECLAS.p1) | entrada.controle(0); in1 = entrada.teclado(TECLAS.p2) | entrada.controle(1); }
     else {
       in0 = entrada.teclado(TECLAS.solo) | entrada.controle(0);
-      in1 = m === 'defende' ? (s[fb(1) + F.FACE] > 0 ? LEFT : RIGHT) : 0;   // hold back = block
+      if (m.startsWith('cpu-')) { if (!cpu || cpu.nivel !== m) { cpu = new CPU(1, m.slice(4), ctx); cpu.nivel = m; } in1 = cpu.entrada(s); }
+      else in1 = m === 'defende' ? (s[fb(1) + F.FACE] > 0 ? LEFT : RIGHT) : 0;   // hold back = block
     }
     step(s, in0, in1, ctx, ev);
     if (ev.length) tela.eventos(ev, som);
@@ -104,8 +110,8 @@ textoAjuda();
 addEventListener('keydown', (e) => {
   if (e.code === 'F2') { e.preventDefault(); editor.ativo = !editor.ativo; entrada.ativo = !editor.ativo; tela.caixas = editor.ativo || tela.caixas; return; }
   if (editor.tecla(e)) return;
-  if (e.code === 'Tab') { e.preventDefault(); modo = (modo + 1) % MODOS.length; s = novoEstado(ctx, 1); textoAjuda(); }
-  if (e.code === 'KeyR') s = novoEstado(ctx, 1);
+  if (e.code === 'Tab') { e.preventDefault(); modo = (modo + 1) % MODOS.length; s = novoEstado(ctx, 1); cpu = null; textoAjuda(); }
+  if (e.code === 'KeyR') { s = novoEstado(ctx, 1); cpu = null; }
   if (e.code === 'KeyM') { musicaLigada = !musicaLigada; if (musicaLigada) musica.play().catch(() => {}); else musica.pause(); }
   if (e.code === 'F1') { e.preventDefault(); tela.caixas = !tela.caixas; }
   // 1 / 2: next fighter for player 1 / player 2 (reloads with the new pair and their stage)
