@@ -8,7 +8,8 @@ Preview do Bando inteiro com bot: `env -u ELECTRON_RUN_AS_NODE npx electron test
 4. Pausa na luta: Esc ou Start do controle (Continuar, Configurações, Minimizar, Desistir/Sair do treino). Treino pausa de verdade; online a luta segue pro outro lado.
 5. Controle: aviso ao conectar/desconectar, botões listados e remapeáveis nas Configurações (clica e aperta no controle).
 Testes verdes: luta-sim, luta-rollback, luta-servidor, jogos, sim-luta (15), sim-jogos (o "taco de quem assiste" da sinuca falhou 1 vez e passou na repetição: intermitente).
-Para lançar continua: Codex revisar (pedir ao dono), `node scripts/luta-subir.js --remote`, versão 0.2.46, medir ping.
+Codex revisou tudo (11/10): 2 furos de cliente adulterado (travar o rollback do outro; fim falso repetido), corrigidos em 6dd1392; lobby e outros jogos sem achado.
+Para lançar continua: `node scripts/luta-subir.js --remote`, versão 0.2.46, medir ping.
 
 ## 11/10 ~04h45 — FIM DA NOITE (dono dormindo): jogo de luta pronto pra lançar, falta só o lançamento
 **O que o dono testa de manhã (2 min):** `env -u ELECTRON_RUN_AS_NODE npx electron test/luta-treino.js` — abre contra a CPU (médio). Tab troca modo (CPU médio/difícil/fácil, bonecos, 2 no PC), 1/2 trocam o lutador (os 14), J soco, U forte, K chute, baixo+K rasteira, **I especial, frente+I especial 2, I+U com a barra cheia = SUPER**, segurar pra trás defende.
