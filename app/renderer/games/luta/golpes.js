@@ -37,7 +37,9 @@ export const JAB = 1, HEAVY = 2, KICK = 3, SWEEP = 4, JKICK = 5;
 //   fundo:   stage art replaced while the move is active (supers)
 const ESP = (o) => Object.assign({ nivel: 'alto', hitstop: 6, push: 700, blockstun: 12, hitstun: 18, dmg: 0, quadros: true }, o);
 const PRJ = (o) => Object.assign({ x0: 120, y: 150, w: 120, h: 120, vida: 80, nivel: 'alto', hitstun: 18, blockstun: 12, push: 700, hitstop: 6, k: 0.5, dy: 0 }, o);
-const SUPER = (o) => ESP(Object.assign({ custo: 1000, invul: 24, super: true, hitstop: 7 }, o));
+// Supers can't be interrupted while they hit (melee/area: invulnerable through the active ticks; projectile
+// supers only at the start, the projectile carries on). A counter super sets invul: 0 on purpose.
+const SUPER = (o) => { const m = ESP(Object.assign({ custo: 1000, super: true, hitstop: 7 }, o)); if (o.invul === undefined || !o.proj) m.invul = o.invul === 0 ? 0 : o.proj ? m.startup + 4 : m.startup + m.active; return m; };
 const def = (id, o) => { MOVES[id] = o; return id; };
 
 // João Gomes

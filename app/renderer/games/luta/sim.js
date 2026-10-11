@@ -362,7 +362,7 @@ function aplicarGolpe(s, pa, m, id, bloqueio, dir, ev) {
     mudar(s, d, baixo ? ST.HIT_LO : ST.HIT_HI); s[d + F.STUN] = m.hitstun; s[d + F.VX] = 0;
     s[d + F.SLIDE] = m.push * dir;
   }
-  if (ev) ev.push({ f: s[G.FRAME], t: 'acerto', p: 1 - pa, m: id, dano, x: s[d + F.X], y, ko: s[d + F.HP] === 0 });
+  if (ev) ev.push({ f: s[G.FRAME], t: 'acerto', p: 1 - pa, m: id, dano, x: s[d + F.X], y, ko: s[d + F.HP] === 0, combo: s[d + F.COMBO] });
   return m.hitstop;
 }
 
@@ -502,6 +502,8 @@ function fluxo(s, ctx, ev) {
       if (w === 0 || w === 2) s[G.WINS0]++;
       if (w === 1 || w === 2) s[G.WINS1]++;
       if (ev && s[G.TIMER] > 0) ev.push({ f: s[G.FRAME], t: 'ko', p: w });
+      // a round won without taking any damage
+      if (ev && (w === 0 || w === 1) && s[fb(w) + F.HP] === ctx.params[w].vida) ev.push({ f: s[G.FRAME], t: 'perfeito', p: w });
     }
     return;
   }

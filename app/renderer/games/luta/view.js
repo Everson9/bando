@@ -38,6 +38,8 @@ export class Tela {
         this.efeitos.push({ fx: forte ? 'comum/impacto-forte' : 'comum/impacto-leve', x: e.x / FP, y: e.y / FP, t: 0, k: forte ? 0.75 : 0.55, luz: true });
         if (forte) this.tremor = 8;
       }
+      if (e.t === 'acerto' && e.combo >= 2) this.combo = { n: e.combo, p: e.p, ate: e.f + 70 };
+      if (e.t === 'perfeito') this.perfeitoEm = e.f + 50;
       if (e.t === 'bloqueio') this.efeitos.push({ fx: 'comum/bloqueio', x: e.x / FP, y: e.y / FP, t: 0, k: 0.5, luz: true });
       if (e.t === 'chao' || e.t === 'pousou') this.efeitos.push({ fx: 'comum/poeira', x: (this.ultimoX?.[e.p] ?? 0), y: -40, t: 0, k: e.t === 'chao' ? 0.7 : 0.45, luz: false });
       if (e.t === 'super') { this.superAte = e.f + 40; this.efeitos.push({ fx: 'comum/super-ativacao', x: this.ultimoX?.[e.p] ?? 0, y: -200, t: 0, k: 0.9, luz: true }); }
@@ -252,9 +254,18 @@ export class Tela {
 
   textoCentral(s) {
     const g = this.g;
+    // combo counter on the attacker's side
+    if (this.combo && s[G.FRAME] <= this.combo.ate) {
+      const im = this.a.imgs['ui/texto-combo.webp'], atk = 1 - this.combo.p, x = atk ? W - 230 : 230;
+      g.save(); g.textAlign = 'center'; g.textBaseline = 'middle';
+      if (im) { const k = 150 / im.width; g.drawImage(im, x - 75, 205, 150, im.height * k); }
+      g.font = '800 46px "Barlow Condensed", sans-serif'; g.lineWidth = 8; g.strokeStyle = '#1a0f22'; g.fillStyle = '#ffcf3a';
+      g.strokeText(`${this.combo.n} HITS`, x, 195); g.fillText(`${this.combo.n} HITS`, x, 195); g.restore();
+    }
     if (this.texto && s[G.FRAME] - this.texto.desde > this.texto.dur) this.texto = null;
     let t = this.texto?.t;
     if (!t && this.superAte && s[G.FRAME] <= this.superAte) t = 'SUPER!';
+    if (this.perfeitoEm && s[G.FRAME] > this.perfeitoEm - 50 + 30 && s[G.FRAME] <= this.perfeitoEm + 40) t = 'PERFEITO!';
     if (!t && s[G.PHASE] === PH.INTRO) t = s[G.ROUND] >= 3 ? 'ROUND FINAL' : `ROUND ${s[G.ROUND]}`;
     if (s[G.PHASE] === PH.END) {
       // victory: the winner's portrait big, the generated VITÓRIA! lettering and the name
