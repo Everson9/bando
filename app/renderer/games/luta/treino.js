@@ -4,6 +4,7 @@
 import { novoEstado, step, personagem, fb, F, G, PH, LEFT, RIGHT } from './sim.js';
 import { Entrada, TECLAS } from './entrada.js';
 import { Tela, carregarAssets } from './view.js';
+import { EditorCaixas } from './editor-caixas.js';
 import joao from './dados/joao-gomes.js';
 import chico from './dados/chico-science.js';
 
@@ -28,6 +29,7 @@ const tela = new Tela(canvas, assets, SLUGS, SLUGS.map((s) => NOMES[s] || s));
 tela.dados = ctx.dados;
 tela.vidaMax = ctx.params.map((p) => p.vida);
 const entrada = new Entrada(window);
+const editor = new EditorCaixas(tela, ctx.dados, SLUGS);
 let s = novoEstado(ctx, 1);
 
 // ---- sound: fighter grunts, variation picked from (tick, player) so a replay picks the same take ----
@@ -55,6 +57,7 @@ function avancar() {
   const agora = performance.now();
   acc += Math.min(250, agora - ultimo);
   ultimo = agora;
+  if (editor.ativo) { acc = 0; return; }            // editor pauses the fight
   while (acc >= PASSO) {
     acc -= PASSO;
     const ev = [];
@@ -69,7 +72,7 @@ function avancar() {
     if (ev.length) tela.eventos(ev, som);
   }
 }
-function quadro() { avancar(); tela.desenhar(s); requestAnimationFrame(quadro); }
+function quadro() { avancar(); tela.desenhar(s); editor.desenhar(); requestAnimationFrame(quadro); }
 setInterval(avancar, 4);
 requestAnimationFrame(quadro);
 
@@ -78,14 +81,16 @@ function textoAjuda() {
   const ctrl = m === '2p'
     ? '<b>P1</b> WASD, C soco, F soco forte, V chute · <b>P2</b> setas, Num1 soco, Num4 forte, Num2 chute'
     : '<b>Mover</b> WASD/setas · <b>J</b> soco · <b>U</b> soco forte · <b>K</b> chute · <b>baixo+K</b> rasteira · segurar para trás defende';
-  ajuda.innerHTML = `${MODOS[modo][1]} · ${ctrl}<br><b>Tab</b> troca o modo · <b>R</b> recomeça · <b>F1</b> caixas de acerto · controle USB funciona`;
+  ajuda.innerHTML = `${MODOS[modo][1]} · ${ctrl}<br><b>Tab</b> troca o modo · <b>R</b> recomeça · <b>F1</b> caixas de acerto · <b>F2</b> editor de caixas · controle USB funciona`;
 }
 textoAjuda();
 addEventListener('keydown', (e) => {
+  if (e.code === 'F2') { e.preventDefault(); editor.ativo = !editor.ativo; entrada.ativo = !editor.ativo; tela.caixas = editor.ativo || tela.caixas; return; }
+  if (editor.tecla(e)) return;
   if (e.code === 'Tab') { e.preventDefault(); modo = (modo + 1) % MODOS.length; s = novoEstado(ctx, 1); textoAjuda(); }
   if (e.code === 'KeyR') s = novoEstado(ctx, 1);
   if (e.code === 'F1') { e.preventDefault(); tela.caixas = !tela.caixas; }
 });
 
 // test hook: lets test/luta-treino.js read the state and press buttons
-window.__luta = { estado: () => s, ctx, tela };
+window.__luta = { estado: () => s, ctx, tela, editor, desenhar: () => { tela.desenhar(s); editor.desenhar(); } };

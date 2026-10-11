@@ -6,20 +6,42 @@ const path = require('path');
 const fs = require('fs');
 
 const foto = process.argv.includes('--foto') ? process.argv[process.argv.indexOf('--foto') + 1] : null;
+const editor = process.argv.includes('--editor');   // with --foto: open the box editor, step a frame, screenshot
 
 app.whenReady().then(async () => {
   const win = new BrowserWindow({ width: 1300, height: 820, show: !foto, backgroundColor: '#0d0a12', webPreferences: { backgroundThrottling: false } });
   if (foto) win.webContents.setAudioMuted(true);
   win.removeMenu();
+  // box editor saves by printing the module with a marker; write it to dados/<slug>.js
+  win.webContents.on('console-message', (e) => {
+    const msg = e.message || '';
+    if (!msg.startsWith('__luta_salvar__')) return;
+    const { slug, body } = JSON.parse(msg.slice('__luta_salvar__'.length));
+    if (!/^[a-z0-9-]+$/.test(slug)) return;
+    fs.writeFileSync(path.join(__dirname, '..', 'app', 'renderer', 'games', 'luta', 'dados', `${slug}.js`), body);
+    console.log(`caixas salvas: dados/${slug}.js`);
+  });
   await win.loadFile(path.join(__dirname, '..', 'app', 'renderer', 'games', 'luta', 'treino.html'));
   if (!foto) return;
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const key = (code, type) => win.webContents.sendInputEvent({ type, keyCode: code });
   await wait(2500);                                   // intro
+  if (editor) {
+    key('F2', 'keyDown'); key('F2', 'keyUp'); await wait(100);
+    key(']', 'keyDown'); key(']', 'keyUp'); key('4', 'keyDown'); key('4', 'keyUp'); await wait(300);
+    const st = await win.webContents.executeJavaScript('(() => { try { window.__luta.desenhar(); return "ok" } catch (e) { return "ERRO " + e.message } })() + JSON.stringify({ ativo: window.__luta.editor.ativo, quadro: window.__luta.editor.quadro, sel: window.__luta.editor.sel })');
+    console.log(st);
+    await wait(250);
+    // read the canvas itself: a hidden window's page capture can be a stale frame
+    const url = await win.webContents.executeJavaScript('window.__luta.desenhar(), document.getElementById("tela").toDataURL("image/png")');
+    fs.writeFileSync(foto, Buffer.from(url.split(',')[1], 'base64'));
+    app.exit(0); return;
+  }
   for (let i = 0; i < 12; i++) { key('D', 'keyDown'); await wait(120); }
   key('D', 'keyUp');
   for (let i = 0; i < 4; i++) { key('J', 'keyDown'); await wait(60); key('J', 'keyUp'); await wait(300); }
   key('K', 'keyDown'); await wait(80); key('K', 'keyUp'); await wait(150);
+  await win.webContents.executeJavaScript('window.__luta.desenhar()');   // a hidden window does not run rAF
   const info = await win.webContents.executeJavaScript('(() => { const s = window.__luta.estado(); return { frame: s[0], fase: s[1], hp2: s[16 + 32 + 5], x1: s[16], x2: s[48] }; })()');
   const img = await win.webContents.capturePage();
   fs.writeFileSync(foto, img.toPNG());
