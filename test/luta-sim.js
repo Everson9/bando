@@ -124,5 +124,12 @@ function segurar(s, n, a, b) { const ev = []; for (let i = 0; i < n; i++) step(s
   ok(s[fb(0) + F.Y] === 0 && s[fb(0) + F.ST] !== ST.JUMP, 'e volta ao chão');
 }
 
+// 4. SIM_VER must follow the sim files (both apps and the server compare it)
+{
+  const { spawnSync } = await import('node:child_process');
+  const r = spawnSync(process.execPath, ['scripts/luta-simver.js', '--conferir'], { encoding: 'utf8' });
+  ok(r.status === 0, `versao.js em dia com os arquivos da simulação (${(r.stdout || '').trim()})`);
+}
+
 console.log(falhas ? `\n${falhas} falha(s)` : '\ntudo OK');
 process.exit(falhas ? 1 : 0);

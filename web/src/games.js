@@ -11,10 +11,12 @@ import { simulate } from '../../app/renderer/games/golf-sim.js';
 import { simulatePool } from '../../app/renderer/games/pool-sim.js';
 import { MODES, initPool, cueOf, applyShot, applyTimeout, applyLeave, placementOk } from '../../app/renderer/games/pool-rules.js';
 import { q as poolQ } from '../../app/renderer/games/pool-table.js';
+import { lutaMethods, lutaHandlers, lutaVerOk } from './luta.js';
+import { apurar as lutaApurarSim } from '../../app/renderer/games/luta/apurar.js';
 
 // 0.2.38: golf scores by points over the whole course; a 0.2.37 app would show the old strokes card.
 export const GAMES_MIN_VER = '0.2.44'; // 0.2.44: Mundo Invertido v2 (worlds apart, portals back and forth, demons) changes the golf physics
-const GAMES = { chess: { seats: 2, min: 2, name: 'Xadrez' }, damas: { seats: 2, min: 2, name: 'Damas' }, pool: { seats: 5, min: 2, name: 'Sinuca' }, golf: { seats: 4, min: 1, name: 'Minigolfe' } };
+const GAMES = { chess: { seats: 2, min: 2, name: 'Xadrez' }, damas: { seats: 2, min: 2, name: 'Damas' }, pool: { seats: 5, min: 2, name: 'Sinuca' }, golf: { seats: 4, min: 1, name: 'Minigolfe' }, luta: { seats: 2, min: 2, name: 'Luta' } };
 const HOLES = [3, 6, 9];
 // Seats: Sinuca depends on the mode (Bola 8 / Sinuquinha 2, Mata-mata up to 5).
 const seatsOf = (t) => (t.game === 'pool' ? MODES[t.mode]?.max || 2 : GAMES[t.game].seats);
@@ -76,6 +78,12 @@ const RULES = {
 export class GolfSim extends DurableObject {
   async fetch(req) {
     const d = await req.json();
+    if (d.kind === 'luta') {
+      const t0 = performance.now();
+      const dec = (x) => Uint8Array.from(atob(x || ''), (c) => c.charCodeAt(0));
+      const r = lutaApurarSim(d.slugs, d.semente, dec(d.in0), dec(d.in1));
+      return Response.json({ ...r, matchId: d.matchId, ms: performance.now() - t0 });
+    }
     if (d.kind === 'pool') {
       const t0 = performance.now();
       const r = simulatePool(d.balls, d.cueId, d.angle, d.power);
@@ -155,13 +163,14 @@ export const gameMethods = {
   gameBroadcast(roomId, t) {
     const out = { roomId, table: this.gameView(t), now: Date.now() };
     // Older apps get nothing: they would draw this table with rules they don't know (Codex r5).
-    for (const p of this.voiceList(roomId)) if (verAtLeast(p.ver, GAMES_MIN_VER)) this.toSid(p.socketId, 'game:update', out);
+    for (const p of this.voiceList(roomId)) if (verAtLeast(p.ver, GAMES_MIN_VER) && (t?.game !== 'luta' || lutaVerOk(p.ver))) this.toSid(p.socketId, 'game:update', out);
   },
   gameDeadline(t) {
     const d = [];
+    if (t.game === 'luta') d.push(this.lutaDeadline(t));
     if (t.phase === 'playing') {
       if (byUser(t)) d.push(t.turnAt + this.gameT(SHOT_MS));
-      else if (t.clock) d.push(t.turnAt + t.clocks[COLORS.indexOf(t.turn)]);
+      else if (t.game === 'luta') { /* see lutaDeadline */ } else if (t.clock) d.push(t.turnAt + t.clocks[COLORS.indexOf(t.turn)]);
       d.push(t.moveAt + this.gameT(STUCK_MS));
     } else d.push((t.moveAt || t.created) + this.gameT(STUCK_MS));
     for (const at of Object.values(t.away || {})) d.push(at);
@@ -224,6 +233,7 @@ export const gameMethods = {
         seats[i] = { userId: nxt, sid: sock.socketId };
       }
       if (t.game === 'golf') { t.course = ((t.course || 0) + 1) % COURSES.length; t.holes = COURSES[t.course].holes.length; }
+      if (t.game === 'luta') { if (t.matchId) this.lutaApagarLog(t.matchId); t.lastLuta = t.luta ? { bonecos: t.luta.bonecos, mapa: t.luta.mapa } : null; t.luta = null; }
       Object.assign(t, { phase: 'open', seats, ready: [], left: [], lastState: t.state, state: null, turn: null, clocks: null, turnAt: null, drawOffer: null, away: {}, moveAt: Date.now() });
       t.rev = (t.rev || 0) + 1;
       this.sql.exec('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', 'game:' + roomId, JSON.stringify(t));
@@ -242,6 +252,15 @@ export const gameMethods = {
     if (!t) return;
     const now = Date.now();
     const inRoom = this.voiceList(roomId).length > 0;
+    if (t.game === 'luta' && inRoom) {
+      const rev = t.rev;
+      this.lutaTick(roomId, t);
+      const t2 = this.gameGet(roomId);
+      if (!t2 || t2.rev !== rev || t2.phase !== 'playing') return;
+      for (const [uid, at] of Object.entries(t2.away || {})) if (now >= at && t2.luta?.etapa === 'luta') return this.gameFinish(roomId, t2, { winners: t2.seats.filter((s) => s.userId !== uid).map((s) => s.userId), how: 'caiu' });
+      if (now >= t2.moveAt + this.gameT(STUCK_MS)) return this.gameFinish(roomId, t2, { how: 'parada' });
+      return;
+    }
     if (t.phase === 'playing') {
       if (t.game === 'pool' && now >= t.turnAt + this.gameT(SHOT_MS)) {
         const r = applyTimeout(t.state);
@@ -275,6 +294,15 @@ export const gameMethods = {
       const seat = t.seats.find((s) => s.sid === sid);
       const uid = seat?.userId || userId;
       const empty = !this.voiceList(roomId).length;
+      if (t.game === 'luta' && t.phase === 'playing' && seat) {
+        const et = t.luta?.etapa;
+        if (et === 'luta') {
+          if (why === 'drop') { (t.away ||= {})[seat.userId] = Date.now() + this.gameT(10_000); return this.gameSet(roomId, t); }
+          return this.gameOut(roomId, t, seat.userId, 'saiu');
+        }
+        if (et === 'apurando') return;
+        return this.lutaCancelar(roomId, t, `${this.users[seat.userId]?.name || 'Alguém'} saiu antes da luta`, why === 'drop' ? null : seat.userId);
+      }
       if (t.phase === 'playing' && seat) {
         if (why === 'drop') { (t.away ||= {})[seat.userId] = Date.now() + this.gameT(RECONNECT_MS); return this.gameSet(roomId, t); }
         return this.gameOut(roomId, t, seat.userId, 'saiu');
@@ -292,6 +320,11 @@ export const gameMethods = {
   // A player gives the match up (left, fell for good, resigned). Board games: the other side wins.
   // Golf: the ball leaves the course and the rest keep playing; one left of 2+ wins, none: no result.
   gameOut(roomId, t, uid, how) {
+    if (t.game === 'luta') {
+      const et = t.luta?.etapa;
+      if (et === 'apurando') return;
+      if (et !== 'luta') return this.lutaCancelar(roomId, t, `${this.users[uid]?.name || 'Alguém'} desistiu antes da luta`, uid);
+    }
     if (t.game === 'pool') {
       const r = applyLeave(t.state, uid);
       if (r.end) return this.gameFinish(roomId, t, { ...r.end, how });
@@ -426,12 +459,15 @@ export function gameHandlers(H) {
     'game:get': H(function ({ att, d }) {
       if (att.voice?.roomId !== d.roomId) return { ok: false, error: 'Só quem está na call' };
       if (!verAtLeast(att.ver, GAMES_MIN_VER)) return { ok: true, table: null, now: Date.now() };
-      return { ok: true, table: this.gameView(this.gameGet(d.roomId)), now: Date.now() };
+      const t = this.gameGet(d.roomId);
+      if (t?.game === 'luta' && !lutaVerOk(att.ver)) return { ok: true, table: null, now: Date.now() };
+      return { ok: true, table: this.gameView(t), now: Date.now() };
     }),
     'game:open': H(function ({ att, me, d }) {
       return locked(this, att, d, (t) => {
         if (t) return { ok: false, error: 'Já tem uma mesa nesta sala' };
         if (!GAMES[d.game]) return { ok: false, error: 'Jogo desconhecido' };
+        if (d.game === 'luta' && !lutaVerOk(att.ver)) return { ok: false, error: 'Atualize o Bando pra lutar' };
         if (d.game === 'pool' && !MODES[d.mode]) return { ok: false, error: 'Modo de sinuca desconhecido' };
         const clock = d.game === 'golf' ? 0 : CLOCKS.includes(+d.clock) ? +d.clock : 0;
         const holes = d.game === 'golf' ? COURSES[0].holes.length : null; // golf: always the whole course (owner, 08/10)
@@ -445,6 +481,7 @@ export function gameHandlers(H) {
     'game:sit': H(function ({ att, me, d }) {
       return locked(this, att, d, (t) => {
         if (!t) return { ok: false, error: 'Não tem mesa aberta' };
+        if (t.game === 'luta' && !lutaVerOk(att.ver)) return { ok: false, error: 'Atualize o Bando pra lutar' };
         if (t.seats.some((s) => s.userId === me.id)) return { ok: true };
         if (t.phase === 'open' && t.seats.length < seatsOf(t)) {
           t.seats.push({ userId: me.id, sid: att.sid });
@@ -524,6 +561,7 @@ export function gameHandlers(H) {
         const here = new Set(this.voiceList(d.roomId).map((p) => p.socketId));
         const missing = t.seats.find((s) => !here.has(s.sid));
         if (missing) return { ok: false, error: `${this.users[missing.userId]?.name || 'Alguém'} não está na call` };
+        if (t.game === 'luta') { this.lutaComecar(t); this.gameSet(d.roomId, t); return { ok: true }; }
         const now = Date.now();
         const golf = t.game === 'golf', pool = t.game === 'pool';
         const state = golf ? golfInit(t) : pool ? initPool(t.mode, t.seats.map((x) => x.userId)) : RULES[t.game].init();
@@ -536,6 +574,7 @@ export function gameHandlers(H) {
       return locked(this, att, d, (t) => {
         if (!t || t.phase !== 'playing') return { ok: false, error: 'Nenhuma partida rolando' };
         if (d.matchId !== t.matchId) return { ok: false, error: 'Partida já acabou' };
+        if (t.game === 'luta') return this.lutaMovimento(d.roomId, t, me, att, d.move);
         if (t.game === 'golf') {
           const seat = t.seats.find((s) => s.userId === me.id);
           if (t.turn !== me.id || seat?.sid !== att.sid) return { ok: false, error: 'Não é a sua vez' };
@@ -604,6 +643,7 @@ export function gameHandlers(H) {
         return { ok: true };
       });
     }),
+    ...lutaHandlers(H, guard),
     'game:rank': H(function ({ me, d }) {
       const g = this.guilds[d.guildId];
       if (!g || !g.members.includes(me.id)) return { ok: false, error: 'Sem acesso' };
@@ -612,3 +652,5 @@ export function gameHandlers(H) {
     }),
   };
 }
+
+Object.assign(gameMethods, lutaMethods);
