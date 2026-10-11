@@ -75,7 +75,7 @@ def(24, ESP({ nome: 'lapis', arte: ['lapis'], mana: 280, startup: 10, active: 4,
   proj: PRJ({ em: 10, vx: 1550, w: 90, h: 34, y: 220, vida: 60, dmg: 64, arte: 'keanu/lapis.webp', k: 0.24, dy: -15 }) }));
 def(25, ESP({ nome: 'bullet-time', arte: ['bullet-time'], startup: 4, active: 24, recovery: 16, dmg: 120, derruba: true, contra: true }));
 // Jesus: support and counters
-def(27, ESP({ nome: 'multiplicacao', arte: ['multiplicacao'], mana: 280, startup: 16, active: 4, recovery: 20, cura: 80,
+def(27, ESP({ nome: 'multiplicacao', arte: ['multiplicacao'], mana: 290, startup: 16, active: 4, recovery: 20, cura: 70,
   proj: PRJ({ em: 16, vx: 850, vida: 90, dmg: 66, arte: 'jesus/paes-e-peixes', k: 0.34, dy: -60 }) }));
 def(28, ESP({ nome: 'andar-sobre-aguas', arte: ['andar-sobre-aguas'], mana: 300, startup: 6, active: 26, recovery: 10, avanca: 1000, invul: 14,
   acessorio: { fx: 'jesus/agua', k: 0.8, dx: 0, dy: -30, atras: true, luz: true } }));
@@ -133,8 +133,8 @@ def(11, CINE({ nome: 'da-lama-ao-caos', arte: ['super2-a', 0, 3, 3], velha: 'sup
         { fx: 'chico-science/s2-caranguejo', de: 70, ate: 150, alvo: 'v', dx: -90, dy: -40, k: 0.26, anim: 'entra' }, { fx: 'chico-science/s2-caranguejo', de: 80, ate: 150, alvo: 'v', dx: 90, dy: -40, k: 0.26, anim: 'entra' },
         { fx: 'chico-science/lama', de: 122, ate: 160, alvo: 'v', dy: -60, k: 0.8, uma: true }, { fx: 'chico-science/s2-caranguejo', de: 150, ate: 200, alvo: 'v', dy: -330, k: 0.22 }],
       tinta: [[125, '#5a3b1e', 0.4]], sons: [[15, 'aterrissar'], [125, 'queda-chao']] } } }));
-def(14, CINE({ nome: 'ta-impossivel', arte: ['super2-a', 2, 2, 2], velha: 'super-dia-de-perna', startup: 12, active: 6, agarrao: true, caixa: [[30, -380, 180, 380]],
-  cine: { dur: 210, dist: 120, golpes: [[70, 35], [105, 35], [140, 45], [182, 165]], reacao: [[0, 0], [35, 5], [185, 4]],
+def(14, CINE({ nome: 'ta-impossivel', arte: ['super2-a', 2, 2, 2], velha: 'super-dia-de-perna', startup: 10, active: 8, agarrao: true, caixa: [[30, -380, 240, 380]],
+  cine: { dur: 210, dist: 120, golpes: [[70, 40], [105, 40], [140, 50], [182, 190]], reacao: [[0, 0], [35, 5], [185, 4]],
     cena: { falas: [[8, 'TÁ IMPOSSÍVEL!'], [70, '1!'], [105, '2!'], [140, '3!!!']], vitima: [[0, 'normal'], [35, 'acima'], [160, 'arremesso'], [185, 'normal']],
       sons: [[8, 'voz:poder'], [70, 'soco-forte'], [105, 'soco-forte'], [140, 'soco-forte'], [182, 'queda-chao']] } } }));
 def(17, CINE({ nome: 'eu-quero-eu-posso', arte: ['super2-a', 0, 2, 2], velha: 'super-reacao-em-cadeia', ...PEGA, avanca: 800,
@@ -149,7 +149,7 @@ def(20, CINE({ nome: 'tome-bistecone', arte: ['super2-a', 2, 4, 4], velha: 'supe
       tinta: [[150, '#6b3a1a', 0.35]], sons: [[4, 'voz:poder'], [140, 'torcida']] } } }));
 def(23, CINE({ nome: 'risada-fatal', arte: ['super2-a', 1, 2, 2], velha: 'super-burro', startup: 18, active: 4, recovery: 30,
   proj: PRJ({ em: 18, vx: 900, w: 180, h: 220, vida: 90, dmg: 30, arte: 'eddie-murphy/ondas-risada', k: 0.65, dy: -230 }),
-  cine: { dur: 200, golpes: [[25, 30], [40, 30], [55, 30], [105, 190]], reacao: [[0, 0], [105, 5], [140, 3]],
+  cine: { dur: 200, golpes: [[25, 35], [40, 35], [55, 35], [105, 205]], reacao: [[0, 0], [105, 5], [140, 3]],
     cena: { falas: [[5, 'HÁ!'], [25, 'HÁ HÁ HÁ!'], [150, 'DO I LOOK LIKE I CARE?']], vitima: [[0, 'normal'], [105, 'voa'], [140, 'normal']],
       objetos: [{ fx: 'eddie-murphy/ondas-risada', de: 15, ate: 60, alvo: 'entre', dy: -230, k: 0.7, luz: true }, { fx: 'eddie-murphy/s2-banana.webp', de: 62, ate: 104, alvo: 'v', dy: -150, k: 0.25, anim: 'arco' },
         { fx: 'comum/ko-explosao', de: 104, ate: 125, alvo: 'v', dy: -200, k: 0.9, luz: true, uma: true }],
@@ -159,15 +159,15 @@ def(26, CINE({ nome: 'tirar-o-folego', arte: ['super2-a', 0, 1, 1], velha: 'supe
     cena: { falas: [[5, 'VOCÊ É DE TIRAR O FÔLEGO!'], [150, '...']], vitima: [[0, 'normal']],
       objetos: [{ fx: 'keanu/s2-codigo', de: 28, ate: 72, alvo: 'tela', k: 1, luz: true }, { fx: 'keanu/s2-banco.webp', de: 104, ate: 200, alvo: 'a', dy: -60, k: 0.42, atras: true }],
       tinta: [[5, '#ff8fc7', 0.35], [60, '#ff8fc7', 0]], sons: [[100, 'soco-forte']] } } }));
-def(29, CINE({ nome: 'multiplicacao-dos-paes', arte: ['super2-a', 1, 1, 1], velha: 'super-outra-face', ...PEGA, cura: 50,
-  cine: { dur: 210, golpes: [[100, 60], [120, 60], [140, 60], [160, 100]], reacao: [[0, 0], [100, 4]],
+def(29, CINE({ nome: 'multiplicacao-dos-paes', arte: ['super2-a', 1, 1, 1], velha: 'super-outra-face', ...PEGA,
+  cine: { dur: 210, golpes: [[100, 40], [120, 40], [140, 40], [160, 80]], reacao: [[0, 0], [100, 4]],
     cena: { falas: [[5, 'PAZ!'], [80, 'MULTIPLICAI-VOS!'], [185, 'LEVANTA, IRMÃO.']], vitima: [[0, 'normal'], [20, 'afunda'], [78, 'normal']],
       objetos: [{ fx: 'jesus/luz-divina', de: 0, ate: 30, alvo: 'a', dy: -260, k: 1.0, luz: true }, { fx: 'jesus/agua', de: 15, ate: 80, alvo: 'v', dy: -20, k: 1.3 },
         { fx: 'jesus/s2-paes', de: 75, ate: 200, alvo: 'v', dy: -280, k: 0.9 }],
       sons: [[100, 'aterrissar'], [160, 'queda-chao']] } } }));
 def(32, CINE({ nome: 'i-drive', arte: ['super2-a', 0, 2, 2], velha: 'super-literally-me', startup: 14, active: 4, recovery: 30,
   proj: PRJ({ em: 14, vx: 1700, x0: 60, w: 300, h: 160, y: 0, vida: 70, dmg: 30, arte: 'ryan-gosling/s2-carro.webp', k: 0.5, dy: -90 }),
-  cine: { dur: 220, golpes: [[3, 120], [130, 50], [150, 50], [170, 60]], reacao: [[0, 5], [40, 2], [180, 4]],
+  cine: { dur: 220, golpes: [[3, 130], [130, 55], [150, 55], [170, 60]], reacao: [[0, 5], [40, 2], [180, 4]],
     cena: { falas: [[60, 'I DRIVE.'], [115, "I'M JUST KEN!"], [200, 'literally me']], vitima: [[0, 'voa'], [40, 'normal']], fundo: 'fx/ryan-gosling/ambiente-neon.webp',
       objetos: [{ fx: 'ryan-gosling/s2-carro.webp', de: 0, ate: 30, alvo: 'v', dy: -90, k: 0.5, anim: 'atravessa' }, { fx: 'comum/impacto-forte', de: 128, ate: 175, alvo: 'v', dy: -260, k: 0.5, luz: true }],
       sons: [[3, 'explosao'], [115, 'super-ativacao'], [130, 'soco-forte'], [150, 'soco-forte'], [170, 'soco-forte']] } } }));
@@ -198,7 +198,7 @@ def(44, CINE({ nome: 'levanta', arte: ['super2-a', 1, 1, 1], velha: 'super-arise
       sons: [[20, 'teleporte'], [128, 'whoosh-forte']] } } }));
 def(47, CINE({ nome: 'maremoto', arte: ['super2-a', 1, 3, 3], velha: 'super-maremoto', startup: 22, active: 4, recovery: 28,
   proj: PRJ({ em: 22, vx: 900, w: 300, h: 420, y: 0, vida: 130, dmg: 30, arte: 'nami/maremoto', k: 1.0, dy: -230 }),
-  cine: { dur: 220, golpes: [[5, 120], [110, 20], [125, 20], [140, 20], [172, 100]], reacao: [[0, 5], [50, 2], [172, 4]],
+  cine: { dur: 220, golpes: [[5, 100], [110, 20], [125, 20], [140, 20], [172, 90]], reacao: [[0, 5], [50, 2], [172, 4]],
     cena: { falas: [[0, 'MAREMOTO!'], [60, 'ATORDOADO!'], [110, 'BERRIES!'], [190, '+300% DE JUROS']], vitima: [[0, 'sobe'], [50, 'normal']],
       objetos: [{ fx: 'nami/maremoto', de: 0, ate: 40, alvo: 'v', dy: -230, k: 1.0, anim: 'atravessa' }, { fx: 'nami/espuma', de: 48, ate: 70, alvo: 'v', dy: -40, k: 0.8, uma: true },
         { fx: 'comum/tontura', de: 50, ate: 170, alvo: 'v', dy: -430, k: 0.5 }, { fx: 'nami/s2-moedas', de: 108, ate: 170, alvo: 'v', dy: -260, k: 0.8 }],
@@ -237,6 +237,6 @@ export const PERSONAGENS = {
   'ryan-gosling': { andarFrente: 570, andarTras: 460 },
   'jin-woo': { andarFrente: 620, andarTras: 500, vida: 950 },
   nami: { andarFrente: 540, andarTras: 460, vida: 950 },
-  jesus: { andarFrente: 520, andarTras: 440, vida: 1100 },
+  jesus: { andarFrente: 520, andarTras: 440, vida: 1040 },
   bistecone: { andarFrente: 560, andarTras: 450, vida: 950 },
 };
