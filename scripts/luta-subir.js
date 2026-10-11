@@ -7,7 +7,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { spawnSync } = require('child_process');
+// (child processes are spawned in the --remote branch)
 
 const FINAL = path.join(__dirname, '..', 'assets', 'jogo-luta', 'final');
 const SOM = path.join(__dirname, '..', 'assets', 'jogo-luta', 'som');
@@ -50,15 +50,32 @@ if (remoto) {
   const antes = fs.existsSync(marca) ? JSON.parse(fs.readFileSync(marca, 'utf8')) : {};
   const mudou = Object.entries(arquivos).filter(([rel, a]) => antes[rel] !== a.h);
   console.log(`subindo ${mudou.length} arquivo(s) + manifest`);
-  const put = (rel) => spawnSync(process.platform === 'win32' ? 'npx.cmd' : 'npx', ['wrangler', 'r2', 'object', 'put', `bando-files/luta/${rel}`, '--file', path.join(FINAL, rel), '--remote'],
-    { cwd: path.join(__dirname, '..', 'web'), stdio: 'pipe', shell: process.platform === 'win32' });
-  for (const [rel, a] of mudou) {
-    const r = put(rel);
-    if (r.status !== 0) { console.log(`falhou: ${rel}\n${r.stderr}`); process.exit(1); }
-    antes[rel] = a.h;
+  const { spawn } = require('child_process');
+  const npx = process.platform === 'win32' ? 'npx.cmd' : 'npx';
+  const put = (rel) => new Promise((res) => {
+    const c = spawn(npx, ['wrangler', 'r2', 'object', 'put', `bando-files/luta/${rel}`, '--file', path.join(FINAL, rel), '--remote'],
+      { cwd: path.join(__dirname, '..', 'web'), stdio: 'pipe', shell: process.platform === 'win32' });
+    let err = '';
+    c.stderr.on('data', (d) => { err += d; });
+    c.on('close', (code) => res({ code, err }));
+  });
+  // 6 uploads at a time; the manifest goes last, so the app never sees a file list it can't download yet
+  (async () => {
+    let i = 0, feitos = 0, falhou = null;
+    const trabalhador = async () => {
+      while (i < mudou.length && !falhou) {
+        const [rel, a] = mudou[i++];
+        const r = await put(rel);
+        if (r.code !== 0) { falhou = `${rel}\n${r.err}`; return; }
+        antes[rel] = a.h; feitos++;
+        if (feitos % 25 === 0) { fs.writeFileSync(marca, JSON.stringify(antes)); console.log(`  ${feitos}/${mudou.length}`); }
+      }
+    };
+    await Promise.all(Array.from({ length: 6 }, trabalhador));
     fs.writeFileSync(marca, JSON.stringify(antes));
-  }
-  const r = put('manifest.json');
-  if (r.status !== 0) { console.log(`falhou: manifest\n${r.stderr}`); process.exit(1); }
-  console.log('ok');
+    if (falhou) { console.log(`falhou: ${falhou}`); process.exit(1); }
+    const r = await put('manifest.json');
+    if (r.code !== 0) { console.log(`falhou: manifest\n${r.err}`); process.exit(1); }
+    console.log('ok');
+  })();
 }
