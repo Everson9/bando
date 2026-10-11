@@ -1,5 +1,14 @@
 # STATE
 
+## 11/10 noite — supers cinematográficos + jogo leve pra quem não joga (dono fora, /loop; nada publicado)
+- **Jogo pesa só em quem joga/assiste** (a2d8d3d): mesa nova abre só pra quem abriu ou sentou; o resto da call vê um cartão leve ("Mesa de X · Ana esperando", Sentar / Ver a mesa / Assistir), sem 3D, sem arte baixada, sem laço de animação. Minimizar derruba a view.
+- **Supers I+U viraram cena** (7fc8b06 + 9385524): pegada curta (caixa ou projétil); acertou limpo, a luta congela (relógio parado, faixas pretas, câmera perto) e toca a piada do personagem com 12 quadros novos do atacante, reações cômicas de quem apanha (susto, amarrado, tonto, chamuscado, achatado, voando), objetos, legendas, tinta e sons; ~280 de dano nos tempos da cena e queda no fim. Defendido = só bloqueio. Os 14 roteiros em `golpes.js` (CINE); motor em `sim.js` (G.CINE/CINEF/CINEP, determinístico); desenho em `view.js` (cena/objetoCena/comTinta/cenaTela). Nami = Maremoto da ult do LoL (levanta e atordoa), pedido do dono.
+- Arte: 42 folhas (super2-a, super2-b, dano-super × 14) + 15 objetos pelo Codex (`.specs/arte/prompts-super.md`, `scripts/arte-prompts-super.js`, `FOLHAS_MD=... node scripts/arte-folhas.js`). Efeitos que vieram em fundo escuro: recortados (`dark_to_alpha`) ou como luz. Foto de uma cena: `env -u ELECTRON_RUN_AS_NODE npx electron test/luta-treino.js --foto x.png --cena cine --par cariani,marina-silva`.
+- Torneio refeito: 44-56% (Jesus cura menos e tem 1040 de vida, Balestrin pega mais longe, Eddie/Ryan batem mais, onda da Nami mais leve). Teto de quadros do servidor 14000 -> 18000 (a cena para o relógio).
+- Testes verdes: luta-sim (cena + super defendido), luta-rollback, luta-servidor, jogos, sim-jogos, sim-luta.
+- **A arte nova está só neste PC** (assets/ é ignorado no git): no lançamento, `node scripts/luta-subir.js --remote` sobe tudo (já era passo do lançamento).
+- Preview pra testar: `env -u ELECTRON_RUN_AS_NODE npx electron test/luta-preview.js` (treino: Tab troca modo, I+U com a barra cheia = super).
+
 ## 11/10 tarde — pedidos do dono FEITOS (dono fora, /loop; nada publicado). Ele testa de novo.
 Preview do Bando inteiro com bot: `env -u ELECTRON_RUN_AS_NODE npx electron test/luta-preview.js`.
 1. Jogabilidade (ff438a6): toque duplo frente = dash, toque duplo trás = backdash com invulnerabilidade no começo; andar +20%; pulo mais alto e longo (passa por cima); **mana** (barra azul embaixo do super): especial custa 28-56% por golpe, recarrega sozinha, dá 2 seguidos e depois respira; super não gasta mana; CPU respeita. Balanceamento refeito por torneio (43-56%).
