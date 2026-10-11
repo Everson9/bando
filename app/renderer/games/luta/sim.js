@@ -10,7 +10,7 @@
 // - `step` may push presentation events (sounds, sparks) into `ev`; they never feed back into the state.
 //
 // Input byte per tick: bit 0 up, 1 down, 2 left, 3 right, 4 punch, 5 heavy punch, 6 kick, 7 special.
-import { MOVES, JAB, HEAVY, KICK, SWEEP, JKICK, PERSONAGEM_PADRAO, PERSONAGENS } from './golpes.js';
+import { MOVES, JAB, HEAVY, KICK, SWEEP, JKICK, PERSONAGEM_PADRAO, PERSONAGENS, ESPECIAIS } from './golpes.js';
 
 export const UP = 1, DOWN = 2, LEFT = 4, RIGHT = 8, LP = 16, HP = 32, KK = 64, SP = 128;
 export const FP = 100;
@@ -24,10 +24,15 @@ export const MAX_ROUNDS = 3;
 export const G = { FRAME: 0, PHASE: 1, PHASEF: 2, TIMER: 3, ROUND: 4, WINS0: 5, WINS1: 6, HITSTOP: 7, RNG: 8, WINNER: 9, ROUNDWIN: 10 };
 const G_SIZE = 16;
 // per fighter slots
-export const F = { X: 0, Y: 1, VX: 2, VY: 3, FACE: 4, HP: 5, METER: 6, ST: 7, STF: 8, STUN: 9, MOVE: 10, HIT: 11, COMBO: 12, PREV: 13, PB_LP: 14, PB_HP: 15, PB_K: 16, PB_SP: 17, INVUL: 18, AIRATK: 19, SLIDE: 20 };
+export const F = { X: 0, Y: 1, VX: 2, VY: 3, FACE: 4, HP: 5, METER: 6, ST: 7, STF: 8, STUN: 9, MOVE: 10, HIT: 11, COMBO: 12, PREV: 13, PB_LP: 14, PB_HP: 15, PB_K: 16, PB_SP: 17, INVUL: 18, AIRATK: 19, SLIDE: 20, MHIT: 21 };
 const F_SIZE = 32;
-export const SIZE = G_SIZE + 2 * F_SIZE;
 export const fb = (p) => G_SIZE + p * F_SIZE;
+// projectiles (specials): a few slots after the fighters
+export const PJ = { ON: 0, DONO: 1, MOVE: 2, X: 3, Y: 4, VX: 5, VIDA: 6, T: 7 };
+export const PJ_N = 4;
+const PJ_SIZE = 8, PJ_BASE = G_SIZE + 2 * F_SIZE;
+export const pj = (i) => PJ_BASE + i * PJ_SIZE;
+export const SIZE = PJ_BASE + PJ_N * PJ_SIZE;
 
 export const PH = { INTRO: 0, FIGHT: 1, KO: 2, END: 3 };
 export const ST = { IDLE: 0, WALKF: 1, WALKB: 2, CROUCH: 3, JUMP: 4, ATTACK: 5, BLOCK_S: 6, BLOCK_C: 7, HIT_HI: 8, HIT_LO: 9, KD: 10, KO: 11, INTRO: 12, WIN: 13, LAND: 14 };
@@ -38,7 +43,7 @@ const KD_FALL = 18, KD_LIE = 30, KD_UP = 16, WAKE_INVUL = 10;
 const METER_MAX = 1000;
 
 export function personagem(slug) {
-  return Object.assign({}, PERSONAGEM_PADRAO, PERSONAGENS[slug] || {});
+  return Object.assign({}, PERSONAGEM_PADRAO, PERSONAGENS[slug] || {}, { especiais: ESPECIAIS[slug] || null });
 }
 
 // ctx = { dados: [boxesP0, boxesP1], params: [personagem(slug0), personagem(slug1)] }
@@ -54,6 +59,7 @@ export function novoEstado(ctx, semente = 1) {
 
 function iniciarRound(s, ctx) {
   s[G.PHASE] = PH.INTRO; s[G.PHASEF] = 0; s[G.TIMER] = ROUND_TICKS; s[G.HITSTOP] = 0; s[G.ROUNDWIN] = -1;
+  s.fill(0, PJ_BASE, SIZE);
   for (let p = 0; p < 2; p++) {
     const b = fb(p), meter = s[b + F.METER];
     s.fill(0, b, b + F_SIZE);
@@ -103,6 +109,7 @@ export function arte(s, p) {
 
 function moveArte(s, b) {
   const m = MOVES[s[b + F.MOVE]], f = s[b + F.STF];
+  if (m.quadros) return [m.arte[0], Math.min(5, ((f * 6) / (m.startup + m.active + m.recovery)) | 0)];
   const i = f < m.startup ? 1 : f < m.startup + m.active ? 2 : 3;
   return [m.arte[0], m.arte[i]];
 }
@@ -121,6 +128,12 @@ function caixas(s, p, ctx, tipo) {
     out.push([px + x0 * FP, py + y * FP, w * FP, h * FP]);
   }
   return out;
+}
+
+// explicit hitbox of a special (art px from the pivot, facing right) -> world FP
+function caixaGolpe(s, p, lst) {
+  const b = fb(p), face = s[b + F.FACE], px = s[b + F.X], py = -s[b + F.Y];
+  return lst.map(([x, y, w, h]) => [px + (face > 0 ? x : -(x + w)) * FP, py + y * FP, w * FP, h * FP]);
 }
 
 const sobrepoe = (a, c) => a[0] < c[0] + c[2] && c[0] < a[0] + a[2] && a[1] < c[1] + c[3] && c[1] < a[1] + a[3];
@@ -143,7 +156,11 @@ const consumir = (s, b, slot) => { s[b + slot] = -1000; };
 function mudar(s, b, st) { s[b + F.ST] = st; s[b + F.STF] = 0; }
 
 function iniciarGolpe(s, b, id, ev, p) {
-  s[b + F.MOVE] = id; s[b + F.HIT] = 0;
+  s[b + F.MOVE] = id; s[b + F.HIT] = 0; s[b + F.MHIT] = 0;
+  const m = MOVES[id];
+  if (m.custo) s[b + F.METER] = Math.max(0, s[b + F.METER] - m.custo);
+  if (m.invul) s[b + F.INVUL] = m.invul;
+  if (m.super && ev) ev.push({ f: s[G.FRAME], t: 'super', p, m: id });
   if (id !== JKICK) { mudar(s, b, ST.ATTACK); s[b + F.VX] = 0; } else { s[b + F.STF] = 0; s[b + F.AIRATK] = 1; }
   if (ev) ev.push({ f: s[G.FRAME], t: 'golpe', p, m: id });
 }
@@ -151,6 +168,15 @@ function iniciarGolpe(s, b, id, ev, p) {
 // Ground fighter that can act: attacks first, then jump, crouch, walk.
 function agirNoChao(s, b, inp, ev, p, prm) {
   const baixo = (inp & DOWN) !== 0;
+  if (apertou(s, b, F.PB_SP)) {
+    consumir(s, b, F.PB_SP);
+    const e = prm.especiais;
+    if (e) {
+      if (e.super && s[b + F.METER] >= METER_MAX && ((inp & HP) || apertou(s, b, F.PB_HP))) { consumir(s, b, F.PB_HP); return iniciarGolpe(s, b, e.super, ev, p); }
+      const id = frente(s, b, inp) && e.esp2 ? e.esp2 : e.esp1;
+      if (id) return iniciarGolpe(s, b, id, ev, p);
+    }
+  }
   if (apertou(s, b, F.PB_HP)) { consumir(s, b, F.PB_HP); return iniciarGolpe(s, b, HEAVY, ev, p); }
   if (apertou(s, b, F.PB_K)) { consumir(s, b, F.PB_K); return iniciarGolpe(s, b, baixo ? SWEEP : KICK, ev, p); }
   if (apertou(s, b, F.PB_LP)) { consumir(s, b, F.PB_LP); return iniciarGolpe(s, b, JAB, ev, p); }
@@ -180,7 +206,9 @@ function atualizarLutador(s, p, inp, ctx, ev) {
   switch (st) {
     case ST.INTRO: case ST.WIN: s[b + F.VX] = 0; return;
     case ST.ATTACK: {
-      const m = MOVES[s[b + F.MOVE]];
+      const m = MOVES[s[b + F.MOVE]], fa = s[b + F.STF];
+      if (m.avanca) s[b + F.VX] = fa >= m.startup && fa < m.startup + m.active ? m.avanca * s[b + F.FACE] : 0;
+      if (m.proj && fa === m.proj.em) lancarProjetil(s, p, s[b + F.MOVE], ev);
       if (s[b + F.STF] >= m.startup + m.active + m.recovery) { s[b + F.MOVE] = 0; mudar(s, b, ST.IDLE); if (luta) agirNoChao(s, b, inp, ev, p, prm); }
       return;
     }
@@ -240,10 +268,13 @@ function atualizarLutador(s, p, inp, ctx, ev) {
 // ---- hits ----
 function golpeAtivo(s, b) {
   const id = s[b + F.MOVE];
-  if (!id || s[b + F.HIT]) return 0;
+  if (!id) return 0;
   const m = MOVES[id];
+  if (m.proj) return 0;                                   // the projectile does the hitting
   const f = id === JKICK ? s[b + F.STF] - s[b + F.SLIDE] : s[b + F.STF];
-  return f >= m.startup && f < m.startup + m.active ? id : 0;
+  if (!(f >= m.startup && f < m.startup + m.active)) return 0;
+  if (s[b + F.HIT] && !(m.multi && f - s[b + F.MHIT] >= m.multi)) return 0;
+  return id;
 }
 
 function podeDefender(s, d, inp, nivel) {
@@ -264,7 +295,7 @@ function resolverGolpes(s, ctx, inps, ev) {
     if (!id) continue;
     const dst = s[d + F.ST];
     if (s[d + F.INVUL] > 0 || dst === ST.KO || (dst === ST.KD && s[d + F.STF] >= KD_FALL)) continue;
-    const hit = caixas(s, p, ctx, 'hit'), hurt = caixas(s, 1 - p, ctx, 'hurt');
+    const hit = MOVES[id].caixa ? caixaGolpe(s, p, MOVES[id].caixa) : caixas(s, p, ctx, 'hit'), hurt = caixas(s, 1 - p, ctx, 'hurt');
     if (!hit || !hurt) continue;
     let toca = false;
     for (const h of hit) for (const u of hurt) if (sobrepoe(h, u)) toca = true;
@@ -275,37 +306,94 @@ function resolverGolpes(s, ctx, inps, ev) {
     const r = res[p];
     if (!r) continue;
     const a = fb(p), d = fb(1 - p), m = MOVES[r.id];
-    s[a + F.HIT] = 1;
+    s[a + F.HIT] = 1; s[a + F.MHIT] = s[a + F.STF];
     const dir = s[d + F.X] > s[a + F.X] ? 1 : s[d + F.X] < s[a + F.X] ? -1 : s[a + F.FACE];
-    stop = Math.max(stop, m.hitstop);
-    const y = -s[d + F.Y] - 260 * FP;
-    if (r.bloqueio) {
-      mudar(s, d, r.bloqueio); s[d + F.STUN] = m.blockstun; s[d + F.VX] = 0;
-      s[d + F.SLIDE] = m.push * dir;
-      ganhar(s, a, (m.dmg / 4) | 0); ganhar(s, d, (m.dmg / 8) | 0);
-      if (ev) ev.push({ f: s[G.FRAME], t: 'bloqueio', p: 1 - p, m: r.id, x: s[d + F.X], y });
-      continue;
-    }
-    const combo = s[d + F.COMBO];
-    const escala = 100 - 10 * Math.min(combo, 5);
-    const dano = ((m.dmg * escala) / 100) | 0;
-    s[d + F.HP] = Math.max(0, s[d + F.HP] - dano);
-    s[d + F.COMBO] = combo + 1;
-    s[d + F.MOVE] = 0;
-    ganhar(s, a, (m.dmg / 2) | 0); ganhar(s, d, (m.dmg / 4) | 0);
-    const noAr = s[d + F.Y] > 0;
-    if (s[d + F.HP] === 0) {
-      mudar(s, d, ST.KO); s[d + F.VX] = 0; s[d + F.SLIDE] = 1400 * dir; s[d + F.VY] = noAr ? 0 : 1600;
-    } else if (m.derruba || noAr) {
-      mudar(s, d, ST.KD); s[d + F.VX] = 0; s[d + F.SLIDE] = 900 * dir; if (!noAr) s[d + F.VY] = 0;
-    } else {
-      const baixo = m.nivel === 'baixo' || s[d + F.ST] === ST.CROUCH;
-      mudar(s, d, baixo ? ST.HIT_LO : ST.HIT_HI); s[d + F.STUN] = m.hitstun; s[d + F.VX] = 0;
-      s[d + F.SLIDE] = m.push * dir;
-    }
-    if (ev) ev.push({ f: s[G.FRAME], t: 'acerto', p: 1 - p, m: r.id, dano, x: s[d + F.X], y, ko: s[d + F.HP] === 0 });
+    stop = Math.max(stop, aplicarGolpe(s, p, m, r.id, r.bloqueio, dir, ev));
   }
   if (stop) s[G.HITSTOP] = stop;
+}
+
+// One hit (a move or a projectile) of player pa on the other one. Returns the hitstop it causes.
+function aplicarGolpe(s, pa, m, id, bloqueio, dir, ev) {
+  const a = fb(pa), d = fb(1 - pa);
+  const y = -s[d + F.Y] - 260 * FP;
+  if (bloqueio) {
+    mudar(s, d, bloqueio); s[d + F.STUN] = m.blockstun; s[d + F.VX] = 0;
+    s[d + F.SLIDE] = m.push * dir;
+    ganhar(s, a, (m.dmg / 4) | 0); ganhar(s, d, (m.dmg / 8) | 0);
+    if (ev) ev.push({ f: s[G.FRAME], t: 'bloqueio', p: 1 - pa, m: id, x: s[d + F.X], y });
+    return m.hitstop;
+  }
+  const combo = s[d + F.COMBO];
+  const escala = 100 - 10 * Math.min(combo, 5);
+  const dano = ((m.dmg * escala) / 100) | 0;
+  s[d + F.HP] = Math.max(0, s[d + F.HP] - dano);
+  s[d + F.COMBO] = combo + 1;
+  s[d + F.MOVE] = 0;
+  ganhar(s, a, (m.dmg / 2) | 0); ganhar(s, d, (m.dmg / 4) | 0);
+  const noAr = s[d + F.Y] > 0;
+  if (s[d + F.HP] === 0) {
+    mudar(s, d, ST.KO); s[d + F.VX] = 0; s[d + F.SLIDE] = 1400 * dir; s[d + F.VY] = noAr ? 0 : 1600;
+  } else if (m.derruba || noAr) {
+    mudar(s, d, ST.KD); s[d + F.VX] = 0; s[d + F.SLIDE] = 900 * dir; if (!noAr) s[d + F.VY] = 0;
+  } else {
+    const baixo = m.nivel === 'baixo' || s[d + F.ST] === ST.CROUCH;
+    mudar(s, d, baixo ? ST.HIT_LO : ST.HIT_HI); s[d + F.STUN] = m.hitstun; s[d + F.VX] = 0;
+    s[d + F.SLIDE] = m.push * dir;
+  }
+  if (ev) ev.push({ f: s[G.FRAME], t: 'acerto', p: 1 - pa, m: id, dano, x: s[d + F.X], y, ko: s[d + F.HP] === 0 });
+  return m.hitstop;
+}
+
+// ---- projectiles ----
+function lancarProjetil(s, p, id, ev) {
+  const pr = MOVES[id].proj, b = fb(p);
+  for (let i = 0; i < PJ_N; i++) {
+    const q = pj(i);
+    if (s[q + PJ.ON]) continue;
+    s[q + PJ.ON] = 1; s[q + PJ.DONO] = p; s[q + PJ.MOVE] = id;
+    s[q + PJ.X] = s[b + F.X] + s[b + F.FACE] * 120 * FP; s[q + PJ.Y] = pr.y * FP;
+    s[q + PJ.VX] = pr.vx * s[b + F.FACE]; s[q + PJ.VIDA] = pr.vida; s[q + PJ.T] = 0;
+    if (ev) ev.push({ f: s[G.FRAME], t: 'projetil', p, m: id });
+    return;
+  }
+}
+function caixaProjetil(s, q) {
+  const pr = MOVES[s[q + PJ.MOVE]].proj;
+  return [s[q + PJ.X] - ((pr.w * FP) >> 1), -(s[q + PJ.Y] + pr.h * FP), pr.w * FP, pr.h * FP];
+}
+// moves, ages, clashes (two projectiles cancel) and hits; slots in order, decisions from one snapshot
+function projeteis(s, ctx, inps, ativo, ev) {
+  for (let i = 0; i < PJ_N; i++) {
+    const q = pj(i);
+    if (!s[q + PJ.ON]) continue;
+    s[q + PJ.X] = (s[q + PJ.X] + s[q + PJ.VX]) | 0; s[q + PJ.VIDA]--; s[q + PJ.T]++;
+    if (s[q + PJ.VIDA] <= 0 || s[q + PJ.X] < 0 || s[q + PJ.X] > STAGE_W * FP) s[q + PJ.ON] = 0;
+  }
+  for (let i = 0; i < PJ_N; i++) for (let j = i + 1; j < PJ_N; j++) {
+    const a = pj(i), c = pj(j);
+    if (s[a + PJ.ON] && s[c + PJ.ON] && s[a + PJ.DONO] !== s[c + PJ.DONO] && sobrepoe(caixaProjetil(s, a), caixaProjetil(s, c))) {
+      s[a + PJ.ON] = 0; s[c + PJ.ON] = 0;
+      if (ev) ev.push({ f: s[G.FRAME], t: 'choque', x: (s[a + PJ.X] + s[c + PJ.X]) >> 1, y: -s[a + PJ.Y] - 60 * FP });
+    }
+  }
+  if (!ativo) return;
+  let stop = 0;
+  for (let i = 0; i < PJ_N; i++) {
+    const q = pj(i);
+    if (!s[q + PJ.ON]) continue;
+    const dono = s[q + PJ.DONO], d = fb(1 - dono), dst = s[d + F.ST];
+    if (s[d + F.INVUL] > 0 || dst === ST.KO || (dst === ST.KD && s[d + F.STF] >= KD_FALL)) continue;
+    const hurt = caixas(s, 1 - dono, ctx, 'hurt');
+    if (!hurt) continue;
+    const box = caixaProjetil(s, q);
+    if (!hurt.some((u) => sobrepoe(box, u))) continue;
+    const id = s[q + PJ.MOVE], pr = MOVES[id].proj;
+    s[q + PJ.ON] = 0;
+    const dir = s[q + PJ.VX] > 0 ? 1 : -1;
+    stop = Math.max(stop, aplicarGolpe(s, dono, pr, id, podeDefender(s, d, inps[1 - dono], pr.nivel), dir, ev));
+  }
+  if (stop) s[G.HITSTOP] = Math.max(s[G.HITSTOP], stop);
 }
 
 function ganhar(s, b, n) { s[b + F.METER] = Math.min(METER_MAX, s[b + F.METER] + n); }
@@ -428,6 +516,7 @@ export function step(s, in0, in1, ctx, ev) {
   atualizarLutador(s, 1, ativo ? inps[1] : 0, ctx, ev);
   mover(s, ctx);
   if (ativo) resolverGolpes(s, ctx, inps, ev);
+  projeteis(s, ctx, inps, ativo, ev);
   fluxo(s, ctx, ev);
 }
 

@@ -27,6 +27,19 @@ app.whenReady().then(async () => {
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const key = (code, type) => win.webContents.sendInputEvent({ type, keyCode: code });
   await wait(2500);                                   // intro
+  // --cena laco|onda|super: fires one of João's specials and photographs it in the air
+  const cena = process.argv.includes('--cena') ? process.argv[process.argv.indexOf('--cena') + 1] : null;
+  if (cena) {
+    if (cena === 'super') await win.webContents.executeJavaScript('window.__luta.estado()[16 + 6] = 1000');
+    const teclas = { laco: ['I'], onda: ['D', 'I'], super: ['I', 'U'] }[cena];
+    for (const k of teclas) key(k, 'keyDown');
+    await wait(80);
+    for (const k of teclas) key(k, 'keyUp');
+    await wait({ laco: 330, onda: 650, super: 650 }[cena]);
+    const url = await win.webContents.executeJavaScript('window.__luta.desenhar(), document.getElementById("tela").toDataURL("image/png")');
+    fs.writeFileSync(foto, Buffer.from(url.split(',')[1], 'base64'));
+    app.exit(0); return;
+  }
   if (editor) {
     key('F2', 'keyDown'); key('F2', 'keyUp'); await wait(100);
     key(']', 'keyDown'); key(']', 'keyUp'); key('4', 'keyDown'); key('4', 'keyUp'); await wait(300);

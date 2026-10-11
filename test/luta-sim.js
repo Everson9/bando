@@ -124,6 +124,53 @@ function segurar(s, n, a, b) { const ev = []; for (let i = 0; i < n; i++) step(s
   ok(s[fb(0) + F.Y] === 0 && s[fb(0) + F.ST] !== ST.JUMP, 'e volta ao chão');
 }
 
+// 3b. specials (João = player 0, Chico = player 1)
+{
+  const SPb = 128;
+  let s = luta(380);
+  let ev = segurar(s, 1, SPb, 0).concat(segurar(s, 40, 0, 0));
+  ok(ev.some((e) => e.t === 'acerto' && e.m === 6) && s[fb(1) + F.ST] === ST.KD, 'laço do João pega de longe (380 px) e derruba');
+
+  s = luta(450);
+  ev = segurar(s, 1, SPb | RIGHT, 0).concat(segurar(s, 80, 0, RIGHT));
+  ok(ev.some((e) => e.t === 'projetil' && e.m === 7) && ev.some((e) => e.t === 'acerto' && e.m === 7), 'pisada do piseiro: a onda viaja e passa pela defesa em pé');
+
+  s = luta(700);
+  ev = segurar(s, 1, SPb | RIGHT, 0).concat(segurar(s, 80, 0, RIGHT | DOWN));
+  ok(ev.some((e) => e.t === 'bloqueio' && e.m === 7), 'defesa agachada segura a onda pelo chão');
+
+  s = luta(700);
+  ev = segurar(s, 1, 0, SPb).concat(segurar(s, 80, 0, 0));
+  ok(ev.some((e) => e.t === 'acerto' && e.m === 9), 'alfaia do Chico: a onda sonora acerta de longe');
+
+  {
+    // two waves at the same height (Chico x Chico) cancel; João's ground wave and the high alfaia pass each other
+    const ctx2 = { dados: [chico, chico], params: [personagem('chico-science'), personagem('chico-science')] };
+    const s2 = novoEstado(ctx2, 1);
+    for (let i = 0; i < 100; i++) step(s2, 0, 0, ctx2);
+    const ev2 = [];
+    step(s2, SPb, SPb, ctx2, ev2);
+    for (let i = 0; i < 80; i++) step(s2, 0, 0, ctx2, ev2);
+    ok(ev2.some((e) => e.t === 'choque') && !ev2.some((e) => e.t === 'acerto'), 'duas alfaias se encontram e se anulam');
+  }
+
+  s = luta(500);
+  ev = segurar(s, 1, SPb | HP, 0).concat(segurar(s, 30, 0, 0));
+  ok(!ev.some((e) => e.t === 'super') && ev.some((e) => e.t === 'golpe' && e.m === 6), 'sem barra cheia, Especial + soco forte é o especial normal');
+
+  s = luta(500);
+  s[fb(0) + F.METER] = 1000;
+  const hp = s[fb(1) + F.HP];
+  ev = segurar(s, 1, SPb | HP, 0).concat(segurar(s, 120, 0, 0));
+  const hits = ev.filter((e) => e.t === 'acerto' && e.m === 8).length;
+  ok(ev.some((e) => e.t === 'super') && s[fb(0) + F.METER] < 1000 && hits >= 2, `super vaquejada: gasta a barra e acerta ${hits} vezes (${hp - s[fb(1) + F.HP]} de dano)`);
+
+  s = luta(300);
+  s[fb(1) + F.METER] = 1000;
+  ev = segurar(s, 1, 0, SPb | HP).concat(segurar(s, 120, 0, 0));
+  ok(ev.some((e) => e.t === 'super' && e.p === 1) && ev.filter((e) => e.t === 'acerto' && e.m === 11).length >= 2, 'super manguebeat do Chico acerta várias vezes');
+}
+
 // 4. SIM_VER must follow the sim files (both apps and the server compare it)
 {
   const { spawnSync } = await import('node:child_process');

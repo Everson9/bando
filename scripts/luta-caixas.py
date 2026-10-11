@@ -80,7 +80,9 @@ def hitbox(m, prof):
 def build(slug):
     prof = front_profile(slug)
     frames = {}
-    for acao in COMMON:
+    # common actions + the special folders (hurtboxes only: specials get their hitbox from golpes.js)
+    especiais = sorted(d.name for d in (FRAMES / slug).iterdir() if d.is_dir() and d.name not in COMMON and d.name not in ('folhas', 'logs'))
+    for acao in COMMON + especiais:
         lst = []
         for n in range(1, 7):
             m = mask(slug, acao, n)

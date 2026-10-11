@@ -97,7 +97,7 @@ function textoAjuda() {
   const m = MODOS[modo][0];
   const ctrl = m === '2p'
     ? '<b>P1</b> WASD, C soco, F soco forte, V chute · <b>P2</b> setas, Num1 soco, Num4 forte, Num2 chute'
-    : '<b>Mover</b> WASD/setas · <b>J</b> soco · <b>U</b> soco forte · <b>K</b> chute · <b>baixo+K</b> rasteira · segurar para trás defende';
+    : '<b>Mover</b> WASD/setas · <b>J</b> soco · <b>U</b> soco forte · <b>K</b> chute · <b>baixo+K</b> rasteira · <b>I</b> especial · <b>frente+I</b> especial 2 · <b>I+U</b> com a barra cheia = SUPER · segurar para trás defende';
   ajuda.innerHTML = `${MODOS[modo][1]} · ${ctrl}<br><b>Tab</b> troca o modo · <b>R</b> recomeça · <b>M</b> música · <b>1</b>/<b>2</b> trocam o lutador do P1/P2 · <b>F1</b> caixas de acerto · <b>F2</b> editor de caixas · controle USB funciona`;
 }
 textoAjuda();
