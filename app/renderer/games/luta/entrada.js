@@ -31,18 +31,29 @@ export class Entrada {
     for (const code of this.down) if (mapa[code]) b |= mapa[code];
     return limpar(b);
   }
-  controle(i) {
+  // mapa (optional): { buttonIndex: bit } from the settings; without it, the standard layout
+  controle(i, mapa = null) {
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
     const g = pads && pads[i];
     if (!g) return 0;
     let b = 0;
     const btn = (n) => g.buttons[n] && g.buttons[n].pressed;
-    for (const [n, bit] of PAD) if (btn(n)) b |= bit;
+    if (mapa) { for (const [n, bit] of Object.entries(mapa)) if (btn(+n)) b |= bit; }
+    else for (const [n, bit] of PAD) if (btn(n)) b |= bit;
     if (btn(12) || g.axes[1] < -0.5) b |= UP;
     if (btn(13) || g.axes[1] > 0.5) b |= DOWN;
     if (btn(14) || g.axes[0] < -0.5) b |= LEFT;
     if (btn(15) || g.axes[0] > 0.5) b |= RIGHT;
     return limpar(b);
+  }
+  // index of a button just pressed on pad i (for remapping and the pause button); null when none
+  botaoApertado(i = 0) {
+    const g = (navigator.getGamepads ? navigator.getGamepads() : [])[i];
+    if (!g) return null;
+    const ag = g.buttons.map((x) => !!x?.pressed), antes = this.padAntes || [];
+    this.padAntes = ag;
+    for (let n = 0; n < ag.length; n++) if (ag[n] && !antes[n]) return n;
+    return null;
   }
   fechar() {
     this.alvo.removeEventListener('keydown', this.on);

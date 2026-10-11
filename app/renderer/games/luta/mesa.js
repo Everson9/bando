@@ -11,7 +11,7 @@ import { AssetsLuta } from './assets.js';
 import { criarSons } from './sons.js';
 import { LUTADORES, SLUGS, MAPAS, TODOS } from './elenco.js';
 import { CPU } from './ia.js';
-import { carregarConfig, salvarConfig, mapaTeclas, nomeTecla, ACOES, PADRAO_CONFIG } from './config.js';
+import { carregarConfig, salvarConfig, mapaTeclas, nomeTecla, ACOES, PADRAO_CONFIG, mapaPad, nomeBotao, BOTOES_PAD } from './config.js';
 import { personagem } from './sim.js';
 import { SIM_VER } from './versao.js';
 
@@ -74,6 +74,12 @@ export class LutaView {
     this.cfg = carregarConfig();
     try { this.bot = localStorage.getItem('bando.lutaBot') === 'true'; } catch { this.bot = false; }
     this.mapa = mapaTeclas(this.cfg);
+    this.mapaPadAtual = mapaPad(this.cfg);
+    const nomePad = (id) => (/xbox|xinput/i.test(id) ? 'Xbox' : /dualshock|dualsense|playstation|054c/i.test(id) ? 'PlayStation' : 'controle');
+    this.onPadOn = (e) => this.avisar(`Controle conectado (${nomePad(e.gamepad.id)}) · Start pausa · botões nas Configurações`, 5000);
+    this.onPadOff = () => this.avisar('Controle desconectado', 3000);
+    window.addEventListener('gamepadconnected', this.onPadOn);
+    window.addEventListener('gamepaddisconnected', this.onPadOff);
     this.niveis = () => this.cfg;
     this.sons = null;
     this.tb = null; this.me = null;
@@ -97,6 +103,8 @@ export class LutaView {
     this.treino = null;
     clearInterval(this.iv);
     window.removeEventListener('keydown', this.onKey);
+    window.removeEventListener('gamepadconnected', this.onPadOn);
+    window.removeEventListener('gamepaddisconnected', this.onPadOff);
     this.entrada.fechar();
     this.sons?.pararMusica();
     this.host.classList.remove('luta-host');
@@ -239,7 +247,7 @@ export class LutaView {
       this.acc -= PASSO;
       // preview/test bot (localStorage bando.lutaBot): the CPU plays this seat instead of the keyboard
       if (this.bot && !this.cpuBot) this.cpuBot = new CPU(this.sess.eu, 'medio', this.sess.ctx, 13);
-      const inp = this.bot ? this.cpuBot.entrada(this.sess.s) : this.entrada.teclado(this.mapa) | this.entrada.controle(0);
+      const inp = this.bot ? this.cpuBot.entrada(this.sess.s) : this.pausa || this.configAberta ? 0 : this.entrada.teclado(this.mapa) | this.entrada.controle(0, this.mapaPadAtual);
       this.sess.tick(inp);
       const s = this.sess.s;
       if (s[G.PHASE] === PH.END && !this.fimEnviado) {
@@ -254,7 +262,12 @@ export class LutaView {
   loop() {
     if (!this.vivo) return;
     if (!this.host.isConnected) return this.destroy();
-    this.entrada.ativo = !!this.sess || !!this.treino;
+    this.entrada.ativo = (!!this.sess || !!this.treino) && !this.pausa && !this.configAberta;
+    const botao = this.entrada.botaoApertado(0);
+    if (botao != null) {
+      if (this.configAberta && this.esperandoBotao) { this.cfg.pad[this.esperandoBotao] = botao; this.esperandoBotao = null; this.aplicarConfig(); }
+      else if (botao === 9 && this.emLuta()) { this.pausa = !this.pausa; this.desenharCamada(); }
+    }
     if (this.treino?.tela) { this.treino.tela.desenhar(this.treino.s); requestAnimationFrame(() => this.loop()); return; }
     if (this.esp && this.tela) {
       // once the fight is over no more inputs come to push the spectator's safety margin: drop it
@@ -285,25 +298,41 @@ export class LutaView {
     tela.vidaMax = ctx.params.map((x) => x.vida);
     const sons = criarSons(this.assets, slugs, this.o.volume, this.niveis);
     this.treino = { slugs, ctx, s: novoEstado(ctx, 1), cpu: new CPU(1, 'medio', ctx, 5), tela, sons, acc: 0, ultimo: performance.now() };
-    this.avisar('Treino · J soco · U forte · K chute · I especial · I+U super · 1/2 trocam · Esc sai', 6000);
+    this.avisar('Treino · J soco · U forte · K chute · I especial · I+U super · 2x frente/trás = dash · 1/2 trocam · Esc pausa', 7000);
   }
   pararTreino() { this.treino?.sons?.pararMusica(); this.treino = null; this.aviso.hidden = true; this.desenharCamada(); }
   avancarTreino() {
     const t = this.treino;
     if (!t?.s) return;
+    if (this.pausa || this.configAberta) { t.ultimo = performance.now(); t.acc = 0; return; }
     const agora = performance.now();
     t.acc += Math.min(250, agora - t.ultimo); t.ultimo = agora;
     while (t.acc >= PASSO) {
       t.acc -= PASSO;
       const ev = [];
-      step(t.s, this.entrada.teclado(this.mapa) | this.entrada.controle(0), t.cpu.entrada(t.s), t.ctx, ev);
+      step(t.s, this.entrada.teclado(this.mapa) | this.entrada.controle(0, this.mapaPadAtual), t.cpu.entrada(t.s), t.ctx, ev);
       if (ev.length) t.tela.eventos(ev, t.sons.evento);
       if (t.s[G.PHASE] === PH.END && t.s[G.PHASEF] === 0 && !t.fim) { t.fim = true; this.treinoT = setTimeout(() => { if (this.vivo && this.treino === t) this.comecarTreino(t.slugs); }, 4000); }
     }
   }
 
+  emLuta() { return !!this.treino?.s || ((!!this.sess || !!this.esp) && this.tb?.luta?.etapa === 'luta'); }
+  abrirConfig() { this.configAberta = true; this.o.onFocar?.(); this.desenharCamada(); }
+  telaPausa() {
+    const online = !this.treino;
+    const sair = this.treino ? 'Sair do treino' : this.assento() >= 0 ? 'Desistir da luta' : 'Parar de assistir';
+    return `<div class="luta-tela" style="background:rgba(8,6,12,0.82)"><div class="luta-tit">Pausa</div>
+      ${online ? '<div class="luta-sub">A luta continua rolando pro outro lado: no online ninguém congela a partida</div>' : ''}
+      <div class="luta-grade" style="flex-direction:column;align-items:center">
+        <button class="luta-card ok" style="width:260px;padding:10px" data-pausa-continuar><b>Continuar</b></button>
+        <button class="luta-card" style="width:260px;padding:10px" data-config><b>Configurações</b></button>
+        ${online ? '<button class="luta-card" style="width:260px;padding:10px" data-pausa-min><b>Minimizar</b></button>' : ''}
+        <button class="luta-card" style="width:260px;padding:10px;border-color:var(--danger,#FF5C61)" data-pausa-sair><b>${sair}</b></button></div>
+      <div class="luta-sub">Esc ou Start do controle volta</div></div>`;
+  }
+
   // ---- settings (this PC only) ----
-  aplicarConfig() { salvarConfig(this.cfg); this.mapa = mapaTeclas(this.cfg); this.sons?.ajustarVolume(); this.treino?.sons?.ajustarVolume(); this.desenharCamada(); }
+  aplicarConfig() { salvarConfig(this.cfg); this.mapa = mapaTeclas(this.cfg); this.mapaPadAtual = mapaPad(this.cfg); this.sons?.ajustarVolume(); this.treino?.sons?.ajustarVolume(); this.desenharCamada(); }
   telaConfig() {
     const slider = (k, rot, ic) => `<label style="display:flex;align-items:center;gap:10px;font-size:16px"><img src="${this.assets.url(`ui/hud-icones/hud-icones_0${ic}.webp`)}" alt="" style="width:34px;height:34px">${rot}
       <input type="range" min="0" max="1" step="0.05" value="${this.cfg[k]}" data-vol="${k}" style="width:180px;accent-color:var(--accent,#C8F25A)"></label>`;
@@ -317,12 +346,16 @@ export class LutaView {
       <div style="display:flex;flex-direction:column;gap:8px">${slider('musica', 'Música', 2)}${slider('efeitos', 'Efeitos', 3)}${slider('vozes', 'Vozes', 1)}</div>
       <div class="luta-sub">Teclas (clique e aperte a nova; as setas também movem sempre)</div>
       <div class="luta-grade">${teclas}</div>
+      <div class="luta-sub">Controle (clique e aperte o botão no controle; o direcional e o analógico movem; Start pausa)</div>
+      <div class="luta-grade">${BOTOES_PAD.map((k) => `<button class="luta-card" style="width:auto;padding:6px 12px" data-pad="${k}"><b>${ACOES.find(([a]) => a === k)[1]}: ${this.esperandoBotao === k ? 'aperte no controle…' : esc(nomeBotao(this.cfg.pad[k]))}</b></button>`).join('')}</div>
       ${conflitos.length ? `<div class="luta-sub" style="color:var(--danger,#FF5C61)">${esc(conflitos.join(' · '))}: troque uma das duas</div>` : ''}
       <div class="luta-grade"><button class="luta-card" style="width:auto;padding:6px 14px" data-config-padrao><b>Voltar ao padrão</b></button><button class="luta-card ok" style="width:auto;padding:6px 14px" data-config-fechar><b>Pronto</b></button></div></div>`;
   }
 
   // ---- screens over the canvas (pick, vote, loading, idle) ----
   desenharCamada() {
+    // training, settings and pause take the whole tile: the app's lobby card steps aside meanwhile
+    this.host.classList.toggle('luta-ocupada', !!(this.treino || this.configAberta || this.pausa));
     const tb = this.tb;
     if (!tb) return;
     const L = tb.luta, et = tb.phase === 'playing' ? L?.etapa : null, eu = this.assento();
@@ -333,7 +366,7 @@ export class LutaView {
       html = `<div class="luta-tela" style="${fundo('telas/titulo.webp')}"><img class="luta-logo" src="${this.assets.url('ui/texto-logo.webp')}" alt="Pancadaria do Bando">
         ${r ? `<div class="luta-tit">${r.draw ? 'Empate' : r.winners.length ? `${esc(this.o.nameOf(r.winners[0]))} venceu` : 'Sem resultado'}</div><div class="luta-sub">${esc(r.how)}${r.ranked ? '' : ' · não contou no ranking'}${tb.seats.length === 2 ? ' · a próxima começa sozinha' : ''}</div>`
           : `<div class="luta-sub">${tb.seats.length < 2 ? 'Esperando o segundo lutador sentar' : 'Mesa cheia: quem abriu começa'}${tb.aviso ? ` · ${esc(tb.aviso)}` : ''}</div>`}
-        <div class="luta-grade"><button class="luta-card" style="width:auto;padding:8px 16px" data-treinar><b>Treinar contra o computador</b></button><button class="luta-card" style="width:auto;padding:8px 16px" data-config><b>Configurações</b></button></div></div>`;
+        </div>`;
     } else if (et === 'boneco') {
       const marcas = (slug) => tb.seats.map((s, i) => { const e = L.escolha[s.userId]; return e?.boneco === slug ? `<span class="marca p${i + 1}">${i + 1}P${e.ok ? ' ✓' : ''}</span>` : ''; }).join('');
       const meu = eu >= 0 ? L.escolha[this.me] : null;
@@ -361,13 +394,19 @@ export class LutaView {
         <div class="luta-barra"><i style="width:${Math.round((this.progresso || 0) * 100)}%"></i></div></div>`;
     } else if (et === 'apurando') html = '';
     if (this.treino) html = '';
+    if (this.pausa && !this.configAberta) html = this.telaPausa();
     if (this.configAberta) html = this.telaConfig();
     if (this.camada.dataset.sig !== html) { this.camada.innerHTML = html; this.camada.dataset.sig = html; }
     this.camada.onclick = (e) => {
       if (e.target.closest('[data-treinar]')) return this.comecarTreino();
       if (e.target.closest('[data-config]')) { this.configAberta = true; return this.desenharCamada(); }
-      if (e.target.closest('[data-config-fechar]')) { this.configAberta = false; this.esperandoTecla = null; return this.desenharCamada(); }
-      if (e.target.closest('[data-config-padrao]')) { this.cfg = { ...PADRAO_CONFIG, teclas: { ...PADRAO_CONFIG.teclas } }; this.aplicarConfig(); return; }
+      if (e.target.closest('[data-config-fechar]')) { this.configAberta = false; this.esperandoTecla = null; this.esperandoBotao = null; return this.desenharCamada(); }
+      const pb = e.target.closest('[data-pad]');
+      if (pb) { this.esperandoBotao = pb.dataset.pad; this.entrada.padAntes = null; return this.desenharCamada(); }
+      if (e.target.closest('[data-pausa-continuar]')) { this.pausa = false; return this.desenharCamada(); }
+      if (e.target.closest('[data-pausa-min]')) { this.pausa = false; this.desenharCamada(); return this.o.onMinimizar?.(); }
+      if (e.target.closest('[data-pausa-sair]')) { this.pausa = false; this.desenharCamada(); if (this.treino) return this.pararTreino(); return this.assento() >= 0 ? this.o.onSair?.() : this.o.onMinimizar?.(); }
+      if (e.target.closest('[data-config-padrao]')) { this.cfg = { ...PADRAO_CONFIG, teclas: { ...PADRAO_CONFIG.teclas }, pad: { ...PADRAO_CONFIG.pad } }; this.aplicarConfig(); return; }
       const tk = e.target.closest('[data-tecla]');
       if (tk) { this.esperandoTecla = tk.dataset.tecla; return this.desenharCamada(); }
       const b = e.target.closest('[data-boneco]'), m = e.target.closest('[data-mapa]');
@@ -377,6 +416,12 @@ export class LutaView {
   }
 
   tecla(e) {
+    if (e.code === 'Escape' && !this.esperandoTecla) {
+      const t = e.target;
+      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || ''))) return;
+      if (this.configAberta) { e.preventDefault(); this.configAberta = false; this.esperandoBotao = null; return this.desenharCamada(); }
+      if (this.emLuta()) { e.preventDefault(); this.pausa = !this.pausa; return this.desenharCamada(); }
+    }
     if (this.configAberta && this.esperandoTecla) {
       e.preventDefault();
       if (e.code !== 'Escape') this.cfg.teclas[this.esperandoTecla] = e.code;
@@ -386,7 +431,6 @@ export class LutaView {
     if (this.treino) {
       const t = e.target;
       if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || ''))) return;
-      if (e.code === 'Escape') { e.preventDefault(); return this.pararTreino(); }
       if (e.code === 'Digit1' || e.code === 'Digit2') {
         const todos = Object.keys(TODOS), i = e.code === 'Digit1' ? 0 : 1, par = [...this.treino.slugs];
         par[i] = todos[(todos.indexOf(par[i]) + 1) % todos.length];

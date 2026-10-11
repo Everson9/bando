@@ -2711,7 +2711,7 @@ function stageTiles() {
   const wcur = watch.state?.current;
   if (wcur) tiles.push(watch.leftKey === wcur.key ? { key: 'watch-off', kind: 'watch-off' } : { key: 'watch', kind: 'watch' });
   // The room's game table (joguinhos.md); "Esconder" leaves a small card to come back (until the next match).
-  if (game.table) tiles.push(game.hidden && game.hidden === game.table.matchId ? { key: 'game-off', kind: 'game-off' } : { key: 'game', kind: 'game' });
+  if (game.table) tiles.push(game.minimizado ? { key: 'game-off', kind: 'game-off' } : { key: 'game', kind: 'game' });
   for (const p of list) {
     const isMe = p.socketId === net.id;
     const u = isMe ? S.me : user(p.userId);
@@ -3077,6 +3077,7 @@ function renderStage() {
         const cur = el._tile;
         const act = e.target.closest('[data-act]')?.dataset.act;
         if (act) return tileAction(act, cur, e);
+        if (e.target.closest('.game-frame')) { if (S.focusKey !== cur.key) { S.focusKey = cur.key; renderStage(); } return; }
         S.focusKey = S.focusKey === cur.key ? null : cur.key;
         renderStage();
       };
@@ -3112,7 +3113,7 @@ function renderStage() {
       el.className = `tile watch-tile-wrap ${el.classList.contains('enter') ? 'enter' : ''}`;
       $('.tag', el).hidden = true;
       const tb = game.table;
-      const html = `<div class="watch-card">${icon('game')}<b>${GAME_NAMES[tb.game]} rolando</b><button class="btn primary" data-act="gshow">Ver o jogo</button></div>`;
+      const html = `<div class="watch-card">${icon('game')}<b>Mesa de ${GAME_NAMES[tb.game]}</b><small class="muted">${tb.phase === 'playing' ? 'partida rolando' : `${tb.seats.length} sentado${tb.seats.length === 1 ? '' : 's'}, esperando`}</small><button class="btn primary" data-act="gshow">Abrir</button></div>`;
       if (body.dataset.sig !== html) { body.innerHTML = html; body.dataset.sig = html; body.dataset.kind = 'game-off'; }
       return;
     }
@@ -3510,7 +3511,7 @@ async function loadGame(roomId) {
   game.table = r.table;
   mark('stage');
 }
-function resetGame() { golfDrop(); Object.assign(game, { roomId: null, table: null, sel: null, hidden: null }); if (S.focusKey === 'game') S.focusKey = null; }
+function resetGame() { golfDrop(); Object.assign(game, { roomId: null, table: null, sel: null, hidden: null, minimizado: false }); if (S.focusKey === 'game') S.focusKey = null; }
 // The 3D view (three.js, ~0.7 MB) loads only when a golf table shows up, and goes with it.
 function golfDrop() { game.golf?.destroy(); game.golf = null; game.golfHost = null; }
 net.on('game:update', ({ roomId, table, now }) => {
@@ -3518,7 +3519,7 @@ net.on('game:update', ({ roomId, table, now }) => {
   game.offset = now - Date.now();
   const before = game.table;
   game.table = table;
-  if (!table) { game.sel = null; golfDrop(); if (S.focusKey === 'game') S.focusKey = null; mark('stage'); return; }
+  if (!table) { game.sel = null; game.minimizado = false; golfDrop(); if (S.focusKey === 'game') S.focusKey = null; mark('stage'); return; }
   if (!VIEW_GAMES.has(table.game)) golfDrop();
   else game.golf?.update(table, S.me.id);
   // Sounds only for what just happened, once per app session: joining a call where a table is already
@@ -3529,7 +3530,11 @@ net.on('game:update', ({ roomId, table, now }) => {
   }
   if (table.phase === 'playing' && before && before.phase !== 'playing' && nowS - (table.startedAt || 0) < 8000) sfx('start', gameVolume);
   // A match starting takes the stage; a new turn drops a half-made selection.
-  if (table.phase === 'playing' && before?.phase !== 'playing' && game.hidden !== table.matchId) S.focusKey = 'game';
+  if (table.phase === 'playing' && before?.phase !== 'playing') {
+    if (gameSeatOf(table, S.me.id) >= 0) game.minimizado = false;
+    if (!game.minimizado) S.focusKey = 'game';
+  }
+  if (!before || before.created !== table.created) game.minimizado = false;   // a new table starts open
   if (table.turn !== before?.turn || table.matchId !== before?.matchId) game.sel = null;
   if (!VIEW_GAMES.has(table.game) && table.phase === 'playing') {
     if (before?.phase === 'playing' && table.turn !== before.turn) sfx(table.turn && gameSeatOf(table, S.me.id) === GAME_COLORS.indexOf(table.turn) ? 'myTurn' : 'move', gameVolume);
@@ -3577,6 +3582,72 @@ function canManageGame(t) {
   return !!g && rank(g, S.me.id) >= 1;
 }
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+// ---- Game frame (owner, 11/10): the side panel became a bar on top of the game + a lobby card over it ----
+// Same for every game: name, players (avatar, turn, clock/score), what is going on and the buttons on top; while
+// the table waits (no match running) a card in the middle shows the seats (click an empty one to sit), the
+// queue, who watches and the big "Começar". Minimize / leave really minimize: the table only comes back by
+// itself to whoever is seated when their match starts.
+const LUTA_NOMES = { 'joao-gomes': 'João Gomes', 'chico-science': 'Chico Science', balestrin: 'Balestrin', cariani: 'Cariani', bistecone: 'Bistecone', 'eddie-murphy': 'Eddie Murphy', keanu: 'Keanu', jesus: 'Jesus', 'ryan-gosling': 'Ryan Gosling', 'marina-silva': 'Marina Silva', 'peter-griffin': 'Peter Griffin', 'caneta-azul': 'Caneta Azul', 'jin-woo': 'Sung Jin-Woo', nami: 'Nami' };
+const gameMax = (tb) => (tb.game === 'pool' ? (tb.mode === 'killer' ? 5 : 2) : tb.game === 'golf' ? 4 : 2);
+const gameMin = (tb) => (tb.game === 'golf' ? 1 : 2);
+const gameBtns = (list) => list.map(([a, l, k, x]) => `<button class="btn ${k || ''}" data-act="${a}"${x || ''}>${l}</button>`).join('');
+function gameChip(uid, { turn = false, info = '', away = false, cor = '' } = {}) {
+  return `<div class="gchip ${turn ? 'turn' : ''}"><span class="gav" ${cor}>${avatar(user(uid))}</span><span class="gname">${esc(user(uid).name)}${uid === S.me.id ? ' <small>(você)</small>' : ''}</span>${info}${away ? '<small class="gaway">caiu</small>' : ''}</div>`;
+}
+// Buttons of the top bar while a match runs (the lobby card has its own while the table waits).
+function gameTopBtns(tb, extra = []) {
+  const me = gameSeatOf(tb, S.me.id), inQueue = tb.queue.includes(S.me.id), b = [];
+  if (tb.phase === 'playing') {
+    if (me < 0 && !inQueue) b.push(['gsit', 'Entrar na fila', 'primary']);
+    if (inQueue) b.push(['gstand', 'Sair da fila']);
+    b.push(...extra);
+    if (me >= 0) b.push(['gleave', 'Sair do jogo', 'danger']);
+  }
+  b.push(['ghide', 'Minimizar', 'ghost']);
+  if (canManageGame(tb)) b.push(['gclose', 'Fechar mesa', 'ghost']);
+  return b;
+}
+function gameTop(titulo, chips, status, botoes) {
+  return `<div class="game-top"><div class="gt-name">${titulo}</div><div class="gt-chips">${chips}</div><div class="gt-status">${status || ''}</div><div class="gt-btns">${gameBtns(botoes)}</div></div>`;
+}
+function gameLobby(tb, { titulo, sub = '', topo = '', extras = [] }) {
+  const me = gameSeatOf(tb, S.me.id), inQueue = tb.queue.includes(S.me.id), max = gameMax(tb), res = tb.result;
+  const ready = tb.ready || [];
+  const seats = [];
+  for (let i = 0; i < max; i++) {
+    const st = tb.seats[i];
+    if (st) seats.push(`<div class="glob-seat">${avatar(user(st.userId))}<span class="gname">${esc(user(st.userId).name)}${st.userId === S.me.id ? ' <small>(você)</small>' : ''}</span>${ready.includes(st.userId) ? '<small class="gok">vai jogar</small>' : ''}</div>`);
+    else seats.push(me < 0 ? `<button class="glob-seat vago" data-act="gsit">Lugar vago · <b>Sentar</b></button>` : `<div class="glob-seat vago">Lugar vago</div>`);
+  }
+  const acoes = [];
+  if (res && (tb.game === 'golf' || tb.game === 'pool')) acoes.push(['gready', ready.includes(S.me.id) ? 'Não vou jogar' : 'Jogar de novo', ready.includes(S.me.id) ? '' : 'primary']);
+  if (me < 0 && !inQueue && tb.seats.length >= max) acoes.push(['gsit', 'Entrar na fila', 'primary']);
+  if (inQueue) acoes.push(['gstand', 'Sair da fila']);
+  if (canManageGame(tb) && tb.seats.length >= gameMin(tb)) acoes.push(['gstart', 'Começar', 'primary']);
+  acoes.push(...extras);
+  if (me >= 0) acoes.push(['gleave', 'Sair da mesa']);
+  acoes.push(['ghide', 'Minimizar', 'ghost']);
+  if (canManageGame(tb)) acoes.push(['gclose', 'Fechar mesa', 'ghost']);
+  const resultado = res ? `<div class="glob-result">${res.draw ? 'Empate' : res.winners.length ? `${esc(res.winners.map((w) => user(w).name).join(' e '))} venceu` : 'Sem resultado'} <small>· ${esc(howText(res.how))}${res.ranked ? '' : ' · não contou no ranking'}</small></div>` : '';
+  const espera = !canManageGame(tb) && tb.seats.length >= gameMin(tb) ? `<div class="glob-hint">Esperando ${esc(user(tb.by).name)} começar</div>` : tb.seats.length < gameMin(tb) ? '<div class="glob-hint">Esperando alguém sentar</div>' : '';
+  const inRoom = new Set((S.voice[engine.roomId] || []).map((p) => p.userId));
+  const seated = new Set([...tb.seats.map((x) => x.userId), ...tb.queue]);
+  const watching = [...inRoom].filter((u) => !seated.has(u));
+  return `<div class="glob"><div class="glob-card">${topo}
+    <div class="glob-title">${titulo}</div>${sub ? `<div class="glob-sub">${sub}</div>` : ''}${resultado}
+    <div class="glob-seats">${seats.join('')}</div>
+    ${tb.queue.length ? `<div class="glist">Próximos: ${tb.queue.map((q, i) => `<b>${i + 1}. ${esc(user(q).name)}</b>`).join(' ')}</div>` : ''}
+    ${watching.length ? `<div class="glist">Assistindo: ${watching.map((w) => esc(user(w).name)).join(', ')}</div>` : ''}
+    ${espera}
+    <div class="glob-acts">${gameBtns(acoes)}</div></div></div>`;
+}
+// Writes the top bar and the lobby slot only when they changed (the game area underneath is kept).
+function gameFrameParts(body, top, lobby) {
+  const t = $('.game-top-slot', body), l = $('.glob-slot', body);
+  if (t && t.dataset.sig !== top) { t.innerHTML = top; t.dataset.sig = top; }
+  if (l && l.dataset.sig !== lobby) { l.innerHTML = lobby; l.dataset.sig = lobby; }
+}
+
 function renderGameTile(el, body) {
   const tb = game.table;
   el.className = `tile game-tile ${el.classList.contains('enter') ? 'enter' : ''}`;
@@ -3595,57 +3666,38 @@ function renderGameTile(el, body) {
   const board = tb.game === 'chess'
     ? chessHTML(st, { flip, sel, targets: sel ? chessTargets(st.fen, sel) : [], mine: myTurn ? myColor : null })
     : damasHTML(st, { flip, sel, targets: sel ? Object.keys(damasTargets(st, sel)) : [], mine: myTurn ? myColor : null });
-  const players = [0, 1].map((i) => {
+  const chips = [0, 1].map((i) => {
     const s = tb.seats[i];
-    if (!s) return `<div class="gplayer empty"><span class="gav empty"></span><span class="muted">Lugar vago</span></div>`;
-    const u = user(s.userId), away = tb.away?.[s.userId];
+    if (!s) return '';
     const left = gameClockLeft(tb, i);
-    return `<div class="gplayer ${playing && tb.turn === GAME_COLORS[i] ? 'turn' : ''}"><span class="gav ${GAME_COLORS[i]}" title="${GAME_COLORS[i] === 'w' ? 'Brancas' : 'Pretas'}">${avatar(u)}</span><span class="gname">${esc(u.name)}${s.userId === S.me.id ? ' <small class="muted">(você)</small>' : ''}</span>${away ? '<small class="gaway">caiu, esperando voltar</small>' : ''}${left != null ? `<span class="gclock ${left < 30000 ? 'low' : ''}" data-gclock="${i}">${fmtGameClock(left)}</span>` : ''}</div>`;
+    return gameChip(s.userId, { turn: playing && tb.turn === GAME_COLORS[i], away: !!tb.away?.[s.userId], info: `<span class="gdot ${GAME_COLORS[i]}" title="${GAME_COLORS[i] === 'w' ? 'Brancas' : 'Pretas'}"></span>${left != null ? `<span class="gclock ${left < 30000 ? 'low' : ''}" data-gclock="${i}">${fmtGameClock(left)}</span>` : ''}` });
   }).join('');
-  const res = tb.result;
-  let status;
+  let status = '';
   if (playing) {
     const who = user(tb.seats[GAME_COLORS.indexOf(tb.turn)].userId).name;
     status = myTurn ? `<b class="gturn">Sua vez${tb.state?.check ? ' · xeque!' : ''}</b>` : `Vez de ${esc(who)}${tb.state?.check ? ' · xeque' : ''}`;
-    if (tb.drawOffer) status += `<br>${tb.drawOffer === S.me.id ? 'Você propôs empate' : `${esc(user(tb.drawOffer).name)} propôs empate`}`;
-  } else if (res) status = `<b class="gresult">${res.draw ? 'Empate' : res.winners.length ? `${esc(res.winners.map((w) => user(w).name).join(' e '))} venceu` : 'Sem resultado'}</b> · ${esc(howText(res.how))}${res.ranked ? '' : ' · não conta no ranking'}`;
-  else status = tb.seats.length < 2 ? 'Esperando alguém sentar' : 'Mesa cheia, esperando começar';
-  const inQueue = tb.queue.includes(S.me.id);
-  const btns = [];
-  if (me < 0 && !inQueue) btns.push(!playing && tb.seats.length < 2 ? ['gsit', 'Sentar', 'primary'] : ['gsit', 'Entrar na fila', 'primary']);
-  if (inQueue) btns.push(['gstand', 'Sair da fila']);
-  if (!playing && tb.seats.length === 2 && canManageGame(tb)) btns.push(['gstart', 'Começar', 'primary']);
-  if (me >= 0 && playing) {
-    btns.push(['gdraw', tb.drawOffer && tb.drawOffer !== S.me.id ? 'Aceitar empate' : 'Propor empate']);
-    if (!tb.clock && !myTurn) btns.push(['gwo', 'Ganhar por W.O.']);
+    if (tb.drawOffer) status += ` · ${tb.drawOffer === S.me.id ? 'você propôs empate' : `${esc(user(tb.drawOffer).name)} propôs empate`}`;
   }
-  if (me >= 0) btns.push(['gleave', 'Sair do jogo', playing ? 'danger' : '']);
-  btns.push(['ghide', 'Esconder', 'ghost']);
-  if (canManageGame(tb)) btns.push(['gclose', 'Fechar mesa', 'ghost']);
-  const inRoom = new Set((S.voice[engine.roomId] || []).map((p) => p.userId));
-  const seated = new Set([...tb.seats.map((s) => s.userId), ...tb.queue]);
-  const watching = [...inRoom].filter((u) => !seated.has(u));
-  const html = `<div class="game-box">
-    <div class="game-board-wrap ${playing || tb.lastState ? "" : "idle"}">${board}<div class="game-banner" data-gbanner></div></div>
-    <div class="game-side">
-      <div class="gtitle">${GAME_NAMES[tb.game]} <small class="muted">· ${tb.clock ? tb.clock / 60 + ' min' : 'sem tempo'}</small></div>
-      ${players}
-      <div class="gstatus">${status}</div>
-      <div class="gbtns">${btns.map(([a, l, k]) => `<button class="btn ${k || ''}" data-act="${a}"${a === 'gwo' ? ' data-gwo disabled' : ''}>${l}</button>`).join('')}</div>
-      ${tb.queue.length ? `<div class="glist">Próximos: ${tb.queue.map((q, i) => `<b>${i + 1}. ${esc(user(q).name)}</b>`).join(' ')}</div>` : ''}
-      ${watching.length ? `<div class="glist">Assistindo: ${watching.map((w) => esc(user(w).name)).join(', ')}</div>` : ''}
-    </div></div>`;
+  const extra = me >= 0 && playing ? [['gdraw', tb.drawOffer && tb.drawOffer !== S.me.id ? 'Aceitar empate' : 'Propor empate'], ...(!tb.clock && !myTurn ? [['gwo', 'Ganhar por W.O.', '', ' data-gwo disabled']] : [])] : [];
+  const titulo = `${GAME_NAMES[tb.game]} <small>· ${tb.clock ? tb.clock / 60 + ' min' : 'sem tempo'}</small>`;
+  const top = gameTop(titulo, chips, status, gameTopBtns(tb, extra));
+  const lobby = playing ? '' : gameLobby(tb, { titulo: GAME_NAMES[tb.game], sub: tb.clock ? `${tb.clock / 60} min pra cada um` : 'Sem relógio' });
+  const html = `<div class="game-frame"><div class="game-top-slot">${top}</div><div class="game-area"><div class="game-board-wrap ${playing || tb.lastState ? '' : 'idle'}">${board}<div class="game-banner" data-gbanner></div></div><div class="glob-slot">${lobby}</div></div></div>`;
   if (body.dataset.sig !== html) { body.innerHTML = html; body.dataset.sig = html; body.dataset.kind = 'game'; }
   updateGameClocks();
 }
 const GOLF_COLORS = ['#FFFFFF', '#FFD23F', '#5BC0EB', '#FF7AB6']; // same order as golf-view.js
-// Golf: the 3D course on the left (kept across redraws), scorecard and buttons on the right.
-function renderGolfTile(body, tb) {
-  if (body.dataset.kind !== 'golf') {
-    body.innerHTML = `<div class="game-box golf"><div class="golf-host"><div class="golf-podium" hidden></div></div><div class="game-side"></div></div>`;
-    body.dataset.kind = 'golf'; body.dataset.sig = '';
+// Builds (once) the frame of a game drawn by its own view: top bar, the host the view lives in, the lobby slot.
+function gameViewFrame(body, kind, hostClass) {
+  if (body.dataset.kind !== kind) {
+    body.innerHTML = `<div class="game-frame view"><div class="game-top-slot"></div><div class="game-area"><div class="golf-host ${hostClass}"></div><div class="glob-slot"></div></div></div>`;
+    body.dataset.kind = kind; body.dataset.sig = '';
   }
-  const host = $('.golf-host', body);
+  return $('.golf-host', body);
+}
+// Golf: the 3D course fills the tile; strokes and points per player on top.
+function renderGolfTile(body, tb) {
+  const host = gameViewFrame(body, 'golf', '');
   if (game.golfHost !== host) {
     golfDrop();
     game.golfHost = host;
@@ -3661,48 +3713,28 @@ function renderGolfTile(body, tb) {
     }).catch((e) => toast('O minigolfe não abriu: ' + e.message, true));
   }
   const playing = tb.phase === 'playing', st = playing ? tb.state : tb.lastState;
-  const me = gameSeatOf(tb, S.me.id), inQueue = tb.queue.includes(S.me.id);
   const order = st ? st.order : tb.seats.map((x) => x.userId);
   const points = (b) => (b ? b.strokes.reduce((a, x, i) => a + holePoints(x || 0, !!b.holed?.[i]), 0) : 0);
-  const rows = order.map((uid, i) => {
+  const chips = playing ? order.map((uid, i) => {
     const b = st?.balls[uid];
-    return `<div class="gplayer ${playing && tb.turn === uid ? 'turn' : ''} ${b?.gone ? 'gone' : ''}"><span class="gav" style="--ball:${GOLF_COLORS[i % 4]}" title="Cor da bola">${avatar(user(uid))}</span><span class="gname">${esc(user(uid).name)}${uid === S.me.id ? ' <small class="muted">(você)</small>' : ''}</span>${b ? `<span class="gstrokes" title="Tacadas neste buraco (limite 6)">${b.strokes[st.hole] || 0}/6</span><span class="gclock" title="Pontos">${points(b)} pts</span>` : ''}</div>`;
-  }).join('') + (playing ? '' : tb.seats.length < 4 ? '<div class="gplayer empty"><span class="muted">Lugar vago</span></div>' : '');
-  const hole = st ? (GOLF_COURSES[st.course || 0] || GOLF_COURSES[0]).holes[st.hole] : null;
+    return gameChip(uid, { turn: tb.turn === uid, cor: `style="--ball:${GOLF_COLORS[i % 4]}"`, info: b ? `<span class="gstrokes" title="Tacadas neste buraco (limite 6)">${b.strokes[st.hole] || 0}/6</span><span class="gclock" title="Pontos">${points(b)} pts</span>` : '' });
+  }).join('') : '';
+  const course = GOLF_COURSES[(st ? st.course : tb.course) || 0] || GOLF_COURSES[0];
+  const hole = st ? course.holes[st.hole] : null;
+  const status = playing ? `${tb.turn === S.me.id ? '<b class="gturn">Sua vez: puxa pra trás da bola e solta</b>' : `Vez de ${esc(user(tb.turn).name)}`} · <span data-gshot></span>` : '';
+  const titulo = `Minigolfe <small>· ${esc(course.name)}${st ? ` · buraco ${st.hole + 1}/${st.holes} · par ${hole.par}` : ''}</small>`;
+  // end of the course: the podium goes inside the lobby card
+  let topo = '';
   const res = tb.result;
-  let status;
-  if (playing) {
-    status = tb.turn === S.me.id ? '<b class="gturn">Sua vez: puxa pra trás da bola e solta</b>' : `Vez de ${esc(user(tb.turn).name)}`;
-    status += ` · <span data-gshot></span>`;
-  } else if (res) status = `<b class="gresult">${res.draw ? 'Empate' : res.winners.length ? `${esc(res.winners.map((w) => user(w).name).join(' e '))} venceu` : 'Sem resultado'}</b> · ${esc(howText(res.how))}${res.ranked ? '' : ' · não conta no ranking'}`;
-  else status = tb.seats.length ? 'Os 9 buracos, até 4 jogadores. Acertou o buraco: pontos (6 na primeira, 1 a menos por tacada); não acertou em 6: zero. Mais pontos vence. Sozinho é treino.' : 'Esperando alguém sentar';
-  // End of the course: podium over the 3D view, and "Jogar de novo" for whoever wants another round.
-  const podium = $('.golf-podium', body);
-  const ready = tb.ready || [];
   if (!playing && res && tb.lastState) {
-    const ls = tb.lastState, strokesOf = (b) => b.strokes.reduce((a, x) => a + (x || 0), 0);
+    const ls = tb.lastState, strokesOf = (b) => b.strokes.reduce((a, x) => a + (x || 0), 0), ready = tb.ready || [];
     const rank = ls.order.map((uid) => ({ uid, b: ls.balls[uid] })).sort((a, b) => (a.b.gone - b.b.gone) || points(b.b) - points(a.b) || strokesOf(a.b) - strokesOf(b.b));
-    const html = `<div class="podium-box"><div class="podium-title">Fim do percurso${res.ranked ? '' : ' · treino'}</div>
-      ${rank.map(({ uid, b }, i) => `<div class="podium-row ${i === 0 && !b.gone ? 'first' : ''} ${b.gone ? 'gone' : ''}"><span class="podium-pos">${b.gone ? '—' : ['🥇', '🥈', '🥉'][i] || i + 1}</span>${avatar(user(uid))}<span class="podium-name">${esc(user(uid).name)}</span><span class="podium-pts">${points(b)} pts</span><small class="muted">${strokesOf(b)} ${strokesOf(b) === 1 ? "tacada" : "tacadas"}</small></div>`).join('')}
-      <div class="podium-hint">${ready.length ? `Vão jogar de novo: <b>${ready.map((u) => esc(user(u).name)).join(', ')}</b>` : 'Quem topa outra rodada aperta "Jogar de novo"'}</div></div>`;
-    if (podium.dataset.sig !== html) { podium.innerHTML = html; podium.dataset.sig = html; }
-    podium.hidden = false;
-  } else podium.hidden = true;
-  const btns = [];
-  if (!playing && res) btns.push(['gready', ready.includes(S.me.id) ? 'Não vou jogar' : 'Jogar de novo', ready.includes(S.me.id) ? '' : 'primary']);
-  if (me < 0 && !inQueue && !(res && !playing)) btns.push(!playing && tb.seats.length < 4 ? ['gsit', 'Sentar', 'primary'] : ['gsit', 'Entrar na fila', 'primary']);
-  if (inQueue) btns.push(['gstand', 'Sair da fila']);
-  if (!playing && tb.seats.length >= 1 && canManageGame(tb)) btns.push(['gstart', 'Começar', 'primary']);
-  if (me >= 0 && !(playing && st.balls[S.me.id]?.gone)) btns.push(['gleave', 'Sair do jogo', playing ? 'danger' : '']);
-  btns.push(['ghide', 'Esconder', 'ghost']);
-  if (canManageGame(tb)) btns.push(['gclose', 'Fechar mesa', 'ghost']);
-  const html = `<div class="gtitle">Minigolfe <small class="muted">· ${esc((GOLF_COURSES[(st ? st.course : tb.course) || 0] || GOLF_COURSES[0]).name)} · ${st ? `buraco ${st.hole + 1} de ${st.holes} · ${esc(hole.name)} · par ${hole.par}` : `${tb.holes || 9} buracos`}</small></div>
-    ${rows}
-    <div class="gstatus">${status}</div>
-    <div class="gbtns">${btns.map(([a, l, k]) => `<button class="btn ${k || ''}" data-act="${a}">${l}</button>`).join('')}</div>
-    ${tb.queue.length ? `<div class="glist">Próximos: ${tb.queue.map((q, i) => `<b>${i + 1}. ${esc(user(q).name)}</b>`).join(' ')}</div>` : ''}`;
-  const side = $('.game-side', body);
-  if (side.dataset.sig !== html) { side.innerHTML = html; side.dataset.sig = html; }
+    topo = `<div class="golf-podium"><div class="podium-box"><div class="podium-title">Fim do percurso${res.ranked ? '' : ' · treino'}</div>
+      ${rank.map(({ uid, b }, i) => `<div class="podium-row ${i === 0 && !b.gone ? 'first' : ''} ${b.gone ? 'gone' : ''}"><span class="podium-pos">${b.gone ? '—' : ['🥇', '🥈', '🥉'][i] || i + 1}</span>${avatar(user(uid))}<span class="podium-name">${esc(user(uid).name)}</span><span class="podium-pts">${points(b)} pts</span><small class="muted">${strokesOf(b)} ${strokesOf(b) === 1 ? 'tacada' : 'tacadas'}</small></div>`).join('')}
+      <div class="podium-hint">${ready.length ? `Vão jogar de novo: <b>${ready.map((u) => esc(user(u).name)).join(', ')}</b>` : 'Quem topa outra rodada aperta "Jogar de novo"'}</div></div></div>`;
+  }
+  const lobby = playing ? '' : gameLobby(tb, { titulo: 'Minigolfe', sub: `${esc(course.name)} · os 9 buracos, até 4 jogadores. Acertou o buraco: pontos (6 na primeira, 1 a menos por tacada). Sozinho é treino.`, topo });
+  gameFrameParts(body, gameTop(titulo, chips, status, gameTopBtns(tb)), lobby);
   updateGameClocks();
 }
 // The strip under a focused tile scrolls sideways with the plain mouse wheel (it has no scrollbar).
@@ -3711,13 +3743,9 @@ document.addEventListener('wheel', (e) => {
   if (!row || row.scrollWidth <= row.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
   row.scrollLeft += e.deltaY; e.preventDefault();
 }, { passive: false });
-// Sinuca (plan sinuca.md): the 3D table on the left (kept across redraws), the scorecard per mode on the right.
+// Sinuca (plan sinuca.md): the 3D table fills the tile; the score per mode on top.
 function renderPoolTile(body, tb) {
-  if (body.dataset.kind !== 'pool') {
-    body.innerHTML = `<div class="game-box golf"><div class="golf-host pool-host"><div class="golf-podium" hidden></div></div><div class="game-side"></div></div>`;
-    body.dataset.kind = 'pool'; body.dataset.sig = '';
-  }
-  const host = $('.golf-host', body);
+  const host = gameViewFrame(body, 'pool', 'pool-host');
   if (game.golfHost !== host) {
     golfDrop();
     game.golfHost = host;
@@ -3733,60 +3761,39 @@ function renderPoolTile(body, tb) {
     }).catch((e) => toast('A sinuca não abriu: ' + e.message, true));
   }
   const playing = tb.phase === 'playing', st = playing ? tb.state : tb.lastState, mode = tb.mode;
-  const me = gameSeatOf(tb, S.me.id), inQueue = tb.queue.includes(S.me.id), max = mode === 'killer' ? 5 : 2;
-  const order = st ? st.order : tb.seats.map((x) => x.userId);
   const ballsLeft = (g) => (st ? (g === 'solid' ? [1, 2, 3, 4, 5, 6, 7] : [9, 10, 11, 12, 13, 14, 15]).filter((id) => st.balls[id]).length : 7);
-  const rows = order.map((uid, i) => {
+  const chips = playing ? st.order.map((uid, i) => {
     let info = '';
-    if (st && mode === 'eight') info = st.groups[uid] ? `<span class="gstrokes">${st.groups[uid] === 'solid' ? 'Lisas' : 'Listradas'} · ${ballsLeft(st.groups[uid])}</span>` : '<span class="gstrokes">mesa aberta</span>';
-    if (st && mode === 'rotation') info = `<span class="gclock">${st.scores[uid]} pts</span>`;
-    if (st && mode === 'killer') info = `<span class="gclock lives" title="Vidas">${'♥'.repeat(st.lives[uid])}${'<i>♥</i>'.repeat(3 - st.lives[uid])}</span>`;
-    const ring = mode === 'killer' ? `style="--ball:${['#FFFFFF', '#FFD23F', '#5BC0EB', '#FF7AB6', '#9BE15D'][i]}"` : '';
-    return `<div class="gplayer ${playing && tb.turn === uid ? 'turn' : ''} ${st && mode === 'killer' && st.lives[uid] <= 0 ? 'gone' : ''}"><span class="gav" ${ring}>${avatar(user(uid))}</span><span class="gname">${esc(user(uid).name)}${uid === S.me.id ? ' <small class="muted">(você)</small>' : ''}</span>${info}</div>`;
-  }).join('') + (!playing && tb.seats.length < max ? '<div class="gplayer empty"><span class="gav empty"></span><span class="muted">Lugar vago</span></div>' : '');
-  const res = tb.result;
-  let status;
+    if (mode === 'eight') info = st.groups[uid] ? `<span class="gstrokes">${st.groups[uid] === 'solid' ? 'Lisas' : 'Listradas'} · ${ballsLeft(st.groups[uid])}</span>` : '<span class="gstrokes">mesa aberta</span>';
+    if (mode === 'rotation') info = `<span class="gclock">${st.scores[uid]} pts</span>`;
+    if (mode === 'killer') info = `<span class="gclock lives" title="Vidas">${'♥'.repeat(st.lives[uid])}${'<i>♥</i>'.repeat(3 - st.lives[uid])}</span>`;
+    const cor = mode === 'killer' ? `style="--ball:${['#FFFFFF', '#FFD23F', '#5BC0EB', '#FF7AB6', '#9BE15D'][i]}"` : '';
+    return gameChip(uid, { turn: tb.turn === uid, info, cor });
+  }).join('') : '';
+  let status = '';
   if (playing) {
     const tgt = st.mode === 'rotation' ? Math.min(...[1, 2, 3, 4, 5, 6, 7].filter((id) => st.balls[id])) : null;
-    status = tb.turn === S.me.id ? `<b class="gturn">${st.ballInHand && mode !== 'killer' ? 'Bola na mão: arrasta a branca e solta, depois mira' : 'Sua vez: arrasta pra baixo (força) e pro lado (mira), solta pra tacar · clicar numa bola vira pra ela'}</b>` : `Vez de ${esc(user(tb.turn).name)}`;
+    status = tb.turn === S.me.id ? `<b class="gturn">${st.ballInHand && mode !== 'killer' ? 'Bola na mão: arrasta a branca e solta, depois mira' : 'Sua vez: arrasta pra baixo (força) e pro lado (mira), solta pra tacar'}</b>` : `Vez de ${esc(user(tb.turn).name)}`;
     if (tgt) status += ` · bola da vez: <b>${tgt}</b>`;
-    if (st.shot?.foul) status += `<br><span class="gfoul">Falta: ${esc(st.shot.foul)}</span>`;
+    if (st.shot?.foul) status += ` · <span class="gfoul">Falta: ${esc(st.shot.foul)}</span>`;
     status += ` · <span data-gshot></span>`;
-  } else if (res) status = `<b class="gresult">${res.draw ? 'Empate' : res.winners.length ? `${esc(res.winners.map((w) => user(w).name).join(' e '))} venceu` : 'Sem resultado'}</b> · ${esc(howText(res.how))}${res.ranked ? '' : ' · não conta no ranking'}`;
-  else status = mode === 'eight' ? 'Bola 8: lisas x listradas, depois a 8. Regra de bar.' : mode === 'rotation' ? 'Sinuquinha: acerta sempre a menor bola primeiro; cada bola vale o número dela.' : 'Mata-mata: cada um tem sua bola e 3 vidas. Derruba a dos outros; o último vivo vence.';
-  // End of a match: who won and "Jogar de novo", like the golf.
-  const podium = $('.golf-podium', body), ready = tb.ready || [];
+  }
+  let topo = '';
+  const res = tb.result;
   if (!playing && res && tb.lastState) {
-    const html = `<div class="podium-box"><div class="podium-title">${esc(POOL_MODES[mode] || 'Sinuca')}${res.ranked ? '' : ' · não contou'}</div>
+    const ready = tb.ready || [];
+    topo = `<div class="golf-podium"><div class="podium-box"><div class="podium-title">${esc(POOL_MODES[mode] || 'Sinuca')}${res.ranked ? '' : ' · não contou'}</div>
       ${res.players.map((uid) => `<div class="podium-row ${res.winners.includes(uid) ? 'first' : ''}"><span class="podium-pos">${res.winners.includes(uid) ? '🏆' : ''}</span>${avatar(user(uid))}<span class="podium-name">${esc(user(uid).name)}</span>${mode === 'rotation' ? `<span class="podium-pts">${tb.lastState.scores?.[uid] ?? 0} pts</span>` : ''}</div>`).join('')}
-      <div class="podium-hint">${ready.length ? `Vão jogar de novo: <b>${ready.map((u) => esc(user(u).name)).join(', ')}</b>` : 'Quem topa outra aperta "Jogar de novo"'}</div></div>`;
-    if (podium.dataset.sig !== html) { podium.innerHTML = html; podium.dataset.sig = html; }
-    podium.hidden = false;
-  } else podium.hidden = true;
-  const btns = [];
-  if (!playing && res) btns.push(['gready', ready.includes(S.me.id) ? 'Não vou jogar' : 'Jogar de novo', ready.includes(S.me.id) ? '' : 'primary']);
-  if (me < 0 && !inQueue && !(res && !playing)) btns.push(!playing && tb.seats.length < max ? ['gsit', 'Sentar', 'primary'] : ['gsit', 'Entrar na fila', 'primary']);
-  if (inQueue) btns.push(['gstand', 'Sair da fila']);
-  if (!playing && tb.seats.length >= 2 && canManageGame(tb)) btns.push(['gstart', 'Começar', 'primary']);
-  if (me >= 0) btns.push(['gleave', 'Sair do jogo', playing ? 'danger' : '']);
-  btns.push(['ghide', 'Esconder', 'ghost']);
-  if (canManageGame(tb)) btns.push(['gclose', 'Fechar mesa', 'ghost']);
-  const html = `<div class="gtitle">Sinuca <small class="muted">· ${esc(POOL_MODES[mode] || '')}</small></div>
-    ${rows}
-    <div class="gstatus">${status}</div>
-    <div class="gbtns">${btns.map(([a, l, k]) => `<button class="btn ${k || ''}" data-act="${a}">${l}</button>`).join('')}</div>
-    ${tb.queue.length ? `<div class="glist">Próximos: ${tb.queue.map((qq, i) => `<b>${i + 1}. ${esc(user(qq).name)}</b>`).join(' ')}</div>` : ''}`;
-  const side = $('.game-side', body);
-  if (side.dataset.sig !== html) { side.innerHTML = html; side.dataset.sig = html; }
+      <div class="podium-hint">${ready.length ? `Vão jogar de novo: <b>${ready.map((u) => esc(user(u).name)).join(', ')}</b>` : 'Quem topa outra aperta "Jogar de novo"'}</div></div></div>`;
+  }
+  const sub = mode === 'eight' ? 'Bola 8: lisas x listradas, depois a 8. Regra de bar.' : mode === 'rotation' ? 'Sinuquinha: acerta sempre a menor bola primeiro; cada bola vale o número dela.' : 'Mata-mata: cada um tem sua bola e 3 vidas. Derruba a dos outros; o último vivo vence.';
+  const lobby = playing ? '' : gameLobby(tb, { titulo: `Sinuca · ${esc(POOL_MODES[mode] || '')}`, sub, topo });
+  gameFrameParts(body, gameTop(`Sinuca <small>· ${esc(POOL_MODES[mode] || '')}</small>`, chips, status, gameTopBtns(tb)), lobby);
   updateGameClocks();
 }
-// Luta (plan jogo-luta.md): the fight view on the left (kept across redraws), seats, queue and buttons on the right.
+// Luta (plan jogo-luta.md): the fight view fills the tile (its own screens: pick, vote, loading, fight, pause).
 function renderLutaTile(body, tb) {
-  if (body.dataset.kind !== 'luta') {
-    body.innerHTML = `<div class="game-box golf"><div class="golf-host luta-slot"></div><div class="game-side"></div></div>`;
-    body.dataset.kind = 'luta'; body.dataset.sig = '';
-  }
-  const host = $('.golf-host', body);
+  const host = gameViewFrame(body, 'luta', 'luta-slot');
   if (game.golfHost !== host) {
     golfDrop();
     game.golfHost = host;
@@ -3797,7 +3804,9 @@ function renderLutaTile(body, tb) {
         now: () => Date.now() + game.offset,
         nameOf: (u) => user(u).name, volume: gameVolume,
         base: LS.get('lutaAssets', null) || `${S.server}/luta`,
-        onFocar: () => { game.hidden = null; S.focusKey = 'game'; mark('stage'); },
+        onFocar: () => { game.minimizado = false; S.focusKey = 'game'; mark('stage'); },
+        onMinimizar: () => gameAction('ghide'),
+        onSair: () => gameAction('gleave'),
         // a fight key that is also one of the app's shortcuts with no modifier (push-to-talk on K, say)
         atalhoDaTecla: (code) => {
           const k = domKey({ code });
@@ -3806,44 +3815,22 @@ function renderLutaTile(body, tb) {
           for (const [acao, b] of Object.entries(hotkeyMap())) if (b && b.k === k && !b.ctrl && !b.shift && !b.alt && !b.meta) return NOMES[acao] || acao;
           return null;
         },
-        onGone: (v) => { if (game.golf === v) { game.golf = null; game.golfHost = null; } },
       });
       if (game.table) game.golf.update(game.table, S.me.id);
     }).catch((e) => toast('A luta não abriu: ' + e.message, true));
   }
   const playing = tb.phase === 'playing', L = tb.luta, et = playing ? L?.etapa : null;
-  const me = gameSeatOf(tb, S.me.id), inQueue = tb.queue.includes(S.me.id);
-  const LUTA_NOMES = { 'joao-gomes': 'João Gomes', 'chico-science': 'Chico Science' };
-  const rows = [0, 1].map((i) => {
+  const NOMES = LUTA_NOMES;
+  const chips = playing ? [0, 1].map((i) => {
     const st = tb.seats[i];
-    if (!st) return `<div class="gplayer empty"><span class="gav empty"></span><span class="muted">Lugar vago</span></div>`;
+    if (!st) return '';
     const boneco = L?.bonecos?.[i] || L?.escolha?.[st.userId]?.boneco;
-    return `<div class="gplayer"><span class="gav">${avatar(user(st.userId))}</span><span class="gname">${esc(user(st.userId).name)}${st.userId === S.me.id ? ' <small class="muted">(você)</small>' : ''}</span>${boneco && playing ? `<span class="gstrokes">${esc(LUTA_NOMES[boneco] || boneco)}</span>` : ''}${tb.away?.[st.userId] ? '<small class="gaway">caiu, esperando voltar</small>' : ''}</div>`;
-  }).join('');
-  const res = tb.result;
-  const ETAPA = { boneco: 'Escolhendo lutadores', mapa: 'Votando no mapa', carregando: 'Carregando a luta', luta: 'Lutando!', apurando: 'Conferindo o resultado' };
-  let status;
-  if (playing) status = `<b class="gturn">${ETAPA[et] || ''}</b>${me >= 0 && et === 'luta' ? '<br>WASD/setas movem · J soco · U soco forte · K chute · baixo+K rasteira · segurar pra trás defende · controle USB funciona' : ''}`;
-  else if (res) status = `<b class="gresult">${res.draw ? 'Empate' : res.winners.length ? `${esc(res.winners.map((w) => user(w).name).join(' e '))} venceu` : 'Sem resultado'}</b> · ${esc(howText(res.how))}${res.ranked ? '' : ' · não conta no ranking'}`;
-  else status = tb.aviso ? esc(tb.aviso) : tb.seats.length < 2 ? 'Luta 1x1: quem vence fica, o próximo da fila entra. Melhor de 3.' : 'Mesa cheia, esperando começar';
-  const btns = [];
-  if (me < 0 && !inQueue) btns.push(!playing && tb.seats.length < 2 ? ['gsit', 'Sentar', 'primary'] : ['gsit', 'Entrar na fila', 'primary']);
-  if (inQueue) btns.push(['gstand', 'Sair da fila']);
-  if (!playing && tb.seats.length === 2 && canManageGame(tb)) btns.push(['gstart', 'Começar', 'primary']);
-  if (me >= 0) btns.push(['gleave', 'Sair do jogo', playing ? 'danger' : '']);
-  btns.push(['ghide', 'Esconder', 'ghost']);
-  if (canManageGame(tb)) btns.push(['gclose', 'Fechar mesa', 'ghost']);
-  const inRoom = new Set((S.voice[engine.roomId] || []).map((p) => p.userId));
-  const seated = new Set([...tb.seats.map((x) => x.userId), ...tb.queue]);
-  const watching = [...inRoom].filter((u) => !seated.has(u));
-  const html = `<div class="gtitle">Luta <small class="muted">· melhor de 3 · 60 s</small></div>
-    ${rows}
-    <div class="gstatus">${status}</div>
-    <div class="gbtns">${btns.map(([a, l, k]) => `<button class="btn ${k || ''}" data-act="${a}">${l}</button>`).join('')}</div>
-    ${tb.queue.length ? `<div class="glist">Próximos: ${tb.queue.map((qq, i) => `<b>${i + 1}. ${esc(user(qq).name)}</b>`).join(' ')}</div>` : ''}
-    ${watching.length ? `<div class="glist">Assistindo: ${watching.map((w) => esc(user(w).name)).join(', ')}</div>` : ''}`;
-  const side = $('.game-side', body);
-  if (side.dataset.sig !== html) { side.innerHTML = html; side.dataset.sig = html; }
+    return gameChip(st.userId, { away: !!tb.away?.[st.userId], info: boneco ? `<span class="gstrokes">${esc(NOMES[boneco] || boneco)}</span>` : '' });
+  }).join('<b class="gvs">x</b>') : '';
+  const ETAPA = { boneco: 'Escolhendo os lutadores', mapa: 'Votando no mapa', carregando: 'Carregando a luta', luta: 'Lutando · Esc pausa', apurando: 'Conferindo o resultado' };
+  const status = playing ? `<b class="gturn">${ETAPA[et] || ''}</b>` : '';
+  const lobby = playing ? '' : gameLobby(tb, { titulo: 'Pancadaria do Bando', sub: 'Luta 1x1, melhor de 3. Quem vence fica, o próximo da fila entra.', extras: [['gtreino', 'Treinar contra o computador'], ['gconfig', 'Configurações']] });
+  gameFrameParts(body, gameTop('Luta <small>· melhor de 3</small>', chips, status, gameTopBtns(tb)), lobby);
 }
 // Clocks and the W.O. countdown tick here, without redrawing the board.
 function updateGameClocks() {
@@ -3860,7 +3847,7 @@ function updateGameClocks() {
   }
 }
 setInterval(updateGameClocks, 500);
-function gameAction(act, e) {
+function gameAction(act, e = {}) {
   const tb = game.table, roomId = engine.roomId;
   if (!tb) return;
   const req = (ev, extra) => net.request(ev, { roomId, ...extra }).then((r) => { if (!r?.ok) toast(r?.error === 'evento desconhecido' ? 'O servidor ainda não tem essa função' : r?.error || 'Não deu', true); return r; });
@@ -3879,7 +3866,7 @@ function gameAction(act, e) {
     }
     return mark('stage');
   }
-  if (act === 'gsit') return req('game:sit');
+  if (act === 'gsit') { game.minimizado = false; return req('game:sit'); }
   if (act === 'gready') return req('game:ready');
   if (act === 'gstand') return req('game:stand');
   if (act === 'gstart') return req('game:start');
@@ -3888,11 +3875,13 @@ function gameAction(act, e) {
   if (act === 'gresign') return confirmAction('Desistir da partida?', 'Conta como derrota no ranking.', 'Desistir').then((y) => y && req('game:resign'));
   if (act === 'gleave') {
     const mid = tb.phase === 'playing' && gameSeatOf(tb, S.me.id) >= 0;
-    const go = () => req('game:leave').then((r) => { if (r?.ok) { game.hidden = tb.matchId; S.focusKey = null; mark('stage'); } });
+    const go = () => req('game:leave').then((r) => { if (r?.ok) { game.minimizado = true; S.focusKey = null; mark('stage'); } });
     return mid ? confirmAction('Sair do jogo?', 'A partida está rolando: sair conta como desistência.', 'Sair').then((y) => y && go()) : go();
   }
-  if (act === 'ghide') { game.hidden = tb.matchId; if (S.focusKey === 'game') S.focusKey = null; return mark('stage'); }
-  if (act === 'gshow') { game.hidden = null; S.focusKey = 'game'; return mark('stage'); }
+  if (act === 'ghide') { game.minimizado = true; if (S.focusKey === 'game') S.focusKey = null; return mark('stage'); }
+  if (act === 'gshow') { game.minimizado = false; S.focusKey = 'game'; return mark('stage'); }
+  if (act === 'gtreino') return game.golf?.comecarTreino?.();
+  if (act === 'gconfig') return game.golf?.abrirConfig?.();
   if (act === 'gclose') return confirmAction('Fechar a mesa?', tb.phase === 'playing' ? 'A partida acaba sem resultado pra ninguém.' : 'A mesa e a fila somem.', 'Fechar').then((y) => y && req('game:close'));
 }
 // Small yes/no modal for the actions that can't be undone.

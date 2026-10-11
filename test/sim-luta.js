@@ -104,15 +104,24 @@ async function main() {
   let a = await poll(ana, (s) => s?.host);
   ok(a?.game === 'luta' && a.host, 'Ana abriu a mesa de luta pelo botão; a tela da luta aparece', JSON.stringify(a && { game: a.game, host: a.host }));
   // While waiting, Ana trains against the CPU in the same tile (local, nothing to the server).
-  await clicar(ana, '[data-treinar]');
+  await shot(ana, 'luta-lobby');
+  await btn(ana, 'gtreino');
   const treinou = await js(ana, `for (let k = 0; k < 60; k++) { const t = window.__bando.game.golf?.treino; if (t?.s && t.s[0] > 120) return t.s[0]; await new Promise((r) => setTimeout(r, 100)); } return 0`);
   ok(treinou > 120, 'Ana treina contra o computador enquanto a mesa espera', String(treinou));
   await shot(ana, 'luta-treino-mesa');
+  // Esc pauses the training (the clock stops), the pause menu leaves it.
   ana.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
   await wait(300);
-  ok(await js(ana, 'return !window.__bando.game.golf?.treino'), 'Esc sai do treino');
+  const q0 = await js(ana, 'return window.__bando.game.golf?.treino?.s?.[0] || 0');
+  await wait(500);
+  const q1 = await js(ana, 'return window.__bando.game.golf?.treino?.s?.[0] || 0');
+  ok(q0 > 0 && q1 === q0 && await js(ana, `return !!document.querySelector('.tile[data-key="game"] [data-pausa-sair]')`), 'Esc pausa o treino: o relógio para e o menu de pausa aparece', `${q0} ${q1}`);
+  await shot(ana, 'luta-pausa');
+  await clicar(ana, '[data-pausa-sair]');
+  await wait(300);
+  ok(await js(ana, 'return !window.__bando.game.golf?.treino'), 'pausa > Sair do treino');
   // Settings: Ana remaps the punch to L and closes; it is kept on her PC.
-  await clicar(ana, '[data-config]');
+  await btn(ana, 'gconfig');
   await wait(300);
   await shot(ana, 'luta-config');
   await clicar(ana, '[data-tecla="soco"]');
