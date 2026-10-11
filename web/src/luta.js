@@ -195,8 +195,11 @@ export const lutaMethods = {
         const txt = JSON.stringify(mv.metricas);
         if (txt.length <= 1500) L.metricas[assento] = mv.metricas;
       }
-      if (L.fim[0] && L.fim[1]) { this.gameSet(roomId, t); this.lutaApurar(roomId); return { ok: true }; }
-      L.fimAt ||= Date.now() + this.gameT(T_FIM);
+      // after a false 'it's over' the next check waits (10 s more per false claim, up to a minute), so a
+      // tampered client can't make the server re-simulate the whole log over and over
+      const livre = L.fimLivre || 0;
+      if (L.fim[0] && L.fim[1] && Date.now() >= livre) { this.gameSet(roomId, t); this.lutaApurar(roomId); return { ok: true }; }
+      L.fimAt ||= Math.max(Date.now() + this.gameT(T_FIM), livre);
       this.gameSet(roomId, t);
       return { ok: true };
     }
@@ -229,6 +232,7 @@ export const lutaMethods = {
       if (r && !r.acabou && Date.now() < cur.luta.inicio + Math.ceil((MAX_QUADROS / 60) * 1000)) {
         // somebody said "it's over" and it isn't: the fight goes on (inputs were accepted meanwhile)
         cur.luta.etapa = 'luta'; cur.luta.fim = [null, null]; cur.luta.fimAt = 0; cur.luta.falsos = (cur.luta.falsos || 0) + 1;
+        cur.luta.fimLivre = Date.now() + this.gameT(Math.min(60_000, 10_000 * cur.luta.falsos));
         console.log(JSON.stringify({ ev: 'luta:fim-falso', quadro: r.quadro, falsos: cur.luta.falsos }));
         return this.gameSet(roomId, cur);
       }
@@ -271,7 +275,7 @@ export const lutaMethods = {
     if (rec.size > 256) for (const f of rec.keys()) { if (f < ate - 200) rec.delete(f); else break; }
     rt.ultimo[assento] = ate; rt.lastAt[assento] = now;
     const cs = Array.isArray(d.cs) ? d.cs.filter((x) => Array.isArray(x) && Number.isInteger(x[0]) && Number.isInteger(x[1])).slice(0, 4) : [];
-    const out = { roomId: d.roomId, matchId: t.matchId, assento, de: novoDe, bytes: novos, atual: d.atual | 0, vant: d.vant | 0, cs };
+    const out = { roomId: d.roomId, matchId: t.matchId, assento, de: novoDe, bytes: novos, atual: Math.max(0, Math.min(MAX_QUADROS, d.atual | 0)), vant: Math.max(-64, Math.min(64, d.vant | 0)), cs };   // relayed metadata stays in a sane window
     const outro = t.seats[1 - assento];
     for (const p of this.voiceList(d.roomId)) {
       if (p.socketId === att.sid) continue;

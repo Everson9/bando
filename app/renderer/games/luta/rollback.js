@@ -54,7 +54,7 @@ export class SessaoRollback {
   // Opponent's batch as relayed by the Hub: { de, bytes:[...], atual, cs: [[tick, checksum]...] }
   receber(lote) {
     if (typeof lote.atual === 'number') this.remotoAtual = Math.max(this.remotoAtual, lote.atual);
-    if (typeof lote.vant === 'number') this.remotoVant = lote.vant;
+    if (typeof lote.vant === 'number') this.remotoVant = Math.max(-64, Math.min(64, lote.vant | 0));
     let rewind = Infinity;
     for (let i = 0; i < lote.bytes.length; i++) {
       const f = lote.de + i;
@@ -105,7 +105,8 @@ export class SessaoRollback {
     if (this.atual - this.ultimoRemoto > MAX_ROLLBACK) { this.stats.esperas++; return false; }
     // time sync (GGPO style): each side measures how far ahead it looks (both see the other late by the
     // same latency, so comparing the two cancels it); the one clearly ahead skips a tick now and then
-    if ((this.atual & 31) === 0 && this.vantagem() - this.remotoVant >= 2) { this.stats.pulos++; return false; }
+    // at most one skip per tick, so a forged advantage can never hold the fight on the same tick
+    if ((this.atual & 31) === 0 && this.puloEm !== this.atual && this.vantagem() - this.remotoVant >= 2) { this.puloEm = this.atual; this.stats.pulos++; return false; }
     const ev = [];
     this.simular(this.atual, ev);
     this.atual++;
