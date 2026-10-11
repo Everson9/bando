@@ -1,5 +1,5 @@
 # Jogo de luta (Pancadaria do Bando)
-2026-10-10 · bando · decidido pelo dono (13 perguntas no interrogatório) + sessão (parte técnica) · revisado pelo Codex (rodadas 1 e 2)
+2026-10-10 · bando · decidido pelo dono (13 perguntas no interrogatório) + sessão (parte técnica) · revisado pelo Codex (3 rodadas)
 
 Detalhe técnico (frame data, caixas, controles, assets, testes): `jogo-luta-detalhes.md`. A parte de **Rede**
 e de **mesa no servidor** de lá foi substituída pela seção Abordagem daqui depois da revisão. Quando os dois
@@ -43,6 +43,11 @@ Vale ranking. Também dá para treinar sozinho contra um boneco e jogar 2 no mes
   assento (`game:ack`). Ao reconectar, o cliente recebe esse número e reenvia dali; trecho repetido com os mesmos
   bytes é ignorado, com bytes diferentes é recusado. O Hub recusa lote que passe de `quadro esperado pelo relógio
   do servidor desde o início da luta + 30` (ninguém manda botão do futuro para segurar W.O. ou encher o log).
+- **Fim da luta e reconexão**: cada cliente manda `game:fim {matchId, quadro}` quando o `sim` dele termina a partida.
+  O Hub entra em `apurando` quando o log **dos dois** assentos cobre o maior quadro de fim recebido (só um avisou:
+  espera 5 s e apura com o que tem). A re-simulação decide; se ela disser que a partida não tinha acabado naquele
+  quadro, fica sem ranking. O assento é da **pessoa logada** (`userId` + `matchId`), não do socket: socket novo da
+  mesma pessoa assume o assento e o antigo é desligado da partida, e aí o reenvio pelo `game:ack` continua dali.
 - **Log fora do estado da mesa**: o log de botões não passa pelo `gameSet` nem pelo broadcast da mesa: vai numa
   tabela própria `luta_log(matchId, assento, de, ate, bytes)`, com teto de **14 mil quadros por assento** (melhor de
   3 dá ~10,8 mil mais intros e K.O.), e é apagado quando o ranking fecha (ou 24 h depois, se a partida morreu).
@@ -111,6 +116,9 @@ Rejeitados: nenhum.
 **Rodada 2** — aceitos os 6: duas telas de escolha com prazo próprio (1), re-simulação assíncrona no `GolfSim`
 com caminho próprio de apuração (2), ack e reenvio idempotente na reconexão (3), teto por assento (4), lote preso
 ao relógio do servidor (5), saída antes da luta cancela sem ranking (6).
+
+**Rodada 3 (última)** — aceitos os 2: fim da luta apurado só com o log dos dois cobrindo o quadro de fim (1),
+assento preso à pessoa logada e não ao socket (2). Teto de 3 rodadas atingido.
 
 ## Fora de escopo
 - Mais de 2 lutadores ao mesmo tempo (2x2, times, todos contra todos) e torneio chaveado.
