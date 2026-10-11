@@ -294,11 +294,17 @@ export class LutaView {
   telaConfig() {
     const slider = (k, rot, ic) => `<label style="display:flex;align-items:center;gap:10px;font-size:16px"><img src="${this.assets.url(`ui/hud-icones/hud-icones_0${ic}.webp`)}" alt="" style="width:34px;height:34px">${rot}
       <input type="range" min="0" max="1" step="0.05" value="${this.cfg[k]}" data-vol="${k}" style="width:180px;accent-color:var(--accent,#C8F25A)"></label>`;
-    const teclas = ACOES.map(([k, rot]) => `<button class="luta-card" style="width:auto;padding:6px 12px" data-tecla="${k}"><b>${rot}: ${this.esperandoTecla === k ? 'aperte a tecla…' : esc(nomeTecla(this.cfg.teclas[k]))}</b></button>`).join('');
+    const conflitos = [];
+    const teclas = ACOES.map(([k, rot]) => {
+      const atalho = this.o.atalhoDaTecla?.(this.cfg.teclas[k]);
+      if (atalho) conflitos.push(`${nomeTecla(this.cfg.teclas[k])} também é o atalho de ${atalho}`);
+      return `<button class="luta-card" style="width:auto;padding:6px 12px${atalho ? ';border-color:var(--danger,#FF5C61)' : ''}" data-tecla="${k}"><b>${rot}: ${this.esperandoTecla === k ? 'aperte a tecla…' : esc(nomeTecla(this.cfg.teclas[k]))}</b></button>`;
+    }).join('');
     return `<div class="luta-tela" style="background-image:url('${this.assets.url('telas/configuracoes.webp')}')"><div class="luta-tit">Configurações</div>
       <div style="display:flex;flex-direction:column;gap:8px">${slider('musica', 'Música', 2)}${slider('efeitos', 'Efeitos', 3)}${slider('vozes', 'Vozes', 1)}</div>
       <div class="luta-sub">Teclas (clique e aperte a nova; as setas também movem sempre)</div>
       <div class="luta-grade">${teclas}</div>
+      ${conflitos.length ? `<div class="luta-sub" style="color:var(--danger,#FF5C61)">${esc(conflitos.join(' · '))}: troque uma das duas</div>` : ''}
       <div class="luta-grade"><button class="luta-card" style="width:auto;padding:6px 14px" data-config-padrao><b>Voltar ao padrão</b></button><button class="luta-card ok" style="width:auto;padding:6px 14px" data-config-fechar><b>Pronto</b></button></div></div>`;
   }
 

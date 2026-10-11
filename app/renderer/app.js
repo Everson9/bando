@@ -3798,6 +3798,14 @@ function renderLutaTile(body, tb) {
         nameOf: (u) => user(u).name, volume: gameVolume,
         base: LS.get('lutaAssets', null) || `${S.server}/luta`,
         onFocar: () => { game.hidden = null; S.focusKey = 'game'; mark('stage'); },
+        // a fight key that is also one of the app's shortcuts with no modifier (push-to-talk on K, say)
+        atalhoDaTecla: (code) => {
+          const k = domKey({ code });
+          if (k == null) return null;
+          const NOMES = { ptt: 'falar apertando', mute: 'mutar', deafen: 'desligar o som' };
+          for (const [acao, b] of Object.entries(hotkeyMap())) if (b && b.k === k && !b.ctrl && !b.shift && !b.alt && !b.meta) return NOMES[acao] || acao;
+          return null;
+        },
         onGone: (v) => { if (game.golf === v) { game.golf = null; game.golfHost = null; } },
       });
       if (game.table) game.golf.update(game.table, S.me.id);
