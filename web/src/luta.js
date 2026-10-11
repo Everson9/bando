@@ -13,7 +13,8 @@ import { apurar } from '../../app/renderer/games/luta/apurar.js';
 export const LUTA_MIN_VER = '0.2.46';
 const T_BONECO = 20_000, T_MAPA = 20_000, T_CARREGANDO = 30_000, T_LARGADA = 2_500;
 const T_WO = 10_000, T_FIM = 5_000, T_APURAR = 10_000, T_REVANCHE = 10_000;
-const MAX_QUADROS = 14_000, LOTE_MAX = 8, FOLGA_FUTURO = 30, LOG_TTL = 24 * 3600_000;
+// MAX_QUADROS: 3 rounds of 60 s + intros + KOs + hitstops + cinematic supers (the clock stops during them)
+const MAX_QUADROS = 18_000, LOTE_MAX = 8, FOLGA_FUTURO = 30, LOG_TTL = 24 * 3600_000;
 const ETAPA_TEMPO = { boneco: T_BONECO, mapa: T_MAPA, carregando: T_CARREGANDO };
 
 function b64(arr) {
