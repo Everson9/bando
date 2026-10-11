@@ -1,6 +1,6 @@
 // Fight sounds from the sim's events (plan jogo-luta.md): impacts, falls, round/KO, fighter grunts. The take
 // of each grunt is picked from (tick, player), so a rollback replaying a tick picks the same one.
-import { LUTADORES } from './elenco.js';
+import { TODOS as LUTADORES } from './elenco.js';
 
 const TAKES = { esforco: 5, 'golpe-forte': 3, dor: 5, 'dor-forte': 3, pulo: 3, nocaute: 3, vitoria: 3, poder: 3 };
 const IMPACTO = [null, 'soco-leve', 'soco-forte', 'chute-leve', 'chute-forte', 'chute-forte'];   // by move id

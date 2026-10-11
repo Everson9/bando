@@ -2,10 +2,10 @@
 // counts for the ranking). Pure and deterministic: the GolfSim DO runs it, tests run it, spectators that
 // join late use the same loop to catch up.
 import { novoEstado, step, checksum, personagem, G, PH } from './sim.js';
-import { LUTADORES } from './elenco.js';
+import { LUTADORES, TODOS } from './elenco.js';
 
 export function contexto(slugs) {
-  return { dados: slugs.map((s) => LUTADORES[s].dados), params: slugs.map(personagem) };
+  return { dados: slugs.map((s) => TODOS[s].dados), params: slugs.map(personagem) };
 }
 
 // in0 / in1: Uint8Array (or arrays) of input bytes per tick for seat 0 / 1.

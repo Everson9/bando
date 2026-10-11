@@ -5,7 +5,7 @@ import { novoEstado, step, personagem, fb, F, G, PH, LEFT, RIGHT } from './sim.j
 import { Entrada, TECLAS } from './entrada.js';
 import { Tela } from './view.js';
 import { AssetsLuta } from './assets.js';
-import { LUTADORES } from './elenco.js';
+import { TODOS as LUTADORES } from './elenco.js';
 import { EditorCaixas } from './editor-caixas.js';
 
 const q = new URLSearchParams(location.search);
@@ -98,7 +98,7 @@ function textoAjuda() {
   const ctrl = m === '2p'
     ? '<b>P1</b> WASD, C soco, F soco forte, V chute · <b>P2</b> setas, Num1 soco, Num4 forte, Num2 chute'
     : '<b>Mover</b> WASD/setas · <b>J</b> soco · <b>U</b> soco forte · <b>K</b> chute · <b>baixo+K</b> rasteira · segurar para trás defende';
-  ajuda.innerHTML = `${MODOS[modo][1]} · ${ctrl}<br><b>Tab</b> troca o modo · <b>R</b> recomeça · <b>M</b> música · <b>F1</b> caixas de acerto · <b>F2</b> editor de caixas · controle USB funciona`;
+  ajuda.innerHTML = `${MODOS[modo][1]} · ${ctrl}<br><b>Tab</b> troca o modo · <b>R</b> recomeça · <b>M</b> música · <b>1</b>/<b>2</b> trocam o lutador do P1/P2 · <b>F1</b> caixas de acerto · <b>F2</b> editor de caixas · controle USB funciona`;
 }
 textoAjuda();
 addEventListener('keydown', (e) => {
@@ -108,6 +108,12 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyR') s = novoEstado(ctx, 1);
   if (e.code === 'KeyM') { musicaLigada = !musicaLigada; if (musicaLigada) musica.play().catch(() => {}); else musica.pause(); }
   if (e.code === 'F1') { e.preventDefault(); tela.caixas = !tela.caixas; }
+  // 1 / 2: next fighter for player 1 / player 2 (reloads with the new pair and their stage)
+  if ((e.code === 'Digit1' || e.code === 'Digit2') && !editor.ativo) {
+    const todos = Object.keys(LUTADORES), i = e.code === 'Digit1' ? 0 : 1;
+    const par = [...SLUGS]; par[i] = todos[(todos.indexOf(par[i]) + 1) % todos.length];
+    location.search = `?p1=${par[0]}&p2=${par[1]}`;
+  }
 });
 
 // test hook: lets test/luta-treino.js read the state and press buttons

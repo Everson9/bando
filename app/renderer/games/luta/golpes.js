@@ -23,7 +23,17 @@ export const JAB = 1, HEAVY = 2, KICK = 3, SWEEP = 4, JKICK = 5;
 
 // Per character: walk speeds (px x100 per tick), max hp. Everyone starts equal; tuning comes with testing.
 export const PERSONAGEM_PADRAO = { andarFrente: 520, andarTras: 420, vida: 1000 };
+// Archetypes from the art guide: the big ones are slow and tough, the technical ones quick and lighter.
 export const PERSONAGENS = {
   'joao-gomes': { andarFrente: 560, andarTras: 440 },
   'chico-science': { andarFrente: 540, andarTras: 440 },
+  balestrin: { andarFrente: 430, andarTras: 360, vida: 1150 },
+  'peter-griffin': { andarFrente: 420, andarTras: 350, vida: 1200 },
+  cariani: { andarFrente: 500, andarTras: 420, vida: 1050 },
+  keanu: { andarFrente: 580, andarTras: 470 },
+  'ryan-gosling': { andarFrente: 570, andarTras: 460 },
+  'jin-woo': { andarFrente: 620, andarTras: 500, vida: 950 },
+  nami: { andarFrente: 540, andarTras: 460, vida: 950 },
+  jesus: { andarFrente: 500, andarTras: 430, vida: 1050 },
+  bistecone: { andarFrente: 560, andarTras: 450, vida: 950 },
 };
