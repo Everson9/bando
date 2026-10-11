@@ -1,8 +1,9 @@
 # Jogo de luta (Pancadaria do Bando)
-2026-10-10 · bando · decidido pelo dono (13 perguntas no interrogatório) + sessão (parte técnica)
+2026-10-10 · bando · decidido pelo dono (13 perguntas no interrogatório) + sessão (parte técnica) · revisado pelo Codex (rodada 1)
 
-Detalhe técnico completo (frame data, caixas, pacotes, testes, controles, assets): `jogo-luta-detalhes.md`.
-Quando os dois discordarem, vale este arquivo.
+Detalhe técnico (frame data, caixas, controles, assets, testes): `jogo-luta-detalhes.md`. A parte de **Rede**
+e de **mesa no servidor** de lá foi substituída pela seção Abordagem daqui depois da revisão. Quando os dois
+discordarem, vale este arquivo.
 
 ## Objetivo
 Um quinto jogo na mesa da call: luta 2D 1x1 vista de lado, com os 14 lutadores já desenhados. Dois
@@ -11,65 +12,96 @@ Vale ranking. Também dá para treinar sozinho contra um boneco e jogar 2 no mes
 
 ## Abordagem
 - **Motor nosso, sem engine pronta**, em `app/renderer/games/luta/`: `sim.js` (simulação determinística a
-  60 quadros/s, estado só de números inteiros, `step(estado, botõesP1, botõesP2)`), `golpes.js` (frame
-  data), `dados/<slug>.json` (caixas de acerto por quadro, primeiro rascunho por `scripts/luta-caixas.js`
-  lendo a silhueta, ajuste fino num editor do modo treino), `entrada.js` (teclado + joystick), `view.js`
-  (Canvas 2D, 1280x720 interno), `ia.js`, `assets.js`.
-- **Rede por rollback** (`rollback.js` + `canal.js`): os dois PCs rodam a mesma simulação e trocam só os
-  botões por um **RTCDataChannel novo, só dos dois lutadores**, separado da voz (vale em malha ou SFU).
-  Atraso de 1 a 3 quadros pelo ping, volta até 8 quadros. Sem conexão direta em 5 s: botões pelo WebSocket
-  do Hub (atraso 4 a 6 quadros, aviso na tela).
-- **Servidor** (`web/src/games.js`): jogo `luta` com 2 assentos, fila e rei da mesa; fases lobby → escolha
-  (boneco e voto de mapa) → carregando → lutando → resultado; eventos `game:signal` (sinalização P2P só
-  entre os dois), `game:input` (plano B), `game:frames` (botões confirmados, a cada 100 ms, para quem
-  assiste e para o log). Ranking: os dois mandam vencedor + checksum; divergiu, o servidor re-simula o log.
-  Versão própria `LUTA_MIN_VER` + `SIM_VER` igual nos dois (não mexe no `GAMES_MIN_VER` dos outros jogos).
-- **Assets**: `scripts/luta-atlas.js` monta 1 atlas WebP por personagem (corte + 75%); tudo vai para o R2
-  e o app baixa na primeira luta e guarda (~5 MB por luta, ~40 MB no total). Mapeamento arte → estado
-  na tabela de `jogo-luta-detalhes.md`.
+  60 quadros/s, `step(estado, botõesP1, botõesP2)`), `golpes.js` (frame data), `dados/<slug>.json` (caixas
+  por quadro: rascunho por `scripts/luta-caixas.js` lendo a silhueta, ajuste num editor do modo treino),
+  `entrada.js` (teclado + joystick), `view.js` (Canvas 2D, 1280x720 interno), `ia.js`, `assets.js`.
+- **Regras de determinismo (escritas no topo de `sim.js` e cobradas pelo synctest)**: estado num `Int32Array`;
+  toda conta com `|0`, `Math.imul` e divisão truncada explícita; nada de float, `Math.random`, relógio ou
+  ordem de chave de objeto; ordem canônica (P1 antes de P2, projéteis por id); dois golpes no mesmo quadro =
+  troca (os dois apanham). `SIM_VER` = hash do **arquivo único** gerado pelo build com `sim.js` + `golpes.js` +
+  caixas + constantes (o que roda é o que se compara).
+- **Laço**: um só agendador com acumulador de `performance.now()`, chamado pelo `requestAnimationFrame` e por um
+  timer de reserva de 4 ms; quem chamar avança só os quadros que o tempo pede (nenhum dos dois avança o mesmo
+  quadro). `setBackgroundThrottling(false)` pedido ao processo principal por IPC no início da luta e desfeito no fim.
+- **Rede no MVP: um transporte só, o Hub.** Cada lutador manda **os próprios botões** ao Hub em lotes pequenos
+  (`game:input {matchId, seq, de, ate, bytes}`, até 4 quadros por lote, ~20 lotes/s). O Hub confere que o assento
+  é daquele socket, que `seq`/intervalo encaixa (sem buraco, sem sobreposição) e repassa ao adversário e à plateia
+  (`game:frames`), e anexa ao log da partida. Os clientes rodam **rollback** por cima disso: atraso de entrada
+  escolhido pelo p95 do ping medido durante a contagem do round (reavaliado entre rounds), volta até 8 quadros,
+  anel de 32 estados. WebSocket não perde pacote, então não há buraco a recuperar; atraso grande vira espera
+  ("aguardando <nome>..."), não chute infinito.
+- **Conexão direta (RTCDataChannel) fica para depois** e só se a medição da fase 1 pedir (p95 do ping ao Hub
+  acima de ~100 ms). Mesmo com ela, cada lutador continua mandando os próprios botões ao Hub para o log.
+- **Servidor** (`web/src/games.js` + tabela nova): jogo `luta` com 2 assentos, fila e rei da mesa. A luta usa as
+  fases que o código já entende (`open` = escolha, `playing` = carregando + lutando) e guarda a sub-etapa em
+  `luta.etapa` (`escolha` → `carregando` → `luta`); `gameDeadline`/`gameTick`/`gameLeft`/`gameFinish` ganham o
+  ramo da luta (prazos: 20 s por tela de escolha, 30 s de carregamento, W.O. depois de 10 s sem lote de um assento
+  com o outro ativo, decidido pelo Hub). O log de botões **não entra no estado da mesa** (não passa pelo `gameSet`
+  nem pelo broadcast da mesa): vai numa tabela própria `luta_log(matchId, assento, de, ate, bytes)`, com teto de
+  ~16 mil quadros por partida, e é apagado quando o ranking fecha (ou 24 h depois, se a partida morreu).
+- **Ranking sempre pela re-simulação**: no fim, o servidor roda o `sim` com os botões que **cada assento mandou
+  pelo próprio socket** e o resultado dele é o que vale (o DO `GolfSim` já roda simulação; ~11 mil quadros levam
+  poucos ms). O que os clientes dizem é só conferência. `SIM_VER` do servidor tem que bater com o dos dois.
+- **Plateia**: recebe `game:frames` e roda o mesmo `sim`, uns 300 ms atrás. Quem entra no meio recebe o log desde
+  o quadro 0 e avança rápido sem desenhar (nada de estado vindo de jogador).
+- **Versão**: guarda por jogo, não global: `LUTA_MIN_VER` vale para abrir/sentar/assistir a mesa de luta, e o
+  `GAMES_MIN_VER` dos outros jogos não sobe por causa dela. App sem a luta só não vê essa mesa.
+- **Limites**: `game:input` com tamanho máximo (~64 bytes), cota própria por socket (fora do `WRITE_COST` geral,
+  ~30 mensagens/s) e `matchId` + `seq` obrigatórios; mensagem de outra partida ou fora de ordem é descartada.
+- **Medição** (por partida, junto do resultado, para o painel): ping p50/p95 ao Hub, atraso de entrada usado,
+  quadros previstos, rollbacks (quantidade, profundidade máxima, tempo máximo de refazer), esperas, dessincronias
+  detectadas pelo checksum, tempo de carregamento, motivo de partida sem ranking.
+- **Assets**: `scripts/luta-atlas.js` monta 1 atlas WebP por personagem (corte + 75%); tudo vai para o R2 e o app
+  baixa na primeira luta e guarda (~5 MB por luta, ~40 MB no total), conferindo hash.
 
 ## Decisões e trade-offs
 - **2 lutam, o resto assiste, fila com rei da mesa** (dono) — ninguém além de 2 joga ao mesmo tempo.
-- **Vale ranking, conferido pelo log no servidor** (dono) — mais código no servidor (guardar log, re-simular).
+- **Vale ranking, decidido pela re-simulação do servidor** (dono + revisão) — o servidor guarda e roda o log de toda partida ranqueada.
 - **Teclado e joystick desde a 1ª versão** (dono) — Gamepad API e tela de controles mais cedo.
 - **Melhor de 3, 60 s por round** (dono) — partida curta (2 a 3 min); quem gosta de luta longa perde.
-- **Lançar por etapas, 1ª versão com 2 lutadores** (dono) — a turma joga cedo, mas com elenco pequeno.
-- **Primeiros 2: João Gomes e Chico Science** (dono) — dois de tamanho parecido testam menos a variedade
-  de caixas que um grande x pequeno; o Balestrin/Peter entram na fase 2.
+- **Lançar por etapas, 1ª versão com 2 lutadores** (dono) — a turma joga cedo, com elenco pequeno.
+- **Primeiros 2: João Gomes e Chico Science** (dono) — tamanhos parecidos testam pouco as caixas de um grandão; Balestrin/Peter entram na fase 2.
 - **Especiais por botão + direção, meia-lua só como atalho** (dono) — menos "jogo de luta raiz".
 - **CPU simples na 1ª versão (boneco parado/que defende)** (dono) — CPU que luta de verdade só na fase 4.
 - **Assets baixados na 1ª luta e guardados** (dono) — a primeira luta demora uns segundos a mais.
-- **Cenário por voto: os dois votam num mapa ou em "aleatório"; votos iguais vão, diferentes ou os dois
-  aleatório = sorteio** (dono) — uma tela a mais antes da luta.
+- **Cenário por voto: iguais vão, diferentes ou os dois "aleatório" = sorteio** (dono) — uma tela a mais antes da luta.
 - **20 s por tela de escolha; acabou, vale onde o cursor está** (dono) — quem demora pega o que estava marcado.
-- **Mesmo boneco nos dois lados, com paleta de cor alternativa feita por código** (dono) — a cor alternativa
-  pode ficar estranha em algum personagem (ajustar por personagem).
-- **Torcida/reações de quem assiste só no polimento** (dono) — a 1ª versão é só assistir.
-- **Rollback P2P em vez de servidor autoritativo** (sessão) — determinismo vira obrigação: qualquer valor fora
-  do estado quebra a sincronia.
-- **Canvas 2D, sem WebGL nem engine** (sessão) — se os supers com muitas partículas pesarem, migrar o desenho depois.
-- **Especiais em 6 moldes (projétil, investida, agarrão, fortalecer/curar, contra-ataque, invocação/área)**
-  (sessão) — especial que não cabe num molde é simplificado.
+- **Mesmo boneco nos dois lados, com paleta alternativa por código** (dono) — a cor alternativa pode ficar estranha em algum personagem.
+- **Torcida/reações só no polimento** (dono) — a 1ª versão é só assistir.
+- **Rollback com os botões passando pelo Hub, sem P2P no MVP** (revisão do Codex) — um pouco mais de atraso que a conexão direta (o botão vai ao servidor e volta), em troca de anti-trapaça, plateia e um transporte só.
+- **Sem correção de dessincronia por envio de estado** (revisão) — se o sim divergir (bug), a luta segue torta até o fim e o ranking sai da re-simulação; o log da dessincronia vai para a medição.
+- **Canvas 2D, sem WebGL nem engine** (sessão) — se os supers pesarem, migrar o desenho depois.
+- **Especiais em 6 moldes** (sessão) — especial que não cabe num molde é simplificado.
 - **Efeitos de luz em fundo preto com mistura aditiva** (sessão) — precisam do modo `lighter` no desenho.
+- **Variação de som sorteada pelo hash (quadro, evento)** (revisão) — o mesmo evento toca o mesmo som depois de um rollback e na plateia.
 
 ## Riscos e perguntas em aberto
-- **Determinismo + rollback com a voz dividindo a CPU** (o maior): synctest desde o 1º dia, estado só de
-  inteiros, recuperação por envio de estado inteiro em dessincronia; 3 dessincronias = partida sem ranking.
-- **Conexão direta não abrir** em alguma rede da turma: plano B pelo WebSocket com atraso maior; medir com
-  os amigos de verdade na fase 1.
-- **Só 6 quadros por ação**: golpes podem parecer pulados; sem arte de ataque no ar, soco agachado e agarrão
-  comum. Hitstop e moldes disfarçam; senão, gerar quadros extras.
+- **Onde o Hub mora**: é um DO único (`idFromName('main')`); se ele estiver longe do Brasil, o ping sobe e o
+  rollback trabalha mais. A fase 1 mede (p95) antes de liberar para a turma; acima de ~100 ms, a conexão direta
+  sobe de prioridade.
+- **Determinismo com a voz dividindo a CPU**: synctest desde o 1º dia e as regras acima; a re-simulação no servidor
+  protege o ranking, mas uma dessincronia estraga a luta para os dois. A medição conta cada uma.
+- **Só 6 quadros por ação**: golpes podem parecer pulados; sem arte de ataque no ar, soco agachado e agarrão comum.
+  Hitstop e moldes disfarçam; senão, gerar quadros extras.
 - **Balancear 14 personagens** leva tempo de teste com gente jogando.
 - **Teclado**: ghosting no modo 2 jogadores e conflito com a tecla de push-to-talk (a tela de controles avisa).
-- **Limitador de escrita do Hub** (`WRITE_COST` em `web/src/worker.js`): `game:frames` e o plano B precisam de
-  cota própria ou pacotes agrupados.
 - Em aberto: tamanho real dos atlas (estimado ~25 MB o elenco) só se sabe no primeiro atlas montado.
-- Em aberto: retrato do Peter Griffin barrado pela segurança do gerador na 1ª tentativa (o lote tenta de novo).
-- Em aberto: efeitos sonoros de golpe/menu e as músicas — `scripts/som-gerar.js` existe mas não rodou
-  (dono barrou duas vezes; decidir antes da fase 4). As vozes (gemidos) estão prontas e validadas.
+- Em aberto: efeitos sonoros de golpe/menu e músicas — `scripts/som-gerar.js` existe mas não rodou (o dono barrou
+  duas vezes; decidir antes da fase 4). As vozes (gemidos) estão prontas e validadas.
+
+## Revisão do Codex (rodada 1) — o que entrou e o que não
+Aceitos: trapaça pelo log do assento 1 e pelo resultado combinado (1, 2, 4), correção por estado vindo de jogador (3),
+pacotes perdidos e confirmação ambígua (5, 6: some com o WebSocket), anel pequeno (7), atraso medido uma vez só (8),
+transporte dividido e sinalização vazando (9, 10, 11, 12: some sem P2P no MVP), fases da mesa e `gameFinish`/`gameLeft`
+(13, 14, 15), versão global (16), `SIM_VER` frouxo (17), regras de determinismo (18), som fora do estado (19), dois
+relógios (20), `setBackgroundThrottling` no processo certo (21), plateia com estado de jogador (22), log no estado da
+mesa (23), cota e tamanho de mensagem (24, 25), W.O. pelo Hub (26), prazo de carregamento (27), `matchId`/`seq` (28),
+teto e retenção do log (29), medição (30), alternativa mais simples (31: adotada).
+Rejeitados: nenhum.
 
 ## Fora de escopo
 - Mais de 2 lutadores ao mesmo tempo (2x2, times, todos contra todos) e torneio chaveado.
+- Conexão direta P2P na fase 1 (só entra se a medição pedir).
 - MMR/nível, temporadas, replay salvo para assistir depois.
 - Cancelamento de combo, agarrão comum, parry, corrida/dash, ataques agachados próprios.
 - Modo história/arcade, falas dos personagens, finalizações.
@@ -79,8 +111,8 @@ Vale ranking. Também dá para treinar sozinho contra um boneco e jogar 2 no mes
 
 ## Como se prova que ficou pronto
 Fase 1 (a que vai para a turma):
-- `node test/luta-sim.js`: 10 mil quadros com as mesmas entradas dão o mesmo checksum; synctest (voltar 1 a 8 quadros e refazer) sem divergência.
-- `node test/luta-rollback.js`: dois PCs simulados com 60 ms ± 20, 5% de perda e um apagão de 500 ms terminam 3 rounds com estados iguais; refazer 8 quadros < 2 ms.
-- `node test/jogos.js` (luta): mesa, fila/rei da mesa, escolha com 20 s, voto de mapa (iguais, diferentes, aleatório), versão diferente não senta, resultado conta no ranking, divergente é re-simulado.
-- `npx electron test/sim-jogos.js` (luta): dois apps reais escolhem João Gomes e Chico, o DataChannel abre, socos roteirizados tiram vida nos dois, um terceiro app assistindo chega ao mesmo checksum; fotos.
-- Luta real com o dono e um amigo na call, sem travada perceptível; Codex revisa antes de publicar.
+- `node test/luta-sim.js`: 10 mil quadros com as mesmas entradas dão o mesmo checksum; synctest (voltar 1 a 8 quadros e refazer) sem divergência; o build do servidor e o do app dão o mesmo `SIM_VER`.
+- `node test/luta-rollback.js`: dois clientes ligados por um "Hub" falso com 60 ms ± 20 e um engasgo de 500 ms terminam 3 rounds com estados iguais; refazer 8 quadros < 2 ms.
+- `node test/jogos.js` (luta): mesa, fila/rei da mesa, escolha com 20 s, voto de mapa (iguais, diferentes, aleatório), carregamento com prazo, versão diferente não senta, lote de outro assento/partida/fora de ordem é recusado, W.O. pelo Hub, ranking sai da re-simulação (inclusive quando os dois clientes mentem o vencedor), log apagado no fim.
+- `npx electron test/sim-jogos.js` (luta): dois apps reais escolhem João Gomes e Chico, socos roteirizados tiram vida nos dois, um terceiro app assistindo (inclusive entrando no meio) chega ao mesmo checksum; fotos.
+- Medição de uma luta real com o dono e um amigo: p95 do ping ao Hub e rollbacks dentro do aceitável; Codex revisa o código antes de publicar.
