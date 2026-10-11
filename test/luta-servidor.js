@@ -149,11 +149,13 @@ const until = async (fn, ms = 8000, step = 50) => { const t0 = Date.now(); while
       }
     };
     const iv = setInterval(tick, 8); timers.push(iv);
-    const acabou = await until(() => T(A)?.phase === 'open' && T(A).result?.matchId === matchId, 90000, 100);
+    // the result is kept from the moment the table reopens: the next match (queue) may start right after and clear it
+    let result = null;
+    const acabou = await until(() => { const t = T(A); if (t?.phase === 'open' && t.result?.matchId === matchId) result = t.result; return !!result; }, 90000, 100);
     clearInterval(iv);
     await wait(400);
     esp.avancar([], true);           // the spectator runs ~18 ticks behind on purpose: let it catch up
-    return { acabou, sessoes, esp, recusas, matchId, result: T(A).result };
+    return { acabou, sessoes, esp, recusas, matchId, result };
   }
   // Ana walks in and throws heavy punches; Beto stands still.
   const roteiroAna = (a, s) => {

@@ -77,7 +77,7 @@ const SUPERS = {
   ],
   nami: [
     'SUPER Maremoto, part 1: 1) raising the staff high, water swirling around her tail, 2) spinning the staff overhead, 3) both arms up summoning, hair flowing, 4) thrusting the staff forward sending a giant wave, 5) holding the pose as the wave goes, 6) tail flick, satisfied.',
-    'SUPER Maremoto, part 2: 1) eyes turned into gold coin symbols, greedy grin, 2) catching falling coins with both hands, 3) hugging a pile of coins, 4) a cartoon bonk punch forward with a fist, 5) holding up a receipt with a smile, 6) blowing a kiss, twirling the staff.',
+    'SUPER Maremoto, part 2 (she is the mermaid tide caller, not a pirate): 1) spinning the staff and conjuring a water bubble in front of her, 2) thrusting the staff to launch the bubble forward, 3) pointing the staff forward sending a bouncing stream of water, 4) swirling the staff overhead, healing water spiraling around her tail, 5) raising the staff high blessing herself with glowing water, 6) graceful victory twirl on her tail, smiling.',
   ],
 };
 

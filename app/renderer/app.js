@@ -3513,6 +3513,8 @@ async function loadGame(roomId) {
   if (!r?.ok || engine.roomId !== roomId) return;
   game.offset = r.now - Date.now();
   game.table = r.table;
+  // joining a call with a table already open: the light card, unless I opened it or sit at it
+  if (r.table) game.minimizado = r.table.by !== S.me.id && gameSeatOf(r.table, S.me.id) < 0;
   mark('stage');
 }
 function resetGame() { golfDrop(); Object.assign(game, { roomId: null, table: null, sel: null, hidden: null, minimizado: false }); if (S.focusKey === 'game') S.focusKey = null; }

@@ -198,11 +198,12 @@ def(44, CINE({ nome: 'levanta', arte: ['super2-a', 1, 1, 1], velha: 'super-arise
       sons: [[5, 'level-up'], [20, 'sombra'], [124, 'whoosh-forte'], [170, 'level-up']] } } }));
 def(47, CINE({ nome: 'maremoto', arte: ['super2-a', 1, 3, 3], velha: 'super-maremoto', startup: 22, active: 4, recovery: 28,
   proj: PRJ({ em: 22, vx: 900, w: 300, h: 420, y: 0, vida: 130, dmg: 30, arte: 'nami/maremoto', k: 1.0, dy: -230 }),
-  cine: { dur: 220, golpes: [[5, 100], [110, 20], [125, 20], [140, 20], [172, 90]], reacao: [[0, 5], [50, 2], [172, 4]],
-    cena: { falas: [[0, 'MAREMOTO!'], [60, 'ATORDOADO!'], [110, 'BERRIES!'], [190, '+300% DE JUROS']], vitima: [[0, 'sobe'], [50, 'normal']],
+  cine: { dur: 220, golpes: [[5, 100], [110, 20], [125, 20], [140, 20], [172, 90]], reacao: [[0, 5], [50, 2], [100, 1], [150, 2], [172, 4]],
+    cena: { falas: [[0, 'MAREMOTO!'], [55, 'ATORDOADO!'], [105, 'PRISÃO AQUÁTICA!'], [150, 'FLUXO E REFLUXO!']], vitima: [[0, 'sobe'], [50, 'normal']],
       objetos: [{ fx: 'nami/maremoto', de: 0, ate: 40, alvo: 'v', dy: -230, k: 1.0, anim: 'atravessa' }, { fx: 'nami/espuma', de: 48, ate: 70, alvo: 'v', dy: -40, k: 0.8, uma: true },
-        { fx: 'comum/tontura', de: 50, ate: 170, alvo: 'v', dy: -430, k: 0.5 }, { fx: 'nami/s2-moedas', de: 108, ate: 170, alvo: 'v', dy: -260, k: 0.8 }],
-      sons: [[0, 'onda'], [50, 'queda-chao'], [108, 'moedas'], [140, 'ka-ching'], [172, 'soco-forte']] } } }));
+        { fx: 'comum/tontura', de: 50, ate: 105, alvo: 'v', dy: -430, k: 0.5 }, { fx: 'nami/bolha', de: 100, ate: 150, alvo: 'v', dy: -220, k: 0.9 },
+        { fx: 'nami/projetil-agua', de: 148, ate: 172, alvo: 'v', dy: -230, k: 0.6, luz: true }, { fx: 'nami/espuma', de: 170, ate: 195, alvo: 'v', dy: -200, k: 0.8, uma: true }],
+      sons: [[0, 'onda'], [50, 'queda-chao'], [100, 'borbulha'], [148, 'agua'], [172, 'agua']] } } }));
 
 // Which special each button does: esp1 = Especial, esp2 = forward + Especial, super = Especial + heavy punch
 // with a full meter. Fighters without an entry have no specials.

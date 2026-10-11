@@ -351,10 +351,13 @@ function resolverGolpes(s, ctx, inps, ev) {
     if (contraAtivo(s, d)) { res[p] = { id, contra: true }; continue; }
     res[p] = { id, bloqueio: m.agarrao ? 0 : podeDefender(s, d, inps[1 - p], m.nivel) };
   }
-  let stop = 0;
+  // plain hits first (trades included); a cinematic super starts after, only if its attacker is still up and
+  // attacking (a super is invulnerable while it hits, so a real trade with one is rare, but the rule is symmetric)
+  let stop = 0, cine = -1;
   for (let p = 0; p < 2; p++) {
     const r = res[p];
     if (!r) continue;
+    if (MOVES[r.id].cine && !r.bloqueio && !r.contra) { if (cine < 0) cine = p; else cine = 2; continue; }
     const a = fb(p), d = fb(1 - p), m = MOVES[r.id];
     s[a + F.HIT] = 1; s[a + F.MHIT] = s[a + F.STF];
     const dir = s[d + F.X] > s[a + F.X] ? 1 : s[d + F.X] < s[a + F.X] ? -1 : s[a + F.FACE];
@@ -365,8 +368,11 @@ function resolverGolpes(s, ctx, inps, ev) {
       stop = Math.max(stop, aplicarGolpe(s, 1 - p, MOVES[cid], cid, 0, -dir, ev));
       continue;
     }
-    if (m.cine && !r.bloqueio) { iniciarCine(s, p, r.id, ev); return; }
     stop = Math.max(stop, aplicarGolpe(s, p, m, r.id, r.bloqueio, dir, ev));
+  }
+  if (cine === 0 || cine === 1) {
+    const a = fb(cine);
+    if (s[a + F.ST] === ST.ATTACK && s[a + F.HP] > 0) { s[a + F.HIT] = 1; iniciarCine(s, cine, res[cine].id, ev); return; }
   }
   if (stop) s[G.HITSTOP] = stop;
 }
@@ -482,7 +488,7 @@ function projeteis(s, ctx, inps, ativo, ev) {
     }
   }
   if (!ativo) return;
-  let stop = 0;
+  let stop = 0, cine = -1, cineId = 0;
   for (let i = 0; i < PJ_N; i++) {
     const q = pj(i);
     if (!s[q + PJ.ON]) continue;
@@ -498,9 +504,11 @@ function projeteis(s, ctx, inps, ativo, ev) {
     if (contraAtivo(s, d)) { s[d + F.HIT] = 1; if (ev) ev.push({ f: s[G.FRAME], t: 'contra', p: 1 - dono, m: s[d + F.MOVE] }); continue; }
     const dir = s[q + PJ.VX] > 0 ? 1 : -1;
     const bq = podeDefender(s, d, inps[1 - dono], pr.nivel);
-    if (MOVES[id].cine && !bq) { iniciarCine(s, dono, id, ev); return; }
+    if (MOVES[id].cine && !bq && cine < 0) { cine = dono; cineId = id; continue; }
     stop = Math.max(stop, aplicarGolpe(s, dono, pr, id, bq, dir, ev));
   }
+  // a projectile that catches starts its scene after the other hits of the tick, if both are still standing
+  if (cine >= 0 && s[fb(0) + F.HP] > 0 && s[fb(1) + F.HP] > 0) { iniciarCine(s, cine, cineId, ev); return; }
   if (stop) s[G.HITSTOP] = Math.max(s[G.HITSTOP], stop);
 }
 
