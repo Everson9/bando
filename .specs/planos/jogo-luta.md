@@ -1,5 +1,5 @@
 # Jogo de luta (Pancadaria do Bando)
-2026-10-10 · bando · decidido pelo dono (13 perguntas no interrogatório) + sessão (parte técnica) · revisado pelo Codex (rodada 1)
+2026-10-10 · bando · decidido pelo dono (13 perguntas no interrogatório) + sessão (parte técnica) · revisado pelo Codex (rodadas 1 e 2)
 
 Detalhe técnico (frame data, caixas, controles, assets, testes): `jogo-luta-detalhes.md`. A parte de **Rede**
 e de **mesa no servidor** de lá foi substituída pela seção Abordagem daqui depois da revisão. Quando os dois
@@ -34,14 +34,23 @@ Vale ranking. Também dá para treinar sozinho contra um boneco e jogar 2 no mes
   acima de ~100 ms). Mesmo com ela, cada lutador continua mandando os próprios botões ao Hub para o log.
 - **Servidor** (`web/src/games.js` + tabela nova): jogo `luta` com 2 assentos, fila e rei da mesa. A luta usa as
   fases que o código já entende (`open` = escolha, `playing` = carregando + lutando) e guarda a sub-etapa em
-  `luta.etapa` (`escolha` → `carregando` → `luta`); `gameDeadline`/`gameTick`/`gameLeft`/`gameFinish` ganham o
-  ramo da luta (prazos: 20 s por tela de escolha, 30 s de carregamento, W.O. depois de 10 s sem lote de um assento
-  com o outro ativo, decidido pelo Hub). O log de botões **não entra no estado da mesa** (não passa pelo `gameSet`
-  nem pelo broadcast da mesa): vai numa tabela própria `luta_log(matchId, assento, de, ate, bytes)`, com teto de
-  ~16 mil quadros por partida, e é apagado quando o ranking fecha (ou 24 h depois, se a partida morreu).
-- **Ranking sempre pela re-simulação**: no fim, o servidor roda o `sim` com os botões que **cada assento mandou
-  pelo próprio socket** e o resultado dele é o que vale (o DO `GolfSim` já roda simulação; ~11 mil quadros levam
-  poucos ms). O que os clientes dizem é só conferência. `SIM_VER` do servidor tem que bater com o dos dois.
+  `luta.etapa`: `boneco` (20 s) → `mapa` (20 s) → `carregando` (30 s) → `luta` → `apurando`. Cada sub-etapa tem
+  prazo próprio em `luta.prazo`; `gameDeadline`/`gameTick`/`gameLeft` ganham o ramo da luta. **Saída ou prazo
+  estourado antes de `luta`** cancela a partida sem ranking e a mesa volta para `open` (a fila segue). Saída em
+  `luta` = W.O. para quem ficou (conta no ranking), e W.O. também depois de 10 s sem lote de um assento com o outro
+  ativo, sempre decidido pelo Hub.
+- **Lotes idempotentes e presos ao relógio do servidor**: o Hub devolve a cada lote o último quadro aceito daquele
+  assento (`game:ack`). Ao reconectar, o cliente recebe esse número e reenvia dali; trecho repetido com os mesmos
+  bytes é ignorado, com bytes diferentes é recusado. O Hub recusa lote que passe de `quadro esperado pelo relógio
+  do servidor desde o início da luta + 30` (ninguém manda botão do futuro para segurar W.O. ou encher o log).
+- **Log fora do estado da mesa**: o log de botões não passa pelo `gameSet` nem pelo broadcast da mesa: vai numa
+  tabela própria `luta_log(matchId, assento, de, ate, bytes)`, com teto de **14 mil quadros por assento** (melhor de
+  3 dá ~10,8 mil mais intros e K.O.), e é apagado quando o ranking fecha (ou 24 h depois, se a partida morreu).
+- **Ranking sempre pela re-simulação, fora do Hub**: no fim da luta a mesa entra em `apurando` e o Hub manda o log
+  (os botões que **cada assento mandou pelo próprio socket**) ao DO `GolfSim`, que roda o `sim` e devolve vencedor e
+  checksum; o Hub não trava esperando (é um `fetch` assíncrono) e só então grava ranking, pódio e rei da mesa por um
+  caminho próprio da luta (`lutaApurar`), sem mexer no `gameFinish` síncrono dos outros jogos. Sem resposta em 10 s:
+  partida sem ranking. O que os clientes dizem é só conferência. `SIM_VER` do servidor tem que bater com o dos dois.
 - **Plateia**: recebe `game:frames` e roda o mesmo `sim`, uns 300 ms atrás. Quem entra no meio recebe o log desde
   o quadro 0 e avança rápido sem desenhar (nada de estado vindo de jogador).
 - **Versão**: guarda por jogo, não global: `LUTA_MIN_VER` vale para abrir/sentar/assistir a mesa de luta, e o
@@ -99,6 +108,10 @@ mesa (23), cota e tamanho de mensagem (24, 25), W.O. pelo Hub (26), prazo de car
 teto e retenção do log (29), medição (30), alternativa mais simples (31: adotada).
 Rejeitados: nenhum.
 
+**Rodada 2** — aceitos os 6: duas telas de escolha com prazo próprio (1), re-simulação assíncrona no `GolfSim`
+com caminho próprio de apuração (2), ack e reenvio idempotente na reconexão (3), teto por assento (4), lote preso
+ao relógio do servidor (5), saída antes da luta cancela sem ranking (6).
+
 ## Fora de escopo
 - Mais de 2 lutadores ao mesmo tempo (2x2, times, todos contra todos) e torneio chaveado.
 - Conexão direta P2P na fase 1 (só entra se a medição pedir).
@@ -113,6 +126,6 @@ Rejeitados: nenhum.
 Fase 1 (a que vai para a turma):
 - `node test/luta-sim.js`: 10 mil quadros com as mesmas entradas dão o mesmo checksum; synctest (voltar 1 a 8 quadros e refazer) sem divergência; o build do servidor e o do app dão o mesmo `SIM_VER`.
 - `node test/luta-rollback.js`: dois clientes ligados por um "Hub" falso com 60 ms ± 20 e um engasgo de 500 ms terminam 3 rounds com estados iguais; refazer 8 quadros < 2 ms.
-- `node test/jogos.js` (luta): mesa, fila/rei da mesa, escolha com 20 s, voto de mapa (iguais, diferentes, aleatório), carregamento com prazo, versão diferente não senta, lote de outro assento/partida/fora de ordem é recusado, W.O. pelo Hub, ranking sai da re-simulação (inclusive quando os dois clientes mentem o vencedor), log apagado no fim.
+- `node test/jogos.js` (luta): mesa, fila/rei da mesa, escolha com 20 s, voto de mapa (iguais, diferentes, aleatório), carregamento com prazo, saída antes da luta cancela sem ranking, versão diferente não senta, lote de outro assento/partida/fora de ordem/do futuro é recusado, reenvio depois de reconectar é aceito sem duplicar, W.O. pelo Hub, ranking sai da re-simulação (inclusive quando os dois clientes mentem o vencedor), log apagado no fim.
 - `npx electron test/sim-jogos.js` (luta): dois apps reais escolhem João Gomes e Chico, socos roteirizados tiram vida nos dois, um terceiro app assistindo (inclusive entrando no meio) chega ao mesmo checksum; fotos.
 - Medição de uma luta real com o dono e um amigo: p95 do ping ao Hub e rollbacks dentro do aceitável; Codex revisa o código antes de publicar.
