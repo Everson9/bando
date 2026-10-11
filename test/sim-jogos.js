@@ -95,15 +95,17 @@ async function main() {
   // Click a square on the real board (the move goes through the UI, not the net directly).
   const sq = (w, s) => js(w, `const b = document.querySelector('.tile[data-key="game"] [data-sq="${s}"]'); if (!b) return false; b.click(); return true`);
   // Clicks a button of the game tile, waiting up to 3 s for it to show (the tile redraws on the next frame).
-  const btn = (w, act) => js(w, `for (let k = 0; k < 30; k++) { const b = document.querySelector('.tile[data-key="game"] [data-act="${act}"]'); if (b) { b.click(); return true; } await new Promise((r) => setTimeout(r, 100)); } return false`);
+  const btn = (w, act) => js(w, `for (let k = 0; k < 30; k++) { const b = document.querySelector('.tile[data-key^="game"] [data-act="${act}"]'); if (b) { b.click(); return true; } await new Promise((r) => setTimeout(r, 100)); } return false`);
 
   // Ana opens a chess table through the control bar and the modal.
   await js(ana, `document.querySelector('.stage-controls [data-a="game"]').click(); return 1`);
   await wait(400);
   await js(ana, `document.querySelector('.modal [data-go]').click(); return 1`);
   let a = await poll(ana, (s) => s?.tile);
-  let b = await poll(beto, (s) => s?.tile);
-  ok(a?.game === 'chess' && b?.tile, 'Ana abriu mesa de xadrez pelo botão; o quadrado aparece nos dois', JSON.stringify(b));
+  // Who did not open nor sit gets only the light card (no board, no 3D, nothing running) with Sentar/Ver a mesa.
+  const card = await js(beto, `for (let k = 0; k < 50; k++) { const c = document.querySelector('.tile[data-key="game-off"]'); if (c) return { sentar: !!c.querySelector('[data-act="gsit"]'), ver: !!c.querySelector('[data-act="gshow"]'), board: !!document.querySelector('.gboard') }; await new Promise((r) => setTimeout(r, 100)); } return null`);
+  ok(a?.game === 'chess' && a.tile && card?.sentar && card.ver && !card.board, 'Ana abriu mesa de xadrez: ela vê o tabuleiro, o Beto só o cartão leve com Sentar', JSON.stringify(card));
+  await shot(beto, 'jogos-cartao-leve');
   await btn(beto, 'gsit');
   a = await poll(ana, (s) => s?.seats.length === 2);
   ok(a.seats.length === 2, 'Beto sentou pelo botão');
@@ -312,7 +314,7 @@ async function main() {
   ana.webContents.sendInputEvent({ type: 'mouseUp', x: prect.x, y: prect.y + 112, button: 'left', clickCount: 1 });
   // Beto watches: the whole table from above and Ana's cue pulling back before the balls move.
   let bw = null;
-  for (let k = 0; k < 40 && !bw; k++) { bw = await js(beto, `const v = window.__bando.game.golf; return v.anim?.strike && !v.anim.local ? { pre: v.anim.startMs - (Date.now() + window.__bando.game.offset), cue: v.cue.visible, y: v.camera.position.y } : null`); if (!bw) await wait(50); }
+  for (let k = 0; k < 40 && !bw; k++) { bw = await js(beto, `const v = window.__bando.game.golf; return v.anim?.strike && !v.anim.local && v.cue.visible ? { pre: v.anim.startMs - (Date.now() + window.__bando.game.offset), cue: v.cue.visible, y: v.camera.position.y } : null`); if (!bw) await wait(50); }
   ok(bw && bw.pre > 100 && bw.cue, 'quem assiste: o taco da Ana puxa e bate antes das bolas andarem', JSON.stringify(bw));
   pa = await ppoll(ana, (s) => s.seq === 1, 8000);
   ok(pa?.seq === 1, 'quebra: arrastar e soltar deu a tacada (com o taco)', JSON.stringify(pa));

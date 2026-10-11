@@ -93,7 +93,7 @@ async function main() {
   };
   const T = (w) => js(w, `const t = window.__bando.game.table; return t ? { phase: t.phase, game: t.game, seats: t.seats.map((s) => s.userId), queue: t.queue, etapa: t.luta?.etapa, luta: t.luta, result: t.result, matchId: t.matchId, host: !!document.querySelector('.tile[data-key="game"] .luta-host') } : null`);
   const poll = async (w, f, ms = 10000) => { const t0 = Date.now(); let s; while (Date.now() - t0 < ms) { s = await T(w); if (f(s)) return s; await wait(200); } return s; };
-  const btn = (w, act) => js(w, `for (let k = 0; k < 30; k++) { const b = document.querySelector('.tile[data-key="game"] [data-act="${act}"]'); if (b) { b.click(); return true; } await new Promise((r) => setTimeout(r, 100)); } return false`);
+  const btn = (w, act) => js(w, `for (let k = 0; k < 30; k++) { const b = document.querySelector('.tile[data-key^="game"] [data-act="${act}"]'); if (b) { b.click(); return true; } await new Promise((r) => setTimeout(r, 100)); } return false`);
   const clicar = (w, sel) => js(w, `for (let k = 0; k < 30; k++) { const b = document.querySelector('.tile[data-key="game"] ${sel}'); if (b) { b.click(); return true; } await new Promise((r) => setTimeout(r, 100)); } return false`);
   const ids = await Promise.all(W.map((w) => js(w, 'return window.__bando.S.me.id')));
 

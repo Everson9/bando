@@ -3113,7 +3113,11 @@ function renderStage() {
       el.className = `tile watch-tile-wrap ${el.classList.contains('enter') ? 'enter' : ''}`;
       $('.tag', el).hidden = true;
       const tb = game.table;
-      const html = `<div class="watch-card">${icon('game')}<b>Mesa de ${GAME_NAMES[tb.game]}</b><small class="muted">${tb.phase === 'playing' ? 'partida rolando' : `${tb.seats.length} sentado${tb.seats.length === 1 ? '' : 's'}, esperando`}</small><button class="btn primary" data-act="gshow">Abrir</button></div>`;
+      if (game.golf) golfDrop();   // a minimized table costs nothing: the view and its loop go away
+      const nomes = tb.seats.map((x) => esc(user(x.userId).name)).join(' x ');
+      const podeSentar = tb.phase !== 'playing' && tb.seats.length < gameMax(tb) && gameSeatOf(tb, S.me.id) < 0;
+      const sub = tb.phase === 'playing' ? `${nomes} jogando` : tb.seats.length ? `${nomes} esperando` : 'mesa vazia';
+      const html = `<div class="watch-card">${icon('game')}<b>Mesa de ${GAME_NAMES[tb.game]}</b><small class="muted">${sub}</small><div style="display:flex;gap:8px">${podeSentar ? '<button class="btn primary" data-act="gsit">Sentar</button>' : ''}<button class="btn ${podeSentar ? '' : 'primary'}" data-act="gshow">${tb.phase === 'playing' ? 'Assistir' : 'Ver a mesa'}</button></div></div>`;
       if (body.dataset.sig !== html) { body.innerHTML = html; body.dataset.sig = html; body.dataset.kind = 'game-off'; }
       return;
     }
@@ -3534,7 +3538,9 @@ net.on('game:update', ({ roomId, table, now }) => {
     if (gameSeatOf(table, S.me.id) >= 0) game.minimizado = false;
     if (!game.minimizado) S.focusKey = 'game';
   }
-  if (!before || before.created !== table.created) game.minimizado = false;   // a new table starts open
+  // a new table opens only for whoever opened it or sits: everybody else gets the light card (no 3D, no
+  // fight art downloaded, no animation loop) until they choose to sit or watch (owner, 11/10)
+  if (!before || before.created !== table.created) game.minimizado = table.by !== S.me.id && gameSeatOf(table, S.me.id) < 0;
   if (table.turn !== before?.turn || table.matchId !== before?.matchId) game.sel = null;
   if (!VIEW_GAMES.has(table.game) && table.phase === 'playing') {
     if (before?.phase === 'playing' && table.turn !== before.turn) sfx(table.turn && gameSeatOf(table, S.me.id) === GAME_COLORS.indexOf(table.turn) ? 'myTurn' : 'move', gameVolume);
