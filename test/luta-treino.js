@@ -22,7 +22,7 @@ app.whenReady().then(async () => {
     console.log(`caixas salvas: dados/${slug}.js`);
   });
   const par = process.argv.includes('--par') ? process.argv[process.argv.indexOf('--par') + 1].split(',') : null;   // --par balestrin,nami
-  await win.loadFile(path.join(__dirname, '..', 'app', 'renderer', 'games', 'luta', 'treino.html'), par ? { query: { p1: par[0], p2: par[1] } } : undefined);
+  await win.loadFile(path.join(__dirname, '..', 'app', 'renderer', 'games', 'luta', 'treino.html'), par ? { query: { p1: par[0], p2: par[1], ...(process.argv.includes('cine') ? { modo: 'boneco' } : {}) } } : undefined);
   if (!foto) return;
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const key = (code, type) => win.webContents.sendInputEvent({ type, keyCode: code });

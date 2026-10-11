@@ -140,7 +140,7 @@ def(14, CINE({ nome: 'ta-impossivel', arte: ['super2-a', 2, 2, 2], velha: 'super
 def(17, CINE({ nome: 'eu-quero-eu-posso', arte: ['super2-a', 0, 2, 2], velha: 'super-reacao-em-cadeia', ...PEGA, avanca: 800,
   cine: { dur: 220, golpes: [[90, 30], [110, 30], [130, 30], [150, 30], [178, 160]], reacao: [[0, 0], [60, 2], [176, 3]],
     cena: { falas: [[48, 'EU QUERO, EU POSSO!'], [105, 'PREENCHIMENTO!'], [200, 'CRAZY, CARA!']],
-      objetos: [{ fx: 'cariani/s2-carrinho.webp', de: 50, ate: 176, alvo: 'entre', dy: -110, k: 0.4, anim: 'entra' }, { fx: 'cariani/s2-nuvem-rosa', de: 174, ate: 210, alvo: 'v', dy: -220, k: 1.1, uma: true }],
+      objetos: [{ fx: 'cariani/s2-carrinho.webp', de: 50, ate: 176, alvo: 'a', dx: -150, dy: -110, k: 0.36, anim: 'entra', atras: true }, { fx: 'cariani/s2-nuvem-rosa', de: 174, ate: 210, alvo: 'v', dy: -220, k: 1.1, uma: true }],
       tinta: [[95, '#7ddc6a', 0.3], [176, '#ff6fb5', 0.5]], sons: [[176, 'explosao']] } } }));
 def(20, CINE({ nome: 'tome-bistecone', arte: ['super2-a', 2, 4, 4], velha: 'super-raid', ...PEGA,
   cine: { dur: 190, golpes: [[75, 70], [95, 70], [115, 140]], reacao: [[0, 0], [75, 2], [115, 5], [150, 3]],

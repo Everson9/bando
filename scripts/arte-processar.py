@@ -34,6 +34,24 @@ def black_to_alpha(cell):
     return np.dstack([rgb, alpha]).astype(np.uint8)
 
 
+def dark_to_alpha(cell):
+    """Opaque art the generator drew over a dark glow instead of magenta: the dark area connected to the cell's
+    border becomes transparent (grown from the edges, so the black outlines inside the drawing stay)."""
+    a = np.asarray(cell.convert('RGB')).astype(np.int16)
+    dark = a.max(axis=2) < 70
+    fundo = np.zeros_like(dark)
+    fundo[0, :] = dark[0, :]; fundo[-1, :] = dark[-1, :]; fundo[:, 0] = dark[:, 0]; fundo[:, -1] = dark[:, -1]
+    while True:
+        g = fundo.copy()
+        g[1:, :] |= fundo[:-1, :]; g[:-1, :] |= fundo[1:, :]; g[:, 1:] |= fundo[:, :-1]; g[:, :-1] |= fundo[:, 1:]
+        g &= dark
+        if (g == fundo).all():
+            break
+        fundo = g
+    alpha = np.where(fundo, 0, 255).astype(np.uint8)
+    return np.dstack([a.astype(np.uint8), alpha])
+
+
 def trim(rgba, pad=8):
     ys, xs = np.nonzero(rgba[..., 3] > 8)
     if len(ys) == 0:
@@ -79,7 +97,8 @@ def processar(it):
     for i in range(6):
         c, r = i % 3, i // 3
         cell = im.crop((round(c * cw), round(r * ch), round((c + 1) * cw), round((r + 1) * ch))).resize((512, 512), Image.LANCZOS)
-        rgba = black_to_alpha(cell) if it.get('fundo') == 'preto' else key_out(cell)
+        fundo = it.get('fundo')
+        rgba = black_to_alpha(cell) if fundo == 'preto' else dark_to_alpha(cell) if fundo == 'escuro' else key_out(cell)
         Image.fromarray(rgba).save(folder / f'{folder.name}_{i + 1:02d}.webp', 'WEBP', quality=88, method=6)
     return 'feito'
 

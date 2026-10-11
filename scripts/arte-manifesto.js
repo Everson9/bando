@@ -203,9 +203,14 @@ const LUZ = new Set(['fx-comum-impacto-leve', 'fx-jesus-agua', 'fx-comum-impacto
   'fx-comum-aura', 'fx-comum-fumaca-sumir', 'fx-comum-cura', 'fx-balestrin-aura-pre-treino', 'fx-cariani-explosao-quimica',
   'fx-cariani-nuvem-veneno', 'fx-cariani-moleculas', 'fx-eddie-murphy-ondas-risada', 'fx-keanu-flash-disparo',
   'fx-jesus-luz-divina', 'fx-jesus-projetil-luz', 'fx-ryan-gosling-rastro-escorpiao', 'fx-chico-science-onda-sonora',
-  'fx-nami-projetil-agua', 'fx-nami-espuma']);
+  'fx-nami-projetil-agua', 'fx-nami-espuma',
+  // the cinematic supers' glowing effects (the generator drew them over a dark glow anyway)
+  'fx-nami-s2-moedas', 'fx-marina-silva-s2-cosmos', 'fx-jesus-s2-paes', 'fx-cariani-s2-nuvem-rosa', 'fx-caneta-azul-s2-tinta', 'fx-keanu-s2-codigo']);
+// opaque drawings that came over a dark background: cut from the edges (arte-processar.py dark_to_alpha)
+const ESCURO = new Set(['fx-chico-science-s2-caranguejo', 'fx-peter-griffin-s2-nuvem-briga']);
 const BLACK = 'Pure solid black background (#000000) filling the whole canvas edge to edge, no gradient, no vignette, no colored haze in the background: the effect is composited additively in the game, so only the effect itself has color and light';
 for (const it of items) {
+  if (ESCURO.has(it.id)) it.fundo = 'escuro';
   if (LUZ.has(it.id)) { it.fundo = 'preto'; it.prompt = it.prompt.replace(MAGENTA, BLACK).replace(/clear magenta space/g, 'clear black space'); }
 }
 
