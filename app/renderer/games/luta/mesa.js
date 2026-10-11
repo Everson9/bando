@@ -72,6 +72,7 @@ export class LutaView {
     this.assets.iniciar();
     this.entrada = new Entrada(window);
     this.cfg = carregarConfig();
+    try { this.bot = localStorage.getItem('bando.lutaBot') === 'true'; } catch { this.bot = false; }
     this.mapa = mapaTeclas(this.cfg);
     this.niveis = () => this.cfg;
     this.sons = null;
@@ -158,7 +159,7 @@ export class LutaView {
   // from a reconnect) starts from the server's log.
   async montarLuta(tb) {
     const L = tb.luta, mid = tb.matchId;
-    this.matchId = mid; this.resultado = null; this.fimEnviado = false;
+    this.matchId = mid; this.resultado = null; this.fimEnviado = false; this.cpuBot = null;
     const ctx = contexto(L.bonecos);
     const inicial = novoEstado(ctx, L.semente);
     const eu = this.assento();
@@ -236,7 +237,9 @@ export class LutaView {
     this.ultimo = agora;
     while (this.acc >= PASSO) {
       this.acc -= PASSO;
-      const inp = this.entrada.teclado(this.mapa) | this.entrada.controle(0);
+      // preview/test bot (localStorage bando.lutaBot): the CPU plays this seat instead of the keyboard
+      if (this.bot && !this.cpuBot) this.cpuBot = new CPU(this.sess.eu, 'medio', this.sess.ctx, 13);
+      const inp = this.bot ? this.cpuBot.entrada(this.sess.s) : this.entrada.teclado(this.mapa) | this.entrada.controle(0);
       this.sess.tick(inp);
       const s = this.sess.s;
       if (s[G.PHASE] === PH.END && !this.fimEnviado) {
