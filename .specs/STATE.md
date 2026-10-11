@@ -1,5 +1,10 @@
 # STATE
 
+## 11/10 madrugada (dono dormindo, /loop) — JOGO DE LUTA FASE 1 PRONTA (não publicada)
+- Online pelo Hub com rollback funcionando no app de verdade: `test/sim-luta.js` (Ana abre a mesa pelo botão, Beto senta, Caio na fila e assistindo; escolha e mapa por clique; arte carrega; Ana bate pelo teclado; 3 apps terminam no mesmo estado; servidor apura 2 x 0 pela re-simulação; ranking aba Luta; próxima luta começa sozinha com o Caio). Servidor: `test/luta-servidor.js` 37/37 (validação de lotes, W.O., fim falso sem ranking, cancelar antes da luta). Outros jogos: `test/jogos.js` verde.
+- Peças: `web/src/luta.js` (+ganchos em `games.js`, `LUTA_MIN_VER` = 0.2.46), `app/renderer/games/luta/{rollback,mesa,assets,sons,elenco,apurar,versao}.js`, `scripts/{luta-atlas.py,luta-subir.js,luta-simver.js}`, rota `/luta/*` no Worker.
+- Para lançar: `node scripts/luta-subir.js --remote` (28 MB pro R2, produção), Codex revisar, versão 0.2.46 (app + servidor), medir ping com o dono.
+
 ## 11/10 ~madrugada — voz robotizada: diagnóstico + medição do RED no SFU (só doc, nada no app)
 - **Diagnóstico pelos relatórios `voice-bad`** (09-10/10): 3 tipos de robô. (1) **Perda no recebimento**: dono na call de 4 (SFU) perdia ~3% de TODOS os amigos por igual, com picos nos mesmos minutos, enquanto outros na mesma call recebiam os mesmos amigos com 0% = rede/PC do dono (yasukin hoje igual). (2) **Atraso/rajada sem perda**: WDOBLIZ chega com 0% perda e 12-32% inventado (Wi-Fi dele); RED não ajuda, buffer já no teto 250 ms. (3) PC pesado: fora do alcance da rede.
 - **Medido: Cloudflare SFU NÃO aceita RED** (oferta com `red/48000` primeiro, resposta só `opus/PCMU/PCMA`). FEC forçado (field trial `WebRTC-Audio-OpusMinPacketLossRate`) não mudou nada em teste local. Registrado em `.specs/planos/voz-rede-ruim.md`. Código revertido, nada pendurado.

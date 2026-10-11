@@ -89,6 +89,12 @@ Vale ranking. Também dá para treinar sozinho contra um boneco e jogar 2 no mes
 - **Efeitos de luz em fundo preto com mistura aditiva** (sessão) — precisam do modo `lighter` no desenho.
 - **Variação de som sorteada pelo hash (quadro, evento)** (revisão) — o mesmo evento toca o mesmo som depois de um rollback e na plateia.
 
+## Andamento (11/10 madrugada)
+- Fase 0 e fase 1 implementadas e testadas (sem publicar): `sim.js`, `rollback.js` (sessão + espectador + retomada), servidor em `web/src/luta.js` + ganchos em `games.js`, atlas e manifesto (`scripts/luta-atlas.py`, `scripts/luta-subir.js`, rota `/luta/*`), tela no app (`luta/mesa.js` + `renderLutaTile` em `app.js`).
+- Testes: `test/luta-sim.js`, `test/luta-rollback.js`, `test/luta-servidor.js` (37), `test/sim-luta.js` (3 apps reais), `test/jogos.js` segue verde.
+- Desvios do plano: a escolha e o mapa vivem dentro de `playing` (sub-etapas `boneco`/`mapa`/`carregando`/`luta`/`apurando`) e não em `open`; o `setBackgroundThrottling` não precisou de IPC porque a janela principal já roda com `backgroundThrottling: false` (voz); a revanche começa sozinha 10 s depois do resultado.
+- Falta para lançar a fase 1: subir os assets pro R2 (`node scripts/luta-subir.js --remote`), Codex revisar o código, medir o ping p95 ao Hub com o dono, versão 0.2.46.
+
 ## Riscos e perguntas em aberto
 - **Onde o Hub mora**: é um DO único (`idFromName('main')`); se ele estiver longe do Brasil, o ping sobe e o
   rollback trabalha mais. A fase 1 mede (p95) antes de liberar para a turma; acima de ~100 ms, a conexão direta
