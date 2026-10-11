@@ -45,14 +45,14 @@ const def = (id, o) => { MOVES[id] = o; return id; };
 // João Gomes
 def(6, ESP({ nome: 'laco', arte: ['laco'], startup: 15, active: 8, recovery: 22, dmg: 76, hitstun: 0, derruba: true, caixa: [[60, -300, 330, 70]], hitstop: 8 }));
 def(7, ESP({ nome: 'pisada-piseiro', arte: ['pisada-piseiro'], startup: 18, active: 4, recovery: 24,
-  proj: PRJ({ em: 18, vx: 850, w: 150, h: 70, y: 0, vida: 70, dmg: 64, nivel: 'baixo', arte: 'joao-gomes/onda-chao', k: 0.55, dy: -50 }) }));
+  proj: PRJ({ em: 18, vx: 850, w: 150, h: 70, y: 0, vida: 70, dmg: 64, nivel: 'baixo', arte: 'joao-gomes/onda-chao', k: 0.55, dy: -50, impacto: 'comum/poeira' }) }));
 def(8, SUPER({ nome: 'super-vaquejada', arte: ['super-vaquejada'], startup: 18, active: 36, recovery: 24, dmg: 70, hitstun: 22,
   caixa: [[0, -380, 260, 380]], avanca: 1400, multi: 9, acessorio: { fx: 'joao-gomes/cavalo', k: 1.0, dx: -10, dy: -170, atras: true } }));
 // Chico Science
 def(9, ESP({ nome: 'alfaia', arte: ['alfaia'], startup: 15, active: 4, recovery: 18,
   proj: PRJ({ em: 15, vx: 1100, h: 160, vida: 80, dmg: 67, push: 800, arte: 'chico-science/onda-sonora', k: 0.6, dy: -230 }) }));
 def(10, ESP({ nome: 'caranguejo', arte: ['caranguejo'], startup: 20, active: 4, recovery: 24,
-  proj: PRJ({ em: 20, vx: 440, w: 110, h: 80, y: 0, vida: 200, dmg: 60, nivel: 'baixo', hitstun: 22, blockstun: 14, push: 500, arte: 'chico-science/caranguejo', k: 0.38, dy: -55 }) }));
+  proj: PRJ({ em: 20, vx: 440, w: 110, h: 80, y: 0, vida: 200, dmg: 60, nivel: 'baixo', hitstun: 22, blockstun: 14, push: 500, arte: 'chico-science/caranguejo', k: 0.38, dy: -55, impacto: 'chico-science/lama' }) }));
 def(11, SUPER({ nome: 'super-manguebeat', arte: ['super-manguebeat'], startup: 20, active: 40, recovery: 22, dmg: 65, hitstun: 20, invul: 26,
   caixa: [[-80, -420, 620, 420]], multi: 12, acessorio: { fx: 'chico-science/onda-sonora', k: 1.25, dx: 260, dy: -230, luz: true } }));
 // Balestrin: close and heavy
@@ -62,7 +62,7 @@ def(14, SUPER({ nome: 'super-dia-de-perna', arte: ['super-dia-de-perna'], startu
   caixa: [[-160, -220, 560, 220]], multi: 10, acessorio: { fx: 'balestrin/rachadura', k: 0.9, dx: 120, dy: -70 } }));
 // Cariani: chemistry zoner
 def(15, ESP({ nome: 'formula-molecular', arte: ['formula-molecular'], startup: 12, active: 4, recovery: 18,
-  proj: PRJ({ em: 12, vx: 1000, w: 90, h: 90, y: 200, vida: 90, dmg: 85, arte: 'cariani/ampola.webp', k: 0.22, dy: -45 }) }));
+  proj: PRJ({ em: 12, vx: 1000, w: 90, h: 90, y: 200, vida: 90, dmg: 85, arte: 'cariani/ampola.webp', k: 0.22, dy: -45, impacto: 'cariani/explosao-quimica' }) }));
 def(16, ESP({ nome: 'aula-na-lousa', arte: ['aula-na-lousa'], startup: 16, active: 4, recovery: 18,
   proj: PRJ({ em: 16, vx: 0, x0: 170, w: 150, h: 320, y: 0, vida: 240, escudo: true, arte: 'cariani/lousa.webp', k: 0.44, dy: -120 }) }));
 def(17, SUPER({ nome: 'super-reacao-em-cadeia', arte: ['super-reacao-em-cadeia'], startup: 20, active: 40, recovery: 22, dmg: 60,
@@ -130,11 +130,11 @@ def(44, SUPER({ nome: 'super-arise', arte: ['super-arise'], startup: 22, active:
   proj: PRJ({ em: 22, vx: 900, w: 200, h: 360, y: 0, vida: 120, dmg: 240, derruba: true, hitstop: 12, arte: 'jin-woo/cavaleiro-sombra', k: 0.8, dy: -190 }) }));
 // Nami: water zoner
 def(45, ESP({ nome: 'prisao-aquatica', arte: ['prisao-aquatica'], startup: 14, active: 4, recovery: 22,
-  proj: PRJ({ em: 14, vx: 800, w: 140, h: 140, vida: 90, dmg: 55, hitstun: 34, arte: 'nami/bolha', k: 0.45, dy: -70 }) }));
+  proj: PRJ({ em: 14, vx: 800, w: 140, h: 140, vida: 90, dmg: 55, hitstun: 34, arte: 'nami/bolha', k: 0.45, dy: -70, impacto: 'nami/espuma' }) }));
 def(46, ESP({ nome: 'fluxo-refluxo', arte: ['fluxo-refluxo'], startup: 12, active: 4, recovery: 18, cura: 50,
-  proj: PRJ({ em: 12, vx: 1200, w: 110, h: 100, y: 190, vida: 70, dmg: 50, arte: 'nami/projetil-agua', k: 0.42, dy: -55 }) }));
+  proj: PRJ({ em: 12, vx: 1200, w: 110, h: 100, y: 190, vida: 70, dmg: 50, arte: 'nami/projetil-agua', k: 0.42, dy: -55, impacto: 'nami/espuma' }) }));
 def(47, SUPER({ nome: 'super-maremoto', arte: ['super-maremoto'], startup: 22, active: 4, recovery: 28, invul: 24,
-  proj: PRJ({ em: 22, vx: 900, w: 300, h: 420, y: 0, vida: 130, dmg: 230, derruba: true, hitstop: 12, arte: 'nami/maremoto', k: 1.0, dy: -230 }) }));
+  proj: PRJ({ em: 22, vx: 900, w: 300, h: 420, y: 0, vida: 130, dmg: 230, derruba: true, hitstop: 12, arte: 'nami/maremoto', k: 1.0, dy: -230, impacto: 'nami/espuma' }) }));
 
 // Which special each button does: esp1 = Especial, esp2 = forward + Especial, super = Especial + heavy punch
 // with a full meter. Fighters without an entry have no specials.

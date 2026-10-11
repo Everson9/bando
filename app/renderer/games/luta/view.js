@@ -35,6 +35,8 @@ export class Tela {
       if (this.vistos.size > 600) this.vistos = new Set([...this.vistos].slice(-300));
       if (e.t === 'acerto') {
         const forte = e.dano > 60 || e.ko;
+        const proprio = MOVES[e.m]?.proj?.impacto;          // a special's own splash (water, chemicals, mud)
+        if (proprio) this.efeitos.push({ fx: proprio, x: e.x / FP, y: e.y / FP, t: 0, k: 0.6, luz: proprio.includes('explosao') });
         this.efeitos.push({ fx: forte ? 'comum/impacto-forte' : 'comum/impacto-leve', x: e.x / FP, y: e.y / FP, t: 0, k: forte ? 0.75 : 0.55, luz: true });
         if (forte) this.tremor = 8;
       }
