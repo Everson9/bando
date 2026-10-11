@@ -1,12 +1,14 @@
 # STATE
 
-## Pedidos do dono 11/10 (testou o preview) — em andamento, /loop
-1. Jogabilidade: dash (toque duplo frente/trás), andar +20%, pulo maior (passar por cima), mana nos especiais (I não pode ser infinito). [sim feito, faltam testes]
-2. Os 14 lutadores no online (só João/Chico era a decisão antiga).
-3. Lobby: o menu lateral de sentar/sair é ruim e bugado pra fechar/sair, **em TODOS os jogos**: trocar por lobby dentro da tela do jogo.
-4. Menu de pausa no meio do jogo (Esc/Start).
-5. Controle: aviso na tela ao conectar/desconectar, botões na ajuda/config, remapear botões.
-Não publicar. Preview: `env -u ELECTRON_RUN_AS_NODE npx electron test/luta-preview.js`.
+## 11/10 tarde — pedidos do dono FEITOS (dono fora, /loop; nada publicado). Ele testa de novo.
+Preview do Bando inteiro com bot: `env -u ELECTRON_RUN_AS_NODE npx electron test/luta-preview.js`.
+1. Jogabilidade (ff438a6): toque duplo frente = dash, toque duplo trás = backdash com invulnerabilidade no começo; andar +20%; pulo mais alto e longo (passa por cima); **mana** (barra azul embaixo do super): especial custa 28-56% por golpe, recarrega sozinha, dá 2 seguidos e depois respira; super não gasta mana; CPU respeita. Balanceamento refeito por torneio (43-56%).
+2. Os 14 lutadores no online (`ONLINE` = todos em `elenco.js`) — decisão do dono, item (1) do lançamento resolvido.
+3. Lobby novo em TODOS os jogos (902c237): sem painel lateral. Barra em cima (jogadores, status, Minimizar, Fechar mesa) + cartão de lobby sobre a mesa antes da partida (lugares "Lugar vago · Sentar", fila, quem assiste, ações). Minimizar virou flag da mesa (antes era por partida e a mesa voltava a cada revanche = o "bugado pra sair"). Miniatura mostra só o tabuleiro.
+4. Pausa na luta: Esc ou Start do controle (Continuar, Configurações, Minimizar, Desistir/Sair do treino). Treino pausa de verdade; online a luta segue pro outro lado.
+5. Controle: aviso ao conectar/desconectar, botões listados e remapeáveis nas Configurações (clica e aperta no controle).
+Testes verdes: luta-sim, luta-rollback, luta-servidor, jogos, sim-luta (15), sim-jogos (o "taco de quem assiste" da sinuca falhou 1 vez e passou na repetição: intermitente).
+Para lançar continua: Codex revisar (pedir ao dono), `node scripts/luta-subir.js --remote`, versão 0.2.46, medir ping.
 
 ## 11/10 ~04h45 — FIM DA NOITE (dono dormindo): jogo de luta pronto pra lançar, falta só o lançamento
 **O que o dono testa de manhã (2 min):** `env -u ELECTRON_RUN_AS_NODE npx electron test/luta-treino.js` — abre contra a CPU (médio). Tab troca modo (CPU médio/difícil/fácil, bonecos, 2 no PC), 1/2 trocam o lutador (os 14), J soco, U forte, K chute, baixo+K rasteira, **I especial, frente+I especial 2, I+U com a barra cheia = SUPER**, segurar pra trás defende.
