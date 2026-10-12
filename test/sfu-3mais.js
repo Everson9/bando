@@ -181,7 +181,9 @@ app.whenReady().then(async () => {
     for (const w of W) {
       // Raw fake mic (beep) so energy shows; shorter backoff and no flap limit so one run fits the
       // time box (the production timers are covered by test/sfu-mode-clock.js, with a fake clock).
-      await js(w, `const e = window.__bando.engine; e.settings.noise = 'off'; e.settings.gate = false; e.sfuCfg.backoffS = [20, 20]; e.sfuCfg.flapN = 99;
+      // The voice through the SFU itself (calls over 8, older apps): direct voice off here, it has its own
+      // test (test/voz-direta.js).
+      await js(w, `const e = window.__bando.engine; e.settings.noise = 'off'; e.settings.gate = false; e.settings.vozDireta = false; e.sfuCfg.backoffS = [20, 20]; e.sfuCfg.flapN = 99;
         window.__toasts = []; new MutationObserver((ms) => ms.forEach((m) => m.addedNodes.forEach((n) => n.textContent && window.__toasts.push(n.textContent)))).observe(document.querySelector('#toasts'), { childList: true });
         window.__bandoGo(${JSON.stringify(guild.id)}); return 1`);
     }

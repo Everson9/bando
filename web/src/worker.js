@@ -1109,8 +1109,11 @@ export class Hub extends DurableObject {
     // TURN relay is billed in the same 1 TB). Apps before 0.2.26 ignore it.
     const brake = this.brakeCheck();
     const sfuCap = brake.level;
+    // Voice straight between friends in SFU calls of 3-8 (plan voz-direta.md). On unless VOZ_DIRETA=0:
+    // the way back without a new app version (takes effect on each app's next join / ICE renewal).
+    const vozDireta = this.env.VOZ_DIRETA !== '0';
     // At 98%+ no new TURN credentials (see BRAKE.relayOffPct): STUN only, direct links still work.
-    if (!this.env.TURN_KEY_ID || !this.env.TURN_KEY_TOKEN || brake.relayOff) return json({ ok: true, iceServers: stun, relay: false, sfu, sfuCap });
+    if (!this.env.TURN_KEY_ID || !this.env.TURN_KEY_TOKEN || brake.relayOff) return json({ ok: true, iceServers: stun, relay: false, sfu, sfuCap, vozDireta });
     // Credential lifetime: 24 h normally; from 'off' (95%) 2 h, for every app, so that once the 98% cut
     // comes no credential handed out at 'off' relays for more than 2 h. Apps from 0.2.26 read iceTtl,
     // re-ask before it runs out and hand fresh servers to their open links (so a later ICE restart
@@ -1124,11 +1127,11 @@ export class Hub extends DurableObject {
       headers: { authorization: `Bearer ${this.env.TURN_KEY_TOKEN}`, 'content-type': 'application/json' },
       body: JSON.stringify({ ttl }),
     });
-    if (!r.ok) return json({ ok: true, iceServers: stun, relay: false, sfu, sfuCap, error: 'turn ' + r.status });
+    if (!r.ok) return json({ ok: true, iceServers: stun, relay: false, sfu, sfuCap, vozDireta, error: 'turn ' + r.status });
     const j = await r.json();
     // Drop port-53 URLs: many browsers/ISPs block them and they just slow ICE down.
     const ice = (j.iceServers ? [].concat(j.iceServers) : []).map((s) => ({ ...s, urls: [].concat(s.urls).filter((u) => !/:53(\?|$)/.test(u)) }));
-    return json({ ok: true, iceServers: [...ice, ...stun], relay: true, iceTtl: ttl, sfu, sfuCap });
+    return json({ ok: true, iceServers: [...ice, ...stun], relay: true, iceTtl: ttl, sfu, sfuCap, vozDireta });
   }
 
   // Thin proxy to Cloudflare Realtime SFU (keeps the app token server-side). Used for lives with
@@ -1890,7 +1893,7 @@ export class Hub extends DurableObject {
             try { const o = JSON.parse([...this.sql.exec('SELECT v FROM kv WHERE k = ?', 'sfu:' + sess)][0]?.v || 'null'); if (o && Date.now() - o.at > 3600_000) this.sql.exec('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', 'sfu:' + sess, JSON.stringify({ ...o, at: Date.now() })); } catch {}
           }
           v.sfu = x && typeof x.session === 'string' && typeof x.video === 'string'
-            ? { session: mine ? sess : '', video: x.video.slice(0, 100), audio: typeof x.audio === 'string' ? x.audio.slice(0, 100) : null }
+            ? { session: mine ? sess : '', video: x.video.slice(0, 100), audio: typeof x.audio === 'string' ? x.audio.slice(0, 100) : null, voz: typeof x.voz === 'string' && x.voz ? x.voz.slice(0, 100) : undefined }
             : null;
         }
         this.setAtt(ws, { voice: v });

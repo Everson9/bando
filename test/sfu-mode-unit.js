@@ -23,6 +23,11 @@ const ok = (c, label, extra = '') => { console.log((c ? 'PASS ' : 'FAIL ') + lab
   ok(targetMode(room(cap, cap, { rtc: { cap: false, fail: true } }, {})).why === 'nocap', 'nocap vence norc');
 
   ok(parseRtc(null) === null, 'sfu null: sem rtc');
+  // direct voice inside an SFU call (plan voz-direta.md): the 'd' flag and the reserve list
+  const pd = parseRtc({ session: 'x', video: 'v1;cmsd;;', audio: '', voz: 'abcdefgh,12345678' });
+  ok(pd.d === true && pd.sfu === true && pd.vozSfu.join() === 'abcdefgh,12345678', "flag 'd' e lista 'voz' (reserva) lidas", JSON.stringify(pd.vozSfu));
+  const pv = parseRtc({ session: 'x', video: 'v1;cms;;', audio: '' });
+  ok(pv.d === false && Array.isArray(pv.vozSfu) && !pv.vozSfu.length, "app sem voz direta (sem 'd', sem 'voz'): nada muda");
   ok(parseRtc({ session: 'abc', video: 'scr-x-v', audio: null }) === null, 'formato antigo (live híbrida): sem rtc');
   const r = parseRtc({ session: 'SESS', video: 'v1;cfma;abcd1234;ef567890', audio: 'aaaaaaaa,bbbbbbbb' });
   ok(r.cap && r.fail && r.s === 'SESS' && r.mic === 'mic' && r.cam === 'cam-abcd1234' && r.scr === 'scr-ef567890-v' && r.scra === 'scr-ef567890-a', 'rtc completo', JSON.stringify(r));
