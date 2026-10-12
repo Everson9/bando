@@ -15,6 +15,9 @@ const T_BONECO = 20_000, T_MAPA = 20_000, T_CARREGANDO = 30_000, T_LARGADA = 2_5
 const T_WO = 10_000, T_FIM = 5_000, T_APURAR = 10_000, T_REVANCHE = 10_000;
 // MAX_QUADROS: 3 rounds of 60 s + intros + KOs + hitstops + cinematic supers (the clock stops during them)
 const MAX_QUADROS = 18_000, LOTE_MAX = 8, FOLGA_FUTURO = 30, LOG_TTL = 24 * 3600_000;
+// Inputs wait in memory and reach luta_log in blocks: one INSERT per batch (~30/s per seat) burned the
+// free tier's 100k rows written per day in ~15 min of fighting (12/10) and took the whole server down.
+const BLOCO_MS = 5_000;
 const ETAPA_TEMPO = { boneco: T_BONECO, mapa: T_MAPA, carregando: T_CARREGANDO };
 
 function b64(arr) {
@@ -44,13 +47,27 @@ export const lutaMethods = {
     let rt = m.get(matchId);
     if (!rt) {
       this.lutaTabela();
-      rt = { ultimo: [-1, -1], lastAt: [0, 0], recente: [new Map(), new Map()] };
+      rt = { ultimo: [-1, -1], lastAt: [0, 0], recente: [new Map(), new Map()], pend: [[], []], pendDe: [0, 0], gravadoAt: Date.now() };
       for (const r of this.sql.exec('SELECT assento, MAX(de + n - 1) AS u, MAX(at) AS at FROM luta_log WHERE match = ? GROUP BY assento', matchId)) {
         rt.ultimo[r.assento] = r.u; rt.lastAt[r.assento] = r.at;
       }
+      rt.pendDe = [rt.ultimo[0] + 1, rt.ultimo[1] + 1];
       m.set(matchId, rt);
     }
     return rt;
+  },
+  // Writes what is waiting in memory (one row per seat). Lost if the DO is evicted before: the fighter's
+  // client resends from the server's `ate`, the same as after a reconnect.
+  lutaGravar(matchId) {
+    const rt = this._lutaRt?.get(matchId);
+    if (!rt) return;
+    rt.gravadoAt = Date.now();
+    for (const a of [0, 1]) {
+      if (!rt.pend[a].length) continue;
+      this.lutaTabela();
+      this.sql.exec('INSERT INTO luta_log (match, assento, de, n, bytes, at) VALUES (?, ?, ?, ?, ?, ?)', matchId, a, rt.pendDe[a], rt.pend[a].length, b64(rt.pend[a]), rt.lastAt[a]);
+      rt.pendDe[a] += rt.pend[a].length; rt.pend[a] = [];
+    }
   },
   lutaApagarLog(matchId) {
     this.lutaTabela();
@@ -58,6 +75,7 @@ export const lutaMethods = {
     this._lutaRt?.delete(matchId);
   },
   lutaEntradas(matchId) {
+    this.lutaGravar(matchId);
     this.lutaTabela();
     const out = [[], []];
     for (const r of this.sql.exec('SELECT assento, de, bytes FROM luta_log WHERE match = ? ORDER BY assento, de', matchId)) {
@@ -270,11 +288,11 @@ export const lutaMethods = {
     }
     if (ate <= ultimo) return { ok: true, ate: ultimo };          // a resend after a reconnect: nothing new
     const novoDe = ultimo + 1, novos = bytes.slice(novoDe - de);
-    this.lutaTabela();
-    this.sql.exec('INSERT INTO luta_log (match, assento, de, n, bytes, at) VALUES (?, ?, ?, ?, ?, ?)', t.matchId, assento, novoDe, novos.length, b64(novos), now);
+    rt.pend[assento].push(...novos);
     novos.forEach((b, i) => rec.set(novoDe + i, b));
     if (rec.size > 256) for (const f of rec.keys()) { if (f < ate - 200) rec.delete(f); else break; }
     rt.ultimo[assento] = ate; rt.lastAt[assento] = now;
+    if (now - rt.gravadoAt >= BLOCO_MS) this.lutaGravar(t.matchId);
     const cs = Array.isArray(d.cs) ? d.cs.filter((x) => Array.isArray(x) && Number.isInteger(x[0]) && Number.isInteger(x[1])).slice(0, 4) : [];
     const out = { roomId: d.roomId, matchId: t.matchId, assento, de: novoDe, bytes: novos, atual: Math.max(0, Math.min(MAX_QUADROS, d.atual | 0)), vant: Math.max(-64, Math.min(64, d.vant | 0)), cs };   // relayed metadata stays in a sane window
     const outro = t.seats[1 - assento];
