@@ -1,5 +1,12 @@
 # STATE
 
+## 12/10 noite: 0.2.47 PUBLICADA + voz direta pronta (não publicada, falta teste com SFU real)
+- **0.2.47 no ar** (servidor 545ca854 e depois 3b6a0774, Windows, Mac; tag v0.2.47 = e29d837): luta P2P, ping grátis, reconexão espaçada. Tropeço: `mac-bitrise.js` e `publicar.js --only=win` juntos regravaram o `latest.json` (Windows ficou 0.2.46); republicado, lição na memória.
+- **Voz direta** (plano `.specs/planos/voz-direta.md`, aprovado; 3 rodadas do Codex no plano; código aprovado pelo Codex sem achado): em call no SFU de 3 a 8, uma ligação só de áudio por amigo com RED (`rtc.js`: `#vozAbrir`/`#onVozSignal`/`#vozReserva`, `sfuPeers[uid].active = 'voz'`); câmera/tela/live seguem no SFU; mic só sobe pro SFU quando alguém precisa; reserva por par (15 s sem som, ou 4 s calado depois de tocar) por 2 min pela lista `voz` do estado; chave `VOZ_DIRETA` no servidor (`0` desliga, vale na próxima entrada). Commits 7e99539 (aviso pra quem recebe mal: 2+ amigos com mais de 5% de perda em 20 s) e c60702d.
+- **Testes:** recebe-mal-unit, sfu-mode-unit (com casos novos), sfu-mode-clock, freio-unit, voz-red, sfu-p2p-safe (parte local), e2e geral 36/36 local (uma falha intermitente em "B hears A" na 1ª rodada, passou na 2ª). **Falta:** `env -u ELECTRON_RUN_AS_NODE npx electron test/voz-direta.js` e `test/sfu-3mais.js` contra o servidor real (só depois das 21h, cota do DO). `sfu-3mais.js` agora roda com `settings.vozDireta = false` (testa o caminho de voz pelo SFU).
+- **Desvio do plano:** a capacidade `d` não foi pro `voice:join` no servidor: ela vai nas flags do `video` do estado, que o servidor repassa sem ler, e o app manda o estado logo depois do join. Sem janela de oscilação: sem `d` ninguém tenta a ligação de voz.
+- **Para publicar a voz direta (precisa do ok do dono):** testes reais verdes, versão 0.2.48, Windows primeiro e depois Mac (nunca os dois publicadores juntos).
+
 ## 12/10 tarde: LUTA P2P PRONTA (não publicada) + rede de segurança no ar
 - **Medido (GraphQL, 06-12/10):** sem luta o Bando grava 4-13 mil linhas/dia (folga), mas recebe 28-74 mil **requisições**/dia (teto também 100 mil). Numa call, 720 req/h por pessoa eram o `ping` de latência. A luta pelo Hub gastava ~11-16 mil req por luta: ~6 lutas/dia derrubariam tudo de novo mesmo com a correção das linhas. Medir: `node scripts/do-uso.js day` (ou `hour`, últimos 7 dias).
 - **Rede de segurança (deploy 4bfdb2d1, 80a64d6):** `LUTA_MIN_VER` 0.2.47: app 0.2.46 não abre luta online (treino/CPU seguem). Servidor no ar com ela; o resto do servidor é o de f7d77305.
