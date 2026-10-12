@@ -6,6 +6,7 @@ import { chessHTML, chessTargets, damasHTML, damasTargets, damasMovable } from '
 import * as Damas from './games/damas.js';
 import { COURSES as GOLF_COURSES, holePoints } from './games/golf-course.js';
 import { sfx } from './games/sfx.js';
+import { criarAvisoRecebe } from './recebe-mal.js';
 
 const DEFAULT_SERVER = 'https://bando.ej061222.workers.dev';
 const QUICK_REACTIONS = ['👍', '❤️', '😂', '🔥', '😮', '😢'];
@@ -2999,7 +3000,10 @@ setInterval(async () => {
     if (!u.done && now - u.since >= 8000) { u.done = true; sendCallReport('unheard', { uid: x.userId, via: x.via, state: x.state }); }
   }
   for (const id of [...heardBy.keys()]) if (!list.some((x) => x.userId === id)) heardBy.delete(id);
+  if (avisoRecebe(list, now)) toast('Sua internet tá perdendo a voz de todo mundo: os amigos podem chegar picotados. Cabo ou Wi-Fi 5 GHz ajudam.', true, 9000);
 }, 4000);
+// The other side of it: losing everyone's voice on the way in (recebe-mal.js, plan voz-direta.md).
+const avisoRecebe = criarAvisoRecebe();
 
 // "Your internet is losing packets": friends hear the robotic voice, but the person whose Wi-Fi drops
 // the packets never knew (call of 09/10). Over ~20 s, more than 5% of my voice lost on the way to

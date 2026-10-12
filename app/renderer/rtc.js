@@ -2763,7 +2763,7 @@ export class VoiceEngine extends EventTarget {
     const out = [];
     for (const x of this.audioPaths()) {
       if (!x.pc || !x.track) { out.push({ userId: x.userId, via: x.via, packets: null }); continue; }
-      let n = null, conceal = 0, total = 0;
+      let n = null, conceal = 0, total = 0, lost = null;
       const st = await x.pc.getStats(x.track).catch(() => null), by = new Map();
       st?.forEach((s) => by.set(s.id, s));
       // The route this voice takes: through a relay (TURN) or direct. The track's stats carry its
@@ -2777,12 +2777,13 @@ export class VoiceEngine extends EventTarget {
       st?.forEach((s) => {
         if (s.type !== 'inbound-rtp' || s.kind !== 'audio') return;
         n = Math.max(n ?? 0, s.packetsReceived || 0);
+        lost = Math.max(lost ?? 0, s.packetsLost || 0);
         // Samples the decoder had to invent (lost/late packets), minus the ones in silence: the
         // robotic sound. app.js turns it into a rate over a window ("voice-bad" report).
         conceal += Math.max(0, (s.concealedSamples || 0) - (s.silentConcealedSamples || 0));
         total += s.totalSamplesReceived || 0;
       });
-      out.push({ userId: x.userId, via: x.via, packets: n, state: x.pc.connectionState, conceal, total, relay });
+      out.push({ userId: x.userId, via: x.via, packets: n, lost, state: x.pc.connectionState, conceal, total, relay });
     }
     return out;
   }
