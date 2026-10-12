@@ -147,7 +147,7 @@ app.whenReady().then(async () => {
     const room = guild.channels.find((c) => c.type === 'voice').id;
     const join = (i) => js(W[i], `await window.__bandoJoinVoice(${JSON.stringify(room)}); window.__bandoGo(${JSON.stringify(guild.id)}, ${JSON.stringify(room)}); return 1`);
     const leave = (i) => js(W[i], `await window.__bandoLeaveVoice?.() ?? await window.__bando.engine.leave(); return 1`);
-    for (const w of W) await js(w, `const e = window.__bando.engine; e.settings.noise = 'off'; e.settings.gate = false; e.sfuCfg.flapN = 99; e.vozCfg.repete = 25000; window.__bandoGo(${JSON.stringify(guild.id)}); return 1`);
+    for (const w of W) await js(w, `const e = window.__bando.engine; e.settings.noise = 'off'; e.settings.gate = false; e.sfuCfg.flapN = 99; e.vozCfg.repete = 25000; e.settings.vozDireta = true; window.__bandoGo(${JSON.stringify(guild.id)}); return 1`);
     ok(await js(W[0], 'return !!window.__bando.engine.sfuApi'), 'servidor de teste ligado', SERVER);
 
     // 1. 3 people: SFU call, voice straight.

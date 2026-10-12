@@ -2157,8 +2157,9 @@ export class VoiceEngine extends EventTarget {
     if (!this.#vozLigada() || room.length > VOZ_MAX) return true;
     return room.some((x) => x.socketId !== this.socket.id && x.rtc?.cap && (!x.rtc.d || this.#reserva(x)));
   }
-  // The server's key, and settings.vozDireta = false as a local escape hatch (tests of the SFU voice path).
-  #vozLigada() { return this.vozDiretaOk && this.settings.vozDireta !== false; }
+  // The server's key; settings.vozDireta overrides it on this app only: false = the SFU voice path (its
+  // test), true = direct voice even with the key off (test/voz-direta.js before turning it on for all).
+  #vozLigada() { return this.settings.vozDireta === true || (this.vozDiretaOk && this.settings.vozDireta !== false); }
   // Test hook: kills the direct voice link with this friend without telling anyone (a dead route).
   vozDerrubar(uid) { const v = this.vozes.get(uid); try { v?.pc.close(); } catch {} return !!v; }
   #reserva(x) {
