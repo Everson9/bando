@@ -1,5 +1,10 @@
 # STATE
 
+## 12/10 ~19h50: 0.2.48 PUBLICADA com a voz direta DESLIGADA no servidor
+- Dono: "pode lançar". Saiu a 0.2.48 (tag v0.2.48 = cc589e0, Windows e depois Mac, `latest.json` conferido) com o servidor b0bc514e em `VOZ_DIRETA=0`: a turma fica com a voz como antes + o aviso de quem recebe mal.
+- **Próximo (às 21h, quando a cota voltar):** `node scripts/admin.js calls`; `env -u ELECTRON_RUN_AS_NODE npx electron test/voz-direta.js` (pra testar a voz direta, o teste precisa do servidor com a chave ligada: deploy sem `VOZ_DIRETA:0`, ou o teste força `vozDiretaOk`); se verde, deploy com as 2 `--var` de sempre (sem `VOZ_DIRETA:0`) = voz direta ligada pra todos na próxima entrada na call. Também `test/sfu-3mais.js`.
+- Deploy agora leva 3 `--var`: `SFU_TESTERS:zzsfu_*`, `SFU_ENABLED:1`, `VOZ_DIRETA:0` (até ligar).
+
 ## 12/10 noite: 0.2.47 PUBLICADA + voz direta pronta (não publicada, falta teste com SFU real)
 - **0.2.47 no ar** (servidor 545ca854 e depois 3b6a0774, Windows, Mac; tag v0.2.47 = e29d837): luta P2P, ping grátis, reconexão espaçada. Tropeço: `mac-bitrise.js` e `publicar.js --only=win` juntos regravaram o `latest.json` (Windows ficou 0.2.46); republicado, lição na memória.
 - **Voz direta** (plano `.specs/planos/voz-direta.md`, aprovado; 3 rodadas do Codex no plano; código aprovado pelo Codex sem achado): em call no SFU de 3 a 8, uma ligação só de áudio por amigo com RED (`rtc.js`: `#vozAbrir`/`#onVozSignal`/`#vozReserva`, `sfuPeers[uid].active = 'voz'`); câmera/tela/live seguem no SFU; mic só sobe pro SFU quando alguém precisa; reserva por par (15 s sem som, ou 4 s calado depois de tocar) por 2 min pela lista `voz` do estado; chave `VOZ_DIRETA` no servidor (`0` desliga, vale na próxima entrada). Commits 7e99539 (aviso pra quem recebe mal: 2+ amigos com mais de 5% de perda em 20 s) e c60702d.
