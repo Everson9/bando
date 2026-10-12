@@ -11,6 +11,7 @@ export class Net {
     this.connected = false;
     this.retry = 0;
     this.closedByUser = false;
+    this.pongs = []; // one entry per raw 'ping' in flight, oldest first: null (keepalive) or a resolver
     this.#open();
   }
 
@@ -18,7 +19,7 @@ export class Net {
     const url = this.base.replace(/^http/, 'ws') + '/ws';
     const ws = (this.ws = new WebSocket(url));
     ws.onmessage = (e) => {
-      if (e.data === 'pong') return;
+      if (e.data === 'pong') { this.pongs.shift()?.(); return; }
       let m;
       try { m = JSON.parse(e.data); } catch { return; }
       if (m.t === 'ack') {
@@ -36,15 +37,19 @@ export class Net {
     };
     // Keepalive under Cloudflare's ~100s idle cutoff; answered at the edge (see worker).
     clearInterval(this.keepalive);
-    this.keepalive = setInterval(() => { if (ws.readyState === 1) ws.send('ping'); }, 40000);
+    this.keepalive = setInterval(() => { if (ws.readyState === 1) { this.pongs.push(null); ws.send('ping'); } }, 40000);
     ws.onclose = () => {
       const was = this.connected;
       this.connected = false;
       for (const e of this.acks.values()) { clearTimeout(e.timer); e.cb({ ok: false, error: 'sem conexão' }); }
       this.acks.clear();
+      for (const r of this.pongs.splice(0)) r?.(); // waiting rtt() calls give up (they check the socket)
       if (was) this.#fire('disconnect');
       if (this.closedByUser) return;
-      const wait = Math.min(8000, 500 * 2 ** this.retry++);
+      // A server that stays down (free-tier quota gone until 00:00 UTC) answers every attempt with an
+      // upgrade the quota counts: after 5 straight failures, one try a minute instead of every 8 s.
+      const wait = this.retry >= 5 ? 60000 : Math.min(8000, 500 * 2 ** this.retry);
+      this.retry++;
       setTimeout(() => this.#open(), wait);
     };
     ws.onerror = () => {};
@@ -71,6 +76,20 @@ export class Net {
   }
 
   request(t, d = {}) { return new Promise((r) => this.emit(t, d, r)); }
+
+  // Round trip in ms to Cloudflare's edge answer for the raw 'ping' (setWebSocketAutoResponse on the hub):
+  // free, it neither wakes the hub nor counts as a request. null when there's no link or no answer in 5 s.
+  rtt() {
+    const ws = this.ws;
+    if (!this.connected || ws?.readyState !== 1) return Promise.resolve(null);
+    return new Promise((done) => {
+      const t0 = performance.now();
+      let over = false;
+      const timer = setTimeout(() => { over = true; done(null); }, 5000);
+      this.pongs.push(() => { if (over) return; clearTimeout(timer); done(ws === this.ws && ws.readyState === 1 ? Math.round(performance.now() - t0) : null); });
+      ws.send('ping');
+    });
+  }
 
   close() { this.closedByUser = true; this.ws?.close(); }
 }

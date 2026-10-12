@@ -447,7 +447,7 @@ export const gameMethods = {
       const t = this.gameGet(roomId);
       if (!t) return;
       const seat = t.seats.find((s) => s.userId === userId);
-      if (seat) { seat.sid = sid; if (t.away) delete t.away[userId]; this.gameSet(roomId, t); }
+      if (seat) { const novo = seat.sid !== sid; seat.sid = sid; if (t.away) delete t.away[userId]; if (novo) this.lutaNovoSid(t); this.gameSet(roomId, t); }
       else this.gameBroadcast(roomId, t);
     });
   },

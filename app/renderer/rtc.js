@@ -808,6 +808,12 @@ export class VoiceEngine extends EventTarget {
       if (r && typeof r === 'object') { this.sfuAvailable = !!r.sfu; this.sfuAt = now; this.#brakeFromTurn(r); }
     } catch {}
   }
+  // ICE servers for another connection of this app (the fight's data channel, plan luta-p2p.md): the voice's
+  // own list, with the same cache and renewal, so a fight costs no extra /api/turn.
+  iceServersAtuais() {
+    this.#keepIce();
+    return this.iceServers || DEFAULT_ICE;
+  }
   // In a call (every minute, with the usage count): servers about to expire are renewed in the
   // background, so a long call never sits on dead credentials (or on relay ones after the cut).
   #keepIce() {

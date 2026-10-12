@@ -1,9 +1,11 @@
 // The fight table inside the call (plan .specs/planos/jogo-luta.md). Same shape as the golf/pool views:
 // new LutaView(host, opts), update(table, myId) on every game:update, frames(d) for luta:frames, destroy().
 // Steps follow table.luta.etapa: boneco (pick) -> mapa (vote) -> carregando (assets, then 'pronto') ->
-// luta (rollback session for the two fighters, spectator replay for everyone else) -> apurando -> result.
+// conectando (the fighters' data channel, plan luta-p2p.md) -> luta (rollback session for the two fighters
+// over that channel, spectator replay of the Hub's 1 s blocks for everyone else) -> finalizando -> apurando.
 import { novoEstado, step, G, PH } from './sim.js';
-import { SessaoRollback, Espectador } from './rollback.js';
+import { SessaoRollback, Espectador, BLOCO } from './rollback.js';
+import { CanalLuta } from './p2p.js';
 import { contexto } from './apurar.js';
 import { Entrada, TECLAS } from './entrada.js';
 import { Tela } from './view.js';
@@ -18,6 +20,9 @@ import { SIM_VER } from './versao.js';
 const NOME_MAPA = { 'sertao-vaquejada': 'Vaquejada', 'mangue-recife': 'Mangue', academia: 'Academia', laboratorio: 'Laboratório', 'estudio-live': 'Estúdio de live', floresta: 'Floresta', 'rua-neon': 'Rua neon', 'masmorra-portal': 'Masmorra', 'mar-da-galileia': 'Mar da Galileia', 'recife-de-coral': 'Recife de coral', 'quintal-suburbio': 'Quintal', 'palco-show': 'Palco' };
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const PASSO = 1000 / 60;
+const COM_CANAL = new Set(['conectando', 'luta', 'finalizando']);
+const FORCAR_MS = 50;      // a packet at least this often, even while waiting (a lost one must not stall both)
+const ECO_MS = 3000;       // rejoined: how long to wait for my own recent inputs back from the opponent
 
 let estiloPosto = false;
 function estilo() {
@@ -55,7 +60,7 @@ function estilo() {
 }
 
 export class LutaView {
-  // opts: { net, roomId, now(): server ms, nameOf(uid), volume(), base: assets URL, onGone(view) }
+  // opts: { net, roomId, now(): server ms, nameOf(uid), volume(), base: assets URL, ice(): ICE servers, onGone(view) }
   constructor(host, opts) {
     estilo();
     this.host = host; this.o = opts;
@@ -88,6 +93,8 @@ export class LutaView {
     this.cursor = 0; this.cursorMapa = MAPAS.length; // last slot = random
     this.ultimoEnvioCursor = 0;
     this.pendentes = [];        // luta:frames that arrived before the fight was set up
+    this.pendP2p = [];          // the opponent's packets that arrived before the session
+    this.canal = null;          // data channel with the opponent (fighters only)
     this.treino = null;         // local fight against the CPU while the table waits
     this.onKey = (e) => this.tecla(e);
     window.addEventListener('keydown', this.onKey);
@@ -98,6 +105,7 @@ export class LutaView {
 
   destroy() {
     this.vivo = false;
+    this.canal?.fechar(); this.canal = null;
     this.treino?.sons?.pararMusica();
     clearTimeout(this.treinoT); clearTimeout(this.avisoT);
     this.treino = null;
@@ -134,11 +142,75 @@ export class LutaView {
       this.sons.tocarMusica('selecao');
     }
     if (et === 'mapa' && antes?.luta?.etapa !== 'mapa') this.cursorMapa = MAPAS.length;
-    if ((et === 'carregando' || et === 'luta' || et === 'apurando') && this.carregou !== tb.matchId && this.carregando !== tb.matchId) this.carregar(tb);
+    if ((et === 'carregando' || et === 'conectando' || et === 'luta' || et === 'finalizando' || et === 'apurando') && this.carregou !== tb.matchId && this.carregando !== tb.matchId) this.carregar(tb);
     if (et === 'luta' && this.carregou === tb.matchId && this.matchId !== tb.matchId) this.montarLuta(tb);
     if (tb.phase === 'open' && this.matchId && tb.result?.matchId === this.matchId) this.resultado = tb.result;
     if (tb.phase === 'open' && !tb.result) { this.matchId = null; this.sess = null; this.esp = null; }
+    this.sincCanal(tb);
     this.desenharCamada();
+  }
+
+  // The data channel follows the table: open while this seat fights, renegotiated on each new epoch.
+  sincCanal(tb) {
+    const L = tb.luta, eu = this.assento();
+    const quer = tb.phase === 'playing' && eu >= 0 && L?.p2p && COM_CANAL.has(L.etapa) && this.carregou === tb.matchId;
+    if (!quer) {
+      if (this.canal && (tb.phase !== 'playing' || this.canalMid !== tb.matchId || eu < 0)) { this.canal.fechar(); this.canal = null; }
+      return;
+    }
+    if (!this.canal || this.canalMid !== tb.matchId) {
+      this.canal?.fechar();
+      const mid = (this.canalMid = tb.matchId);
+      this.pendP2p = [];
+      const canal = (this.canal = new CanalLuta({
+        eu,
+        ice: () => this.o.ice?.() || [],
+        sinal: (epoch, data) => this.o.net.request('luta:signal', { roomId: this.o.roomId, matchId: mid, epoch, data }),
+        onPacote: (m) => this.pacote(m),
+        onAberto: (x) => {
+          if (canal !== this.canal) return;
+          this.rtt = x.rtt;
+          this.pedir({ tipo: 'p2p', epoch: canal.epoch, ice: x.ice, ms: x.ms });
+          if (this.sess?.esperandoEco) this.pedirEco();
+        },
+        onCaiu: (epoch) => {
+          if (canal !== this.canal || this.tb?.luta?.p2p?.epoch !== epoch) return;
+          this.pedir({ tipo: 'p2p-cair', epoch });
+        },
+      }));
+      // a fresh view in the middle of a fight (rejoin, minimized and back): the other side still holds the
+      // old channel, so ask the Hub for a new epoch
+      if (L.etapa !== 'conectando') { this.pedir({ tipo: 'p2p-cair', epoch: L.p2p.epoch }); return; }
+    }
+    if (L.p2p.epoch > this.canal.epoch) { this.canal.iniciar(L.p2p.epoch); this.sess?.novoCanal(); }
+  }
+  // The other seat's signalling (luta:signal), relayed by the Hub.
+  sinal(d) {
+    if (this.canal && d.matchId === this.canalMid) this.canal.sinal(d.epoch, d.data);
+  }
+  pacote(m) {
+    const sess = this.sess;
+    if (m.t === 'in') {
+      if (sess) sess.receber(m);
+      else { this.pendP2p.push(m); if (this.pendP2p.length > 300) this.pendP2p.shift(); }
+    } else if (m.t === 'eco?') {
+      // the opponent came back without their latest inputs: send them the ones of theirs I hold
+      if (sess && Number.isInteger(m.de) && m.de >= 0) this.canal?.enviar({ t: 'eco', de: m.de, bytes: Array.from(sess.deles.subarray(m.de, Math.max(m.de, Math.min(sess.ultimoRemoto + 1, m.de + 4096)))) });
+    } else if (m.t === 'eco') {
+      if (sess?.esperandoEco && Number.isInteger(m.de) && Array.isArray(m.bytes)) { sess.adotarMeus(m.de, m.bytes.slice(0, 4096)); sess.esperandoEco = false; }
+    }
+  }
+  pedirEco() {
+    const sess = this.sess;
+    clearInterval(this.ecoT);
+    const t0 = performance.now();
+    const pede = () => {
+      if (!sess.esperandoEco || this.sess !== sess) return clearInterval(this.ecoT);
+      if (performance.now() - t0 > ECO_MS) { sess.esperandoEco = false; return clearInterval(this.ecoT); }   // goes on without them
+      this.canal?.enviar({ t: 'eco?', de: sess.ecoDe });
+    };
+    pede();
+    this.ecoT = setInterval(pede, 300);
   }
 
   async carregar(tb) {
@@ -148,10 +220,7 @@ export class LutaView {
     this.sons = criarSons(this.assets, L.bonecos, this.o.volume, this.niveis);
     let ok = true;
     try {
-      await Promise.all([
-        this.assets.carregarLuta(L.bonecos, L.mapa, (p) => { this.progresso = p; this.desenharCamada(); }),
-        this.medirPing(),
-      ]);
+      await this.assets.carregarLuta(L.bonecos, L.mapa, (p) => { this.progresso = p; this.desenharCamada(); });
       // without the fighters' art there is no fight to show: don't say 'ready' (the server cancels in 30 s)
       ok = L.bonecos.every((x) => this.assets.atlas[x]?.paginas?.every(Boolean));
     } catch (e) { ok = false; }
@@ -159,6 +228,7 @@ export class LutaView {
     if (!this.vivo || this.tb?.matchId !== mid) return;
     this.carregou = mid; this.carregando = null;
     if (this.assento() >= 0 && this.tb.luta?.etapa === 'carregando') this.pedir({ tipo: 'pronto', simVer: SIM_VER });
+    this.sincCanal(this.tb);
     if (this.tb.luta?.etapa === 'luta') this.montarLuta(this.tb);
     this.desenharCamada();
   }
@@ -167,7 +237,7 @@ export class LutaView {
   // from a reconnect) starts from the server's log.
   async montarLuta(tb) {
     const L = tb.luta, mid = tb.matchId;
-    this.matchId = mid; this.resultado = null; this.fimEnviado = false; this.cpuBot = null;
+    this.matchId = mid; this.resultado = null; this.fimEnviado = false; this.fimQuadro = null; this.cpuBot = null; this.forcarAt = 0;
     const ctx = contexto(L.bonecos);
     const inicial = novoEstado(ctx, L.semente);
     const eu = this.assento();
@@ -179,13 +249,11 @@ export class LutaView {
     const evento = (ev) => this.tela?.eventos(ev, this.sons.evento);
     if (eu >= 0) {
       const sess = new SessaoRollback({ ctx, estado: inicial, eu, atraso: this.atrasoPorPing(),
-        onEnviar: (lote) => this.o.net.request('game:input', { roomId: this.o.roomId, matchId: mid, ...lote }).then((r) => {
-          // the server holds up to r.ate: resend from there (only for this session)
-          if (r && !r.ok && r.error === 'buraco' && Number.isInteger(r.ate)) sess.ultimoEnviado = r.ate;
-        }),
+        onEnviar: (lote) => this.canal?.enviar({ t: 'in', ...lote }),
         onEvento: evento });
       this.sess = sess;
       this.esp = null;
+      for (const m of this.pendP2p.splice(0)) sess.receber(m);
     } else {
       this.esp = new Espectador(ctx, inicial);
       this.sess = null;
@@ -206,6 +274,9 @@ export class LutaView {
           const f0 = Math.min(ins[0].length, ins[1].length), s = novoEstado(ctx, L.semente);
           for (let f = 0; f < f0; f++) step(s, ins[0][f], ins[1][f], ctx);
           this.sess.retomar(s, f0, [...ins[eu]], [...ins[1 - eu]]);
+          // my inputs after the Hub's last block only the opponent has: get them back before going on
+          this.sess.esperandoEco = true; this.sess.ecoDe = ins[eu].length;
+          if (this.canal?.aberto) this.pedirEco();
         }
       }
     }
@@ -213,28 +284,29 @@ export class LutaView {
     this.desenharCamada();
   }
 
-  // Round trip to the Hub, measured while the assets load: 5 small requests, the second worst counts.
-  async medirPing() {
-    const t = [];
-    for (let i = 0; i < 5; i++) {
-      const t0 = performance.now();
-      await this.o.net.request('game:get', { roomId: this.o.roomId }).catch(() => null);
-      t.push(performance.now() - t0);
-    }
-    t.sort((a, b) => a - b);
-    this.rtt = Math.round(t[3]);
-  }
-  // Inputs go me -> Hub -> opponent (about one round trip): 1 tick of input delay up to ~40 ms, 2 up to ~100, 3 above.
+  // Inputs go straight to the opponent (half the channel's round trip, measured while it opened): 1 tick of
+  // input delay up to ~40 ms of round trip, 2 up to ~100, 3 above.
   atrasoPorPing() {
     const rtt = this.rtt ?? 60;
     return rtt <= 40 ? 1 : rtt <= 100 ? 2 : 3;
   }
 
+  // The Hub's 1 s blocks: only spectators get them (the fighters have each other's inputs from the channel).
   frames(d) {
     if (!this.tb || d.matchId !== this.tb.matchId) return;
-    if (this.matchId !== d.matchId) { this.pendentes.push(d); if (this.pendentes.length > 2000) this.pendentes.shift(); return; }
-    if (this.sess) { if (d.assento !== this.sess.eu) this.sess.receber(d); }
-    else if (this.esp) this.esp.receber(d.assento, d.de, d.bytes);
+    if (this.matchId !== d.matchId) { this.pendentes.push(d); if (this.pendentes.length > 600) this.pendentes.shift(); return; }
+    if (this.esp) this.esp.receber(d.assento, d.de, d.bytes);
+  }
+  // The blocks for the Hub (the judge), as they complete; `fim`: the last, partial one too.
+  hub(fim = false) {
+    const sess = this.sess, mid = this.matchId;
+    for (let b; (b = sess.blocoHub(fim)); ) {
+      this.o.net.request('game:input', { roomId: this.o.roomId, matchId: mid, ...b }).then((r) => {
+        // the server holds up to r.ate: resend from that block on (only for this session)
+        if (r && !r.ok && r.error === 'buraco' && Number.isInteger(r.ate) && this.sess === sess) { sess.hubProx = Math.floor((r.ate + 1) / BLOCO) * BLOCO; sess.parcialAte = null; }
+      });
+      if (b.bytes.length < BLOCO) break;
+    }
   }
 
   avancar() {
@@ -249,13 +321,20 @@ export class LutaView {
       if (this.bot && !this.cpuBot) this.cpuBot = new CPU(this.sess.eu, 'medio', this.sess.ctx, 13);
       const inp = this.bot ? this.cpuBot.entrada(this.sess.s) : this.pausa || this.configAberta ? 0 : this.entrada.teclado(this.mapa) | this.entrada.controle(0, this.mapaPadAtual);
       this.sess.tick(inp);
+      this.hub();
       const s = this.sess.s;
-      if (s[G.PHASE] === PH.END && !this.fimEnviado) {
-        this.fimEnviado = true;
-        this.sess.enviar(true);
-        const st = this.sess.stats;
-        this.pedir({ tipo: 'fim', quadro: this.sess.atual, metricas: { ...st, maxMs: Math.round(st.maxMs * 100) / 100, dessinc: this.sess.dessincronias, atraso: this.sess.atraso, rtt: this.rtt ?? null } });
-      }
+      if (s[G.PHASE] === PH.END && this.fimQuadro == null) this.fimQuadro = this.sess.atual;
+      if (s[G.PHASE] !== PH.END) this.fimQuadro = null;           // that end was a prediction, rolled back
+    }
+    if (agora - this.forcarAt >= FORCAR_MS) { this.forcarAt = agora; this.sess.enviar(true); }
+    // the end, once both inputs up to it are here (then it's no prediction): the last block and 'fim' with the
+    // hash of the opponent's inputs no block covered yet
+    const rf = this.fimQuadro != null && !this.fimEnviado ? this.sess.rhFinal(this.fimQuadro) : null;
+    if (rf) {
+      this.fimEnviado = true;
+      this.hub(true);
+      const st = this.sess.stats;
+      this.pedir({ tipo: 'fim', quadro: this.fimQuadro, rhFinal: rf, metricas: { ...st, maxMs: Math.round(st.maxMs * 100) / 100, dessinc: this.sess.dessincronias, atraso: this.sess.atraso, rtt: this.rtt ?? null, ice: this.canal?.ice ?? null, pacote: this.canal?.maiorPacote ?? null, epoch: this.canal?.epoch ?? null } });
     }
   }
 
@@ -275,13 +354,30 @@ export class LutaView {
       // once the fight is over no more inputs come to push the spectator's safety margin: drop it
       const acabou = this.tb?.luta?.etapa !== 'luta';
       if (acabou) this.esp.folga = 0;
-      const ev = []; this.esp.avancar(ev, acabou); if (ev.length) this.tela.eventos(ev, this.sons.evento);
+      const relogio = Math.floor(((this.o.now() - this.inicio) * 60) / 1000);
+      const ev = []; this.esp.avancar(ev, acabou, Infinity, relogio); if (ev.length) this.tela.eventos(ev, this.sons.evento);
+      this.plateiaSemBloco(acabou);
     }
     const s = this.sess?.s || this.esp?.s;
     if (s && this.tela) this.tela.desenhar(s);
     else if (!this.camada.firstChild) this.canvas.getContext('2d').clearRect(0, 0, this.canvas.width, this.canvas.height);
     if (this.tb?.luta?.prazo) { const el = this.camada.querySelector('[data-tempo]'); if (el) el.textContent = Math.max(0, Math.ceil((this.tb.luta.prazo - this.o.now()) / 1000)); }
     requestAnimationFrame(() => this.loop());
+  }
+
+  // A spectator whose blocks stopped coming while the fight goes on (one lost between the log it read and the
+  // live ones): read the log again, at most every 5 s.
+  plateiaSemBloco(acabou) {
+    const u = Math.min(...this.esp.ultimo), agora = performance.now();
+    if (u !== this.espUlt) { this.espUlt = u; this.espUltAt = agora; return; }
+    if (acabou || agora - (this.espUltAt || agora) < 4000 || agora - (this.espLogAt || 0) < 5000) return;
+    this.espLogAt = agora;
+    const esp = this.esp, mid = this.matchId;
+    this.o.net.request('luta:log', { roomId: this.o.roomId, matchId: mid }).then((r) => {
+      if (!r?.ok || this.esp !== esp) return;
+      const dec = (x) => Uint8Array.from(atob(x || ''), (c) => c.charCodeAt(0));
+      esp.receber(0, 0, [...dec(r.in0)]); esp.receber(1, 0, [...dec(r.in1)]);
+    }).catch(() => {});
   }
 
   // ---- training against the CPU while the table waits (local only, nothing goes to the server) ----
@@ -318,7 +414,7 @@ export class LutaView {
     }
   }
 
-  emLuta() { return !!this.treino?.s || ((!!this.sess || !!this.esp) && this.tb?.luta?.etapa === 'luta'); }
+  emLuta() { return !!this.treino?.s || ((!!this.sess || !!this.esp) && (this.tb?.luta?.etapa === 'luta' || this.tb?.luta?.etapa === 'finalizando')); }
   abrirConfig() { this.configAberta = true; this.o.onFocar?.(); this.desenharCamada(); }
   telaPausa() {
     const online = !this.treino;
@@ -384,7 +480,7 @@ export class LutaView {
         <div class="luta-grade">${MAPAS.map((m, i) => card(m, i, this.assets.url(`cenarios/${m}.webp`), NOME_MAPA[m] || m)).join('')}${card('aleatorio', MAPAS.length, '', 'Aleatório')}</div>
         <div class="luta-tempo" data-tempo></div>
         <div class="luta-sub">Votos iguais: vai esse mapa. Diferentes ou aleatório: sorteio.</div></div>`;
-    } else if (et === 'carregando' || (et === 'luta' && this.carregou !== tb.matchId)) {
+    } else if (et === 'carregando' || et === 'conectando' || (et === 'luta' && this.carregou !== tb.matchId)) {
       // the matchup art exists for some pairs, in either order
       const arq = this.assets.manifest?.arquivos || {};
       const par = L.bonecos ? [`carregando-${L.bonecos[0]}-x-${L.bonecos[1]}`, `carregando-${L.bonecos[1]}-x-${L.bonecos[0]}`].find((n) => arq[`telas/${n}.webp`]) : null;
@@ -393,8 +489,9 @@ export class LutaView {
         <img class="luta-logo" style="width:min(220px,30%)" src="${this.assets.url('ui/texto-vs.webp')}" alt="VS">
         <div class="luta-tit">${esc(L.bonecos?.map((s) => LUTADORES[s]?.nome).join(' x ') || '')}</div>
         <div class="luta-sub">${esc(NOME_MAPA[L.mapa] || L.mapa || '')}</div>
-        <div class="luta-barra"><i style="width:${Math.round((this.progresso || 0) * 100)}%"></i></div></div>`;
-    } else if (et === 'apurando') html = '';
+        ${et === 'conectando' ? `<div class="luta-sub">${this.assento() >= 0 ? `Ligando direto com ${esc(this.o.nameOf(tb.seats[1 - this.assento()]?.userId))}...` : 'Ligando os lutadores...'}</div>`
+          : `<div class="luta-barra"><i style="width:${Math.round((this.progresso || 0) * 100)}%"></i></div>`}</div>`;
+    } else if (et === 'apurando' || et === 'finalizando') html = '';
     if (this.treino) html = '';
     if (this.pausa && !this.configAberta) html = this.telaPausa();
     if (this.configAberta) html = this.telaConfig();

@@ -1,7 +1,7 @@
 // Fighting game table on the server (plan .specs/planos/jogo-luta.md), against a local "wrangler dev" with
 // GAME_FAST (table deadlines 20x shorter; the fight itself runs at real 60 Hz). Net clients in Node run the
-// real rollback session: Ana and Beto fight through the Hub, Caio watches and waits in the queue, Fábio is on
-// an app without the fight.
+// real rollback session: Ana and Beto fight over a fake data channel (plan luta-p2p.md) and send the Hub their
+// 1 s blocks, Caio watches and waits in the queue, Fábio is on an app without the fight.
 // Run: node test/luta-servidor.js        (PORT=8827 by default)
 const path = require('path');
 const os = require('os');
@@ -41,8 +41,9 @@ const until = async (fn, ms = 8000, step = 50) => { const t0 = Date.now(); while
   if (!up) return finish(1);
   const imp = (p) => import(pathToFileURL(path.join(root, p)).href);
   const { Net } = await imp('app/renderer/net.js');
-  const { SessaoRollback, Espectador } = await imp('app/renderer/games/luta/rollback.js');
+  const { SessaoRollback, Espectador, fnv } = await imp('app/renderer/games/luta/rollback.js');
   const { novoEstado, checksum, G, PH, fb, F, RIGHT, LEFT, HP } = await imp('app/renderer/games/luta/sim.js');
+  void fnv; void checksum;
   const { contexto } = await imp('app/renderer/games/luta/apurar.js');
   const { SIM_VER } = await imp('app/renderer/games/luta/versao.js');
   const { MAPAS } = await imp('app/renderer/games/luta/elenco.js');
@@ -112,26 +113,47 @@ const until = async (fn, ms = 8000, step = 50) => { const t0 = Date.now(); while
   const quem = (uid) => [A, B, C].find((X) => X.me.id === uid);
   const P = () => T(A).seats.map((st) => quem(st.userId));
   const plateia = () => [A, B, C].find((X) => !T(A).seats.some((st) => st.userId === X.me.id));
-  async function lutar(roteiro, { pararB = null, fimFalso = null } = {}) {
+  // Both fighters say their channel is up (the real one is WebRTC, tested in sim-luta.js).
+  async function conectar(P0, P1) {
+    await until(() => T(A)?.luta?.etapa === 'conectando');
+    const ep = T(A).luta.p2p.epoch;
+    await mover(P0, { tipo: 'p2p', epoch: ep, ice: 'host', ms: 30 });
+    await mover(P1, { tipo: 'p2p', epoch: ep, ice: 'host', ms: 30 });
+    await until(() => T(A)?.luta?.etapa === 'luta');
+  }
+  // mentir: Beto's blocks to the Hub carry a heavy punch where he really stood still (the inputs Ana got
+  // over the channel stay the true ones)
+  async function lutar(roteiro, { fimFalso = null, mentir = false } = {}) {
     const t = T(A), L = t.luta, matchId = t.matchId;
     const [P0, P1] = P(), V = plateia();
     await mover(P0, { tipo: 'pronto', simVer: SIM_VER });
     await mover(P1, { tipo: 'pronto', simVer: SIM_VER });
-    await until(() => T(A)?.luta?.etapa === 'luta');
+    await conectar(P0, P1);
     const inicio = T(A).luta.inicio;
     const ctx = contexto(L.bonecos);
     const inicial = novoEstado(ctx, L.semente);
     const recusas = [];
-    const sessoes = [P0, P1].map((X, assento) => {
-      const s = new SessaoRollback({ ctx, estado: inicial, eu: assento, atraso: 2,
-        onEnviar: (lote) => X.net.request('game:input', { roomId: r1, matchId, ...lote }).then((res) => { if (!res.ok) recusas.push(`${X.name}: ${res.error}`); }) });
-      X.onFrames = (d) => { if (d.matchId === matchId && d.assento !== assento) s.receber(d); };
-      return s;
+    let pacotes = 0, blocos = 0;
+    const sessoes = [];
+    [P0, P1].forEach((X, assento) => {
+      // the data channel: 20 ms, no Hub involved
+      sessoes[assento] = new SessaoRollback({ ctx, estado: inicial, eu: assento, atraso: 2,
+        onEnviar: (lote) => { pacotes++; const c = JSON.parse(JSON.stringify(lote)); setTimeout(() => sessoes[1 - assento].receber(c), 20); } });
+      X.onFrames = () => {};
     });
+    const hub = (a, fim = false) => {
+      const X = [P0, P1][a];
+      for (let b; (b = sessoes[a].blocoHub(fim)); ) {
+        if (mentir && a === 1) b.bytes = b.bytes.map((x, i) => ((b.de + i) % 40 === 5 ? HP : x));
+        blocos++;
+        X.net.request('game:input', { roomId: r1, matchId, ...b }).then((res) => { if (!res.ok) recusas.push(`${X.name}: ${res.error}`); });
+        if (b.bytes.length < 60) break;          // the last, partial one
+      }
+    };
     const esp = new Espectador(ctx, inicial);
     V.onFrames = (d) => { if (d.matchId === matchId) esp.receber(d.assento, d.de, d.bytes); };
     while (Date.now() < inicio) await wait(5);
-    const fins = [false, false];
+    const fins = [false, false], fimMandado = [false, false];
     let n = 0;
     const tick = () => {
       const alvo = Math.floor(((Date.now() - inicio) * 60) / 1000);
@@ -139,11 +161,18 @@ const until = async (fn, ms = 8000, step = 50) => { const t0 = Date.now(); while
         n++;
         for (const a of [0, 1]) {
           const s = sessoes[a];
-          if (a === 1 && pararB && s.atual >= pararB) continue;          // Beto "cai": para de mandar
-          if (s.s[G.PHASE] === PH.END) { if (!fins[a]) { fins[a] = true; mover([P0, P1][a], { tipo: 'fim', quadro: s.atual, metricas: s.stats }); } continue; }
-          if (fimFalso && s.atual >= fimFalso && !fins[a]) { fins[a] = true; mover([P0, P1][a], { tipo: 'fim', quadro: s.atual }); }
+          if (n % 3 === 0) s.enviar(true);                     // the 50 ms timer
+          if (s.s[G.PHASE] === PH.END) {
+            fins[a] = true;
+            hub(a, true);
+            const rf = s.rhFinal(s.atual);
+            if (rf && !fimMandado[a]) { fimMandado[a] = true; mover([P0, P1][a], { tipo: 'fim', quadro: s.atual, rhFinal: rf, metricas: s.stats }); }
+            continue;
+          }
+          if (fimFalso && s.atual >= fimFalso && !fins[a]) { fins[a] = true; mover([P0, P1][a], { tipo: 'fim', quadro: s.atual, rhFinal: s.rhFinal(s.atual) }); }
           if (fimFalso && fins[a]) continue;                   // after the false claim both go silent
           s.tick(roteiro(a, s));
+          hub(a);
         }
         esp.avancar([]);
       }
@@ -154,8 +183,8 @@ const until = async (fn, ms = 8000, step = 50) => { const t0 = Date.now(); while
     const acabou = await until(() => { const t = T(A); if (t?.phase === 'open' && t.result?.matchId === matchId) result = t.result; return !!result; }, 90000, 100);
     clearInterval(iv);
     await wait(400);
-    esp.avancar([], true);           // the spectator runs ~18 ticks behind on purpose: let it catch up
-    return { acabou, sessoes, esp, recusas, matchId, result };
+    esp.avancar([], true);           // the spectator runs behind on purpose: let it catch up
+    return { acabou, sessoes, esp, recusas, matchId, result, pacotes, blocos };
   }
   // Ana walks in and throws heavy punches; Beto stands still.
   const roteiroAna = (a, s) => {
@@ -172,6 +201,8 @@ const until = async (fn, ms = 8000, step = 50) => { const t0 = Date.now(); while
   ok(sa.s[G.WINNER] === 0 && sb.s[G.WINNER] === 0, 'os dois PCs viram a Ana vencer');
   ok(m1.result.winners.join() === A.me.id && m1.result.ranked, `servidor apurou pela re-simulação: Ana venceu (${m1.result.how})`);
   ok(!m1.recusas.length, 'nenhum lote legítimo recusado', m1.recusas.slice(0, 3).join(' | '));
+  const seg = m1.sessoes[0].atual / 60;
+  ok(m1.blocos <= Math.ceil(seg) * 2 + 4, `ao Hub só os blocos de 1 s: ${m1.blocos} em ${seg.toFixed(0)} s de luta (antes: ~${Math.round(seg * 60)}); ${m1.pacotes} pacotes pelo canal`);
   ok(m1.esp.atual > 0 && m1.esp.s[G.WINNER] === 0, `espectador (Caio) acompanhou até o fim (quadro ${m1.esp.atual})`);
   console.log('   métricas Ana:', JSON.stringify(sa.stats));
   const rk = await rank();
@@ -191,30 +222,57 @@ const until = async (fn, ms = 8000, step = 50) => { const t0 = Date.now(); while
   await until(() => T(A)?.luta?.etapa === 'carregando');
   ok(T(A).luta.mapa === 'palco-show' && T(A).luta.bonecos.join() === 'joao-gomes,joao-gomes', 'votos iguais: vai esse mapa; espelho permitido');
   await mover(Q0, { tipo: 'pronto', simVer: SIM_VER }); await mover(Q1, { tipo: 'pronto', simVer: SIM_VER });
+  await until(() => T(A)?.luta?.etapa === 'conectando');
+  const mid = T(A).matchId;
+  ok(T(A).luta.etapa === 'conectando' && T(A).luta.p2p?.epoch === 1, 'carregaram: a mesa espera o canal direto (sem relógio correndo)');
+  const sinal = (X, epoch) => X.net.request('luta:signal', { roomId: r1, matchId: mid, epoch, data: { sdp: 'x' } });
+  let chegou = null;
+  C.net.on('luta:signal', (d) => { chegou = d; });
+  r = await sinal(A, 1);
+  await until(() => chegou, 2000);
+  ok(r.ok && chegou?.epoch === 1 && chegou.data?.sdp === 'x', 'sinal de um lutador chega só no outro', JSON.stringify(chegou));
+  r = await sinal(B, 1);
+  ok(!r.ok, 'quem não luta não manda sinal', r.error);
+  await mover(Q0, { tipo: 'p2p', epoch: 1, ice: 'host', ms: 20 });
+  await wait(300);
+  ok(T(A).luta.etapa === 'conectando', 'só um avisou que conectou: a luta não larga');
+  await mover(Q1, { tipo: 'p2p-cair', epoch: 1 });
+  await until(() => T(A)?.luta?.p2p?.epoch === 2);
+  ok(T(A).luta.p2p.epoch === 2 && !T(A).luta.p2p.ok[0], 'canal caiu: o Hub abre epoch novo e zera os avisos');
+  r = await sinal(A, 1);
+  ok(!r.ok && r.epoch === 2, 'sinal de epoch velho: recusado', JSON.stringify(r));
+  r = await mover(Q0, { tipo: 'p2p', epoch: 1, ice: 'host', ms: 20 });
+  ok(r.ok && r.velho && !T(A).luta.p2p.ok[0], 'aviso de conexão de epoch velho não conta');
+  await mover(Q0, { tipo: 'p2p', epoch: 2, ice: 'relay', ms: 80 }); await mover(Q1, { tipo: 'p2p', epoch: 2, ice: 'srflx', ms: 60 });
   await until(() => T(A)?.luta?.etapa === 'luta');
-  const mid = T(A).matchId, ini = T(A).luta.inicio;
-  while (Date.now() < ini + 400) await wait(10);
-  const inp = (X, extra) => X.net.request('game:input', { roomId: r1, matchId: mid, atual: 0, ...extra });
+  ok(T(A).luta.etapa === 'luta', 'os dois conectaram no epoch do Hub: a luta larga');
+  const ini = T(A).luta.inicio;
+  while (Date.now() < ini + 1700) await wait(10);   // the server's clock past tick ~100: block 1 isn't "from the future"
+  const inp = (X, extra) => X.net.request('game:input', { roomId: r1, matchId: mid, ...extra });
+  const z = (n) => Array(n).fill(0);
   r = await inp(B, { de: 0, bytes: [1] });
   ok(!r.ok, 'quem assiste (Beto, na fila) não manda botão', r.error);
   r = await inp(A, { de: 0, bytes: [300] });
   ok(!r.ok && /inválido/.test(r.error), 'byte fora de 0-255: recusado', r.error);
   r = await inp(A, { de: 5, bytes: [1] });
-  ok(!r.ok && /buraco/.test(r.error) && r.ate === -1, 'lote com buraco: recusado e diz de onde reenviar', JSON.stringify(r));
+  ok(!r.ok && /inválido/.test(r.error), 'bloco fora da grade de 60 quadros: recusado', r.error);
+  r = await inp(A, { de: 60, bytes: z(60), rh: { de: 0, n: 60, h: 1 } });
+  ok(!r.ok && /buraco/.test(r.error) && r.ate === -1, 'bloco com buraco: recusado e diz de onde reenviar', JSON.stringify(r));
   r = await inp(A, { de: 0, bytes: [1, 2, 3, 4] });
-  ok(r.ok && r.ate === 3, 'lote certo: aceito, ack até o quadro 3');
-  r = await inp(A, { de: 2, bytes: [3, 4, 5] });
+  ok(r.ok && r.ate === 3, 'bloco parcial: aceito, ack até o quadro 3');
+  r = await inp(A, { de: 0, bytes: [1, 2, 3, 4, 5] });
   ok(r.ok && r.ate === 4, 'reenvio com sobreposição igual: aceita só o novo');
-  r = await inp(A, { de: 3, bytes: [9] });
+  r = await inp(A, { de: 0, bytes: [1, 2, 3, 9] });
   ok(!r.ok && /diferente/.test(r.error), 'sobreposição com botão diferente: recusado', r.error);
-  r = await inp(A, { de: 5, bytes: [0, 0, 0, 0, 0, 0, 0, 0] });
-  ok(r.ok, 'segue normal');
-  r = await inp(A, { de: 13, bytes: Array(8).fill(0) }); r = await inp(A, { de: 21, bytes: Array(8).fill(0) });
+  r = await inp(A, { de: 0, bytes: [1, 2, 3, 4, 5, ...z(55)] });
+  ok(r.ok && r.ate === 59, 'completa o bloco 0');
+  r = await inp(A, { de: 60, bytes: z(60) });
+  ok(!r.ok && /inválido/.test(r.error), 'bloco sem o hash do bloco anterior do outro (rh): recusado', r.error);
   let futuro = null;
-  for (let de = 29; de < 400 && !futuro; de += 8) { const x = await inp(A, { de, bytes: Array(8).fill(0) }); if (!x.ok) futuro = x; }
-  ok(futuro && /futuro/.test(futuro.error), 'botão de quadro muito à frente do relógio do servidor: recusado', futuro?.error);
+  for (let de = 60; de < 2000 && !futuro; de += 60) { const x = await inp(A, { de, bytes: z(60), rh: { de: de - 60, n: 60, h: 7 } }); if (!x.ok) futuro = x; }
+  ok(futuro && /futuro/.test(futuro.error), 'bloco de quadro muito à frente do relógio do servidor: recusado', futuro?.error);
   const lg = await B.net.request('luta:log', { roomId: r1, matchId: mid });
-  ok(lg.ok && lg.ultimo[0] >= 28 && lg.ultimo[1] === -1, 'luta:log devolve o que o servidor tem (pra quem entra no meio)', JSON.stringify(lg.ultimo));
+  ok(lg.ok && lg.ultimo[0] >= 59 && lg.ultimo[1] === -1, 'luta:log devolve o que o servidor tem (pra quem entra no meio)', JSON.stringify(lg.ultimo));
   // Caio never sends a single input: W.O. after the timeout
   const wo = await until(() => T(A)?.phase === 'open' && T(A).result?.matchId === mid, 8000, 100);
   ok(wo && T(A).result.how === 'W.O.' && T(A).result.winners.join() === A.me.id, 'quem para de mandar botão perde por W.O. (decidido pelo Hub)', JSON.stringify(T(A).result));
@@ -236,6 +294,37 @@ const until = async (fn, ms = 8000, step = 50) => { const t0 = Date.now(); while
     ok(m3.acabou && !m3.result.ranked && !m3.result.winners.length, `depois os dois param de mandar botão: sem ranking (${m3.result.how})`, JSON.stringify(m3.result));
     ok(JSON.stringify(await rank()) === antes, 'ranking não mudou');
   } else ok(false, 'terceira luta não começou');
+
+  // ---- canal que não abre: o Hub cancela antes do primeiro quadro, sem ranking ----
+  await until(() => T(A)?.luta?.etapa === 'boneco', 5000);
+  if (T(A)?.luta?.etapa === 'boneco') {
+    const [S0, S1] = P();
+    await mover(S0, { tipo: 'boneco', slug: 'joao-gomes', ok: true }); await mover(S1, { tipo: 'boneco', slug: 'chico-science', ok: true });
+    await until(() => T(A)?.luta?.etapa === 'mapa');
+    await mover(S0, { tipo: 'mapa', mapa: 'academia', ok: true }); await mover(S1, { tipo: 'mapa', mapa: 'academia', ok: true });
+    await until(() => T(A)?.luta?.etapa === 'carregando');
+    const antes = JSON.stringify(await rank()), cid = T(A).matchId;
+    await mover(S0, { tipo: 'pronto', simVer: SIM_VER }); await mover(S1, { tipo: 'pronto', simVer: SIM_VER });
+    await until(() => T(A)?.luta?.etapa === 'conectando');
+    await mover(S0, { tipo: 'p2p', epoch: T(A).luta.p2p.epoch, ice: 'host', ms: 20 });
+    const caiu = await until(() => T(A)?.phase === 'open' && T(A).matchId !== cid || (T(A)?.phase === 'open' && !T(A).luta), 8000, 100);
+    ok(caiu && /ligar direto/.test(T(A).aviso || ''), 'canal não abriu no prazo do Hub: cancelada antes de começar', T(A)?.aviso);
+    ok(JSON.stringify(await rank()) === antes, 'ninguém ganha nem perde com isso');
+
+    // ---- quem manda ao Hub teclas diferentes das que o outro recebeu: sem ranking ----
+    await G2(A, 'game:start');
+    await until(() => T(A)?.luta?.etapa === 'boneco');
+    const [M0, M1] = P();
+    await mover(M0, { tipo: 'boneco', slug: 'joao-gomes', ok: true }); await mover(M1, { tipo: 'boneco', slug: 'chico-science', ok: true });
+    await until(() => T(A)?.luta?.etapa === 'mapa');
+    await mover(M0, { tipo: 'mapa', mapa: 'academia', ok: true }); await mover(M1, { tipo: 'mapa', mapa: 'academia', ok: true });
+    await until(() => T(A)?.luta?.etapa === 'carregando');
+    const antes2 = JSON.stringify(await rank());
+    const m4 = await lutar(roteiroAna, { mentir: true });
+    console.log('   m4:', JSON.stringify({ atual: m4.sessoes.map((x) => x.atual), fase: m4.sessoes.map((x) => x.s[G.PHASE]), blocos: m4.blocos, recusas: m4.recusas.slice(0, 5) }));
+    ok(m4.acabou && !m4.result.ranked && !m4.result.winners.length && /não batem/.test(m4.result.how), `o segundo lutador mandou ao Hub teclas que não jogou: sem ranking (${m4.result.how})`, JSON.stringify(m4.result));
+    ok(JSON.stringify(await rank()) === antes2, 'ranking não mudou');
+  } else ok(false, 'quarta luta não começou');
 
   finish(fails ? 1 : 0);
   console.log(fails ? `\n${fails} falha(s)` : '\ntudo OK');

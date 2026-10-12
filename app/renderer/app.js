@@ -1003,9 +1003,9 @@ setInterval(async () => {
   if (pinging || !net.connected || !S.me || !engine.roomId) return;
   pinging = true;
   try {
-    const t0 = performance.now();
-    const r = await net.request('ping');
-    if (r.ok) S.ping = Math.round(performance.now() - t0);
+    // The raw ping Cloudflare answers itself: a JSON 'ping' here was 720 billed requests per person-hour.
+    const ms = await net.rtt();
+    if (ms != null) S.ping = ms;
     // What people feel is the voice's own round trip (straight between PCs, or to the nearest SFU),
     // not the message server's (in the US, ~160 ms at best): show that one, the server's in the tooltip.
     S.voiceRtt = await engine.voiceRtt().catch(() => null);
@@ -3560,8 +3560,10 @@ net.on('game:update', ({ roomId, table, now }) => {
   mark('stage');
 });
 const gameSeatOf = (t, uid) => t.seats.findIndex((s) => s.userId === uid);
-// The fight's inputs (both seats, relayed by the Hub) go straight to the fight view.
+// The Hub's 1 s blocks of the fight (spectators only: the fighters get each other's inputs over their channel).
 net.on('luta:frames', (d) => { if (d.roomId === engine.roomId && game.table?.game === 'luta') game.golf?.frames?.(d); });
+// The other fighter's signalling for the fight's data channel (plan luta-p2p.md).
+net.on('luta:signal', (d) => { if (d.roomId === engine.roomId && game.table?.game === 'luta') game.golf?.sinal?.(d); });
 const gameOnce = new Set(); // end-of-match notices already shown in this app session (a new 3D view must not replay them)
 const firstTime = (k) => (gameOnce.has(k) ? false : (gameOnce.add(k), true));
 // "Sua vez!" / "Vez de X" over the board for a moment (after the redraw that the update triggers).
@@ -3812,6 +3814,7 @@ function renderLutaTile(body, tb) {
         now: () => Date.now() + game.offset,
         nameOf: (u) => user(u).name, volume: gameVolume,
         base: LS.get('lutaAssets', null) || `${S.server}/luta`,
+        ice: () => engine.iceServersAtuais(),
         onFocar: () => { game.minimizado = false; S.focusKey = 'game'; mark('stage'); },
         onMinimizar: () => gameAction('ghide'),
         onSair: () => gameAction('gleave'),
@@ -3835,7 +3838,7 @@ function renderLutaTile(body, tb) {
     const boneco = L?.bonecos?.[i] || L?.escolha?.[st.userId]?.boneco;
     return gameChip(st.userId, { away: !!tb.away?.[st.userId], info: boneco ? `<span class="gstrokes">${esc(NOMES[boneco] || boneco)}</span>` : '' });
   }).join('<b class="gvs">x</b>') : '';
-  const ETAPA = { boneco: 'Escolhendo os lutadores', mapa: 'Votando no mapa', carregando: 'Carregando a luta', luta: 'Lutando · Esc pausa', apurando: 'Conferindo o resultado' };
+  const ETAPA = { boneco: 'Escolhendo os lutadores', mapa: 'Votando no mapa', carregando: 'Carregando a luta', conectando: 'Ligando os lutadores', luta: 'Lutando · Esc pausa', finalizando: 'Conferindo o resultado', apurando: 'Conferindo o resultado' };
   const status = playing ? `<b class="gturn">${ETAPA[et] || ''}</b>` : '';
   const lobby = playing ? '' : gameLobby(tb, { titulo: 'Pancadaria do Bando', sub: 'Luta 1x1, melhor de 3. Quem vence fica, o próximo da fila entra.', extras: [['gtreino', 'Treinar contra o computador'], ['gconfig', 'Configurações']] });
   gameFrameParts(body, gameTop('Luta <small>· melhor de 3</small>', chips, status, gameTopBtns(tb)), lobby);

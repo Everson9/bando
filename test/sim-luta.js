@@ -1,7 +1,8 @@
 // Fighting game in the real app (plan .specs/planos/jogo-luta.md): Ana, Beto and Caio in a call on a local
 // wrangler. Ana opens the fight table from the control bar, Beto sits, Caio queues and watches. They pick
-// fighters and vote the stage by clicking, the art loads, and Ana beats Beto with the keyboard (rollback
-// session through the Hub) while Caio's app replays it as a spectator. At the end the three apps must hold
+// fighters and vote the stage by clicking, the art loads, Ana and Beto open a real WebRTC data channel and
+// Ana beats Beto with the keyboard (rollback session over that channel, plan luta-p2p.md; the Hub only gets
+// 1 s blocks) while Caio's app replays the Hub's blocks as a spectator. At the end the three apps must hold
 // the same state, the server's re-simulation gives the ranking, and the next fight starts by itself.
 // Owns a local "wrangler dev" on :8836 (inspector :9336). Muted; windows close by PID at the end.
 // Run: env -u ELECTRON_RUN_AS_NODE npx electron test/sim-luta.js      (SHOTS=<dir> saves screenshots)
@@ -136,6 +137,8 @@ async function main() {
   a = await poll(ana, (s) => s?.seats.length === 2 && s.queue.length === 1);
   ok(a.seats.length === 2 && a.queue[0] === ids[2], 'Beto sentou, Caio entrou na fila');
   await shot(caio, 'luta-mesa');
+  // every frame the fighters' apps send the Hub from here to the result (the quota counts each one)
+  for (const w of [ana, beto]) await js(w, `window.__envios = 0; if (!window.__contando) { window.__contando = true; const o = WebSocket.prototype.send; WebSocket.prototype.send = function (d) { window.__envios++; return o.call(this, d); }; } return 1`);
   await btn(ana, 'gstart');
   a = await poll(ana, (s) => s?.etapa === 'boneco');
   ok(a.etapa === 'boneco', 'começou: tela de escolha de lutador');
@@ -169,6 +172,10 @@ async function main() {
     if (fim?.phase === 'open' && fim.result?.matchId === mid) break;
   }
   a = await poll(ana, (s) => s?.phase === 'open' && s.result?.matchId === mid, 30000);
+  const envios = await Promise.all([ana, beto].map((w) => js(w, 'return window.__envios')));
+  const canal = await Promise.all([ana, beto].map((w) => js(w, 'const c = window.__bando.game.golf?.canal; return c ? { ice: c.ice, epoch: c.epoch, aberto: c.aberto, pacote: c.maiorPacote } : null')));
+  console.log('   canal:', JSON.stringify(canal), 'mensagens ao Hub:', JSON.stringify(envios));
+  ok(envios[0] + envios[1] < 500, `da escolha ao resultado, os dois lutadores mandaram ${envios[0] + envios[1]} mensagens ao Hub (antes: ~30 por segundo cada)`);
   ok(a.result?.matchId === mid && a.result.winners[0] === ids[0] && a.result.ranked, `a luta acabou: Ana venceu pela re-simulação do servidor (${a.result?.how})`, JSON.stringify(a.result));
   // the spectator runs a little behind on purpose: give it a moment to reach the end
   await js(caio, `for (let k = 0; k < 40; k++) { const s = window.__bando.game.golf?.esp?.s; if (s && s[1] === 3) return 1; await new Promise((r) => setTimeout(r, 100)); } return 0`);
