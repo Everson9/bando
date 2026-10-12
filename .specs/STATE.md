@@ -1,5 +1,10 @@
 # STATE
 
+## 0.2.46 PUBLICADA (11/10 ~21h38): Windows + Mac + servidor
+- Tag v0.2.46 = a8a16a6. Servidor 74199fcb (deploy com SFU_TESTERS/SFU_ENABLED, derrubou a call de 3 por segundos com o ok do dono). Arte/sons da luta no R2 (`/luta/*` respondendo). Windows feito local (GitHub Actions sem minutos), Mac pelo Bitrise.
+- Tropeço: o mac-bitrise.js publica sozinho e rodou antes do deploy; Mac ficou ~10 min com servidor velho. Ordem certa anotada na memória.
+- Falta: medir o ping numa luta real com a turma; retorno do dono/turma sobre a luta, supers e sons.
+
 ## 11/10 fim de noite — PRONTO PRA SUBIR, esperando o dono testar e autorizar (nada publicado)
 **O que sobe (v0.2.45..HEAD, 82 commits):** jogo de luta completo (14 lutadores, 42 especiais com som próprio, supers cinematográficos, CPU, treino, pausa, controle, online com rollback e ranking pela re-simulação); lobby novo dentro da mesa em todos os jogos + cartão leve pra quem não joga; sinuca com câmera/mira nova; rádio com repetir; sons de mute/call mais altos; guarda do laço de update; (a fila do CircleCI foi criada e removida depois: nada líquido).
 **Revisão:** Codex revisou a luta + lobby (2 rodadas, 4 achados, todos corrigidos: 6dd1392, 6ddef05), a rádio (antes) e o resto (sinuca/update/CI) em 11/10: aprovado sem achado; as correções dos achados e os arquivos fora de app/web (bitrise.yml, wrangler.jsonc, .gitignore, rota /luta/*): aprovados. Cobertura: todo arquivo que muda desde a v0.2.45. Testes verdes: unitários (damas, freio, golfe, sinuca, hotkeys, invisível, sfu-mode, vad, áudio nativo), jogos, luta-sim/rollback/servidor (servidor 3x seguidas), storage, sim-jogos, sim-luta, radio-repetir. e2e contra produção 34/36: as 2 falhas são o repetir da rádio, que só existe no servidor novo (esperado até subir o servidor).
