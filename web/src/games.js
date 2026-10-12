@@ -267,12 +267,12 @@ export const gameMethods = {
     const now = Date.now();
     const inRoom = this.voiceList(roomId).length > 0;
     if (t.game === 'luta') {
-      if (!inRoom) { if (t.phase === 'playing') { if (t.luta?.etapa === 'luta' || t.luta?.etapa === 'apurando') return this.gameFinish(roomId, t, { how: 'todos saíram' }); return this.lutaCancelar(roomId, t, 'todos saíram'); } return this.gameSet(roomId, null); }
+      if (!inRoom) { if (t.phase === 'playing') { if (['luta', 'finalizando', 'apurando'].includes(t.luta?.etapa)) return this.gameFinish(roomId, t, { how: 'todos saíram' }); return this.lutaCancelar(roomId, t, 'todos saíram'); } return this.gameSet(roomId, null); }
       const rev = t.rev;
       this.lutaTick(roomId, t);
       const t2 = this.gameGet(roomId);
       if (!t2 || t2.rev !== rev || t2.phase !== 'playing') return;
-      for (const [uid, at] of Object.entries(t2.away || {})) if (now >= at && t2.luta?.etapa === 'luta') return this.gameFinish(roomId, t2, { winners: t2.seats.filter((s) => s.userId !== uid).map((s) => s.userId), how: 'caiu' });
+      for (const [uid, at] of Object.entries(t2.away || {})) if (now >= at && (t2.luta?.etapa === 'luta' || t2.luta?.etapa === 'finalizando')) return this.gameFinish(roomId, t2, { winners: t2.seats.filter((s) => s.userId !== uid).map((s) => s.userId), how: 'caiu' });
       if (now >= t2.moveAt + this.gameT(STUCK_MS)) return this.gameFinish(roomId, t2, { how: 'parada' });
       return;
     }
@@ -341,7 +341,7 @@ export const gameMethods = {
     if (t.game === 'luta') {
       const et = t.luta?.etapa;
       if (et === 'apurando') return;
-      if (et !== 'luta') return this.lutaCancelar(roomId, t, `${this.users[uid]?.name || 'Alguém'} desistiu antes da luta`, uid);
+      if (et !== 'luta' && et !== 'finalizando') return this.lutaCancelar(roomId, t, `${this.users[uid]?.name || 'Alguém'} desistiu antes da luta`, uid);
     }
     if (t.game === 'pool') {
       const r = applyLeave(t.state, uid);
