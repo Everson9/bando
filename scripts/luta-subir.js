@@ -53,7 +53,7 @@ if (remoto) {
   const { spawn } = require('child_process');
   const npx = process.platform === 'win32' ? 'npx.cmd' : 'npx';
   const put = (rel) => new Promise((res) => {
-    const c = spawn(npx, ['wrangler', 'r2', 'object', 'put', `bando-files/luta/${rel}`, '--file', path.join(FINAL, rel), '--remote'],
+    const c = spawn(npx, ['wrangler', 'r2', 'object', 'put', `bando-files/luta/${rel}`, '--file', (process.platform === 'win32' ? `"${path.join(FINAL, rel)}"` : path.join(FINAL, rel)), '--remote'],
       { cwd: path.join(__dirname, '..', 'web'), stdio: 'pipe', shell: process.platform === 'win32' });
     let err = '';
     c.stderr.on('data', (d) => { err += d; });
