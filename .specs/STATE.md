@@ -1,5 +1,13 @@
 # STATE
 
+## 12/10 madrugada: SERVIDOR FORA (cota do DO estourou) + luta corrigida e no ar
+- **O que houve:** a luta online gravava 1 linha no `luta_log` por lote (~30/s por jogador) + índice + o DELETE no fim: ~43 mil linhas escritas por luta de 3 min. 2-3 lutas estouraram as 100 mil linhas/dia do plano grátis de Durable Objects. Com a gravação bloqueada, tudo dava 1101 (`Exceeded allowed rows written in Durable Objects free tier.` no `wrangler tail`): /api/turn, /api/sfu, /api/admin, entrar na call, abrir jogo. Quem estava na call seguiu (mídia não passa pelo DO); quem saiu não voltou. Os cortes de voz da noite foram reconexões recusadas.
+- **Correção (564ef26 + d471799, revisada pelo Codex, 1 achado corrigido):** entradas ficam em memória (`rt.pend`) e vão pro `luta_log` em blocos de 5 s por assento (`lutaGravar`); `lutaEntradas` lê SQL + memória sem gravar. Luta de 3 min ≈ 300 linhas (~330 lutas/dia cabem). luta-servidor 38/38 (x2), luta-rollback ok.
+- **Deploy feito:** versão f7d77305 (com SFU_TESTERS/SFU_ENABLED). A cota só volta às **21h BRT de 12/10** (00:00 UTC). Dono não vai pagar Workers Paid.
+- **Push pendente:** `git push` falhou (remoto pede senha do Everson9; gh logado como hxdgDES). 2 commits só locais.
+- **Próximo:** (1) às 21h conferir `node scripts/admin.js calls` respondendo; (2) medir o gasto real de linhas/dia do resto do Bando (nunca medido); (3) freio de linhas escritas (70% corta luta e coisas pesadas, reserva pro essencial), começa pelo plano-sob-fogo; dono ainda não aprovou.
+- Só o Bando usa DO na conta Ej061222 (os outros 7 projetos: Workers/Pages sem DO).
+
 ## 0.2.46 PUBLICADA (11/10 ~21h38): Windows + Mac + servidor
 - Tag v0.2.46 = a8a16a6. Servidor 74199fcb (deploy com SFU_TESTERS/SFU_ENABLED, derrubou a call de 3 por segundos com o ok do dono). Arte/sons da luta no R2 (`/luta/*` respondendo). Windows feito local (GitHub Actions sem minutos), Mac pelo Bitrise.
 - Tropeço: o mac-bitrise.js publica sozinho e rodou antes do deploy; Mac ficou ~10 min com servidor velho. Ordem certa anotada na memória.
