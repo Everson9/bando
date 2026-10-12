@@ -74,14 +74,17 @@ export const lutaMethods = {
     this.sql.exec('DELETE FROM luta_log WHERE match = ? OR at < ?', matchId, Date.now() - LOG_TTL);
     this._lutaRt?.delete(matchId);
   },
+  // Reads the log plus what still waits in memory, without writing (luta:log is per socket: N spectators
+  // forcing writes would undo the blocks).
   lutaEntradas(matchId) {
-    this.lutaGravar(matchId);
     this.lutaTabela();
     const out = [[], []];
     for (const r of this.sql.exec('SELECT assento, de, bytes FROM luta_log WHERE match = ? ORDER BY assento, de', matchId)) {
       const arr = out[r.assento], b = deB64(r.bytes);
       for (let i = 0; i < b.length; i++) arr[r.de + i] = b[i];
     }
+    const rt = this._lutaRt?.get(matchId);
+    if (rt) for (const a of [0, 1]) rt.pend[a].forEach((b, i) => { out[a][rt.pendDe[a] + i] = b; });
     return out.map((a) => { const u = new Uint8Array(a.length); for (let i = 0; i < a.length; i++) u[i] = a[i] || 0; return u; });
   },
 
