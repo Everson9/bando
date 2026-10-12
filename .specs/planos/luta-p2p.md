@@ -16,29 +16,61 @@ call comum gasta ~80% menos.
 ## Abordagem
 1. **Rede de segurança (antes das 21h de 12/10, aconteça o que for):** `LUTA_MIN_VER` em `web/src/luta.js`
    vira 0.2.47 e deploy do worker. App 0.2.46 não abre mesa de luta online (treino e CPU seguem).
-2. **Canal direto:** `app/renderer/games/luta/p2p.js` novo. Ao começar a partida, os dois assentos abrem um
-   `RTCPeerConnection` só de dados (canal `luta`, `ordered:false`, `maxRetransmits:0`), ICE com os mesmos
-   servidores STUN/TURN da voz (`/api/turn`, já em cache no app). Sinalização por evento novo `luta:signal`
-   no Hub, que só repassa entre os dois assentos da partida (poucas mensagens por luta). Independe da call
-   estar em P2P ou SFU.
-3. **Teclas:** `SessaoRollback` (`rollback.js`) já é independente de transporte. Pelo canal vão os lotes
-   como hoje, mas **cada pacote repete tudo que o outro ainda não confirmou** (estilo GGPO), com ack do
-   último quadro recebido; perda de pacote não precisa de retransmissão.
-4. **Servidor continua sendo o juiz:** cada lutador manda ao Hub, 1x por segundo, um bloco com as próprias
-   teclas daquele segundo + os checksums (`cs`) que a sessão já calcula (`game:input` aceita bloco de até
-   ~70 quadros em vez de `LOTE_MAX`). O Hub grava no `luta_log` como hoje, repassa à plateia (~1 s de atraso)
-   e re-simula no fim para o ranking. Reconexão continua pelo log.
-5. **Anti-trapaça:** cada bloco leva também o hash das teclas do oponente que esse lutador recebeu pelo canal.
-   Hub compara com o que o oponente gravou; diferença = luta sem ranking e registro no `console.log`
-   (`ev:'luta:divergiu'`). Ranking só vale pela re-simulação do log do servidor, como hoje.
-6. **Sem conexão direta em 6 s** (nem pelo TURN): partida cancelada sem ranking, aviso "não deu pra ligar
-   direto com <nome>". Não volta a passar as teclas pelo Hub.
-7. **Cortes baratos (mesma versão):**
+2. **Etapa `conectando` (servidor manda):** depois do carregamento a mesa vai para `etapa:'conectando'`, sem
+   relógio nem W.O. correndo. Os dois abrem o canal; cada um avisa `luta:p2p {ok, epoch, tipo}` ao Hub quando o
+   canal abriu e trocou um eco. O Hub só passa para `etapa:'luta'` (quadro 0) com os dois `ok` do mesmo `epoch`.
+   Sem os dois em 8 s (prazo do **servidor**, pelo alarme da mesa): partida cancelada antes do primeiro quadro,
+   sem ranking e sem W.O. para ninguém (estado `conectando` com prazo persistido na mesa, como os outros prazos); aviso "não deu pra ligar direto com <nome>". Como é antes do primeiro
+   quadro, alegar falha não tira vantagem de luta nenhuma (Codex 3).
+3. **Canal direto:** `app/renderer/games/luta/p2p.js` novo. `RTCPeerConnection` só de dados (canal `luta`,
+   `ordered:false`, `maxRetransmits:0`). ICE vem do motor de voz por contrato novo: `engine.iceServers()`
+   (`rtc.js`, a mesma lista e validade que a voz usa; se vencida, o motor renova como hoje). `LutaView` recebe
+   `getIce` junto do `net`. Sem `/api/turn` a mais por luta (Codex 8). Sinalização por `luta:signal` no Hub:
+   só entre os dois assentos da partida, com `epoch` (contador por partida, sobe a cada renegociação);
+   SDP/candidato de `epoch` velho é descartado nos dois lados e no Hub (Codex 2). **O `epoch` é do Hub:** só ele
+   cria e incrementa (em `conectando`, na queda pedida por um lado ou no `sid` novo), e diz em `luta:p2p:novo
+   {epoch, iniciador}` quem faz a oferta (o assento 0, sempre). Cliente nunca inventa `epoch` (Codex r2-3).
+4. **Teclas no canal:** pacote = lote como hoje + ack do último quadro do oponente recebido. **Cada pacote repete
+   as teclas a partir do ack contíguo do oponente** (nunca só "as últimas N"): o reenvio sempre contém o buraco.
+   Se as minhas teclas sem ack passarem de 32 quadros, a minha sessão também espera (não avança), então o
+   pacote nunca passa de 32 quadros (Codex r3-1); envio pula se `bufferedAmount` > 4 KB (Codex 4). **ack = maior quadro contíguo recebido**
+   (canal sem ordem), e as teclas locais ficam guardadas até esse ack, separado da limpeza do anel de estados
+   em `rollback.js`. **Temporizador de 50 ms em `p2p.js`** reenvia o pacote atual (ou só o ack) mesmo quando a
+   sessão está parada esperando, senão uma perda trava os dois para sempre (Codex r2-1, r2-2).
+5. **Queda do canal no meio da luta:** a sessão para (já espera por `MAX_ROLLBACK`); `p2p.js` renegocia com
+   `epoch`+1 pelo Hub. Volta em até 10 s: segue do quadro onde parou (os dois têm tudo até o último ack;
+   o que faltar vem do `luta:log`). Não volta: o Hub encerra como hoje, pelas regras de quem parou de mandar
+   bloco (W.O.) ou "os dois caíram" (sem ranking). Reconexão do socket do Hub (`sid` novo,
+   `games.js:445`) também dispara renegociação com `epoch`+1.
+6. **Servidor continua sendo o juiz:** cada lutador manda ao Hub, 1x por segundo, um bloco com as próprias
+   teclas + os `cs` que a sessão já calcula. **Blocos canônicos:** bloco `k` cobre exatamente os quadros
+   `[60k, 60k+59]` (o último pode ser parcial só no fim), com `seq = k`; o Hub recusa bloco fora dessa grade
+   (Codex r2-4).
+   O Hub grava no `luta_log` como hoje, repassa à plateia (~1 s de atraso) e re-simula no fim para o ranking.
+7. **Anti-trapaça:** todo bloco leva `rh` = hash (FNV-1a 32 bits) das teclas do oponente recebidas pelo canal
+   nos quadros `[60(k-1), 60(k-1)+59]` (o intervalo do bloco `k-1` do oponente, declarado no próprio bloco). **Bloco sem `rh` (depois do primeiro) é recusado** = o lutador "parou
+   de mandar" (vira W.O. pelas regras atuais). O Hub compara só quando tem os dois blocos completos daquele
+   intervalo. Diferença: a luta segue, mas fica sem ranking (`ev:'luta:divergiu'`, com os dois usuários).
+   Negar ranking de propósito assim vale o mesmo que sair da luta hoje, sem ganhar nada (Codex 5).
+8. **Fim com marca d'água:** `game:fim` leva `ultimoQuadro`; a mesa vai para `etapa:'finalizando'` (persistida,
+   com a marca de cada assento e o prazo de 5 s); blocos seguem aceitos nessa etapa. Só quando os dois logs
+   chegaram à marca **e** os dois mandaram no `game:fim` o `rhFinal` (hash das teclas do oponente do início do
+   último bloco dele até `ultimoQuadro`), que o Hub compara como os outros `rh`: sem isso o último bloco nunca
+   seria conferido e um app adulterado trocaria justo as teclas decisivas (Codex r3-2) (ou o prazo venceu: o lado incompleto conta como quem parou de mandar) a mesa passa, numa
+   transação só, para `apurando` e fotografa o log (Codex r2-5). A apuração não corta mais
+   pelo menor log enquanto um lado ainda deve bloco (Codex 6, `luta.js:211,238`).
+9. **Plateia/reconexão sem buraco:** `luta:log` devolve a marca por assento (último quadro gravado + pendente);
+   o cliente descarta bloco ao vivo já coberto e pede de novo se aparecer lacuna, tudo por número de quadro
+   (Codex 7, `mesa.js:193,233`).
+10. **Observabilidade:** uma linha por partida no `console.log` (`ev:'luta:p2p'`): tipo do ICE escolhido
+   (host/srflx/relay), ms até conectar, renegociações, maior pacote, divergências, motivo de luta sem ranking.
+   E as mesmas contagens no relatório que o servidor já guarda da partida (Codex 9).
+11. **Cortes baratos (mesma versão):**
    - Latência da call medida pelo `ping` de texto puro que o Cloudflare responde de graça
      (`setWebSocketAutoResponse` em `worker.js:325`): `net.js` mede o tempo até o `pong`; o `net.request('ping')`
      de 5 s sai. O handler `ping` do servidor fica (apps velhos).
    - Reconexão: teto de espera de 8 s sobe para 60 s depois de 5 tentativas seguidas falhando.
-8. Versão 0.2.47 (app + servidor), Codex revisa antes de publicar (regra da casa).
+12. Versão 0.2.47 (app + servidor), Codex revisa antes de publicar (regra da casa).
 
 ## Decisões e trade-offs
 - **Teclas direto entre os dois (P2P), como Street Fighter/Tekken/GGPO** — mais código e um caminho de rede
@@ -61,6 +93,19 @@ call comum gasta ~80% menos.
   precisa abrir o canal de verdade entre eles (localhost, sem TURN).
 - Prazo: se não ficar revisado e testado até 21h, sai amanhã; a rede de segurança cobre.
 
+## Revisão do Codex
+- Rodada 1 (12/10): 10 achados. 1-9 incorporados acima (etapa `conectando`, `epoch`, prazo do servidor,
+  janela de 32 + `bufferedAmount`, `rh` obrigatório, marca d'água no fim e no `luta:log`, ICE pelo motor de voz,
+  contagem total e telemetria).
+- Rodada 2 (12/10): 5 achados, todos incorporados (temporizador de reenvio/ack, ack contíguo, `epoch` só do
+  Hub, blocos canônicos de 60 quadros, etapa `finalizando` persistida).
+- Rodada 3 (12/10, última pelo teto): 2 achados, incorporados (reenvio a partir do ack contíguo + emissor
+  espera acima de 32 sem ack; `rhFinal` no `game:fim`). Não houve rodada 4: o que sobrar aparece na revisão
+  do código pronto, antes de publicar.
+- **Rejeitado o 10 da rodada 1** (manter o Hub com 1 bloco/s): o oponente receberia as teclas com até 1 s de atraso e o
+  rollback só volta 8 quadros (~133 ms); a luta fica injogável. Para o oponente as teclas precisam chegar em
+  dezenas de ms, que pelo Hub custam ~30 mensagens/s por lutador, que é exatamente o problema.
+
 ## Fora de escopo
 - Freio automático por cota (decisão do dono: sem freio por ora).
 - Plateia direta nos lutadores.
@@ -74,8 +119,10 @@ call comum gasta ~80% menos.
   o cancelamento sem conexão direta.
 - `env -u ELECTRON_RUN_AS_NODE npx electron test/sim-luta.js` verde: 2 lutam pelo canal direto, 3º assiste,
   mesmo estado final nos 3, ranking apurado.
-- Contagem: numa luta do `sim-luta.js` contra o servidor local, `game:input` + `luta:signal` recebidos pelo
-  Hub < 500.
+- Contagem: numa luta do `sim-luta.js` contra o servidor local, **todas** as mensagens e requisições HTTP que
+  chegam ao Hub da largada ao resultado (inclui `/api/turn`, `luta:log`, sinalização, retries) < 500.
+- `luta-servidor.js` cobre: largada só com os dois `ok`, cancelamento pelo prazo do servidor, bloco sem `rh`
+  recusado, `rh` divergente = sem ranking, fim esperando a marca d'água, `epoch` velho descartado.
 - Latência da call aparece no painel de voz sem nenhum `net.request('ping')` saindo.
 - Codex revisou (achados corrigidos ou rejeitados por escrito aqui).
 - Depois de publicar: uma luta real com a turma e o gasto da hora no GraphQL (script de medição do dia 12/10).
