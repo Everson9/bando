@@ -10,7 +10,7 @@ import { SIM_VER } from '../../app/renderer/games/luta/versao.js';
 import { SLUGS, MAPAS } from '../../app/renderer/games/luta/elenco.js';
 import { apurar } from '../../app/renderer/games/luta/apurar.js';
 
-export const LUTA_MIN_VER = '0.2.46';
+export const LUTA_MIN_VER = '0.2.47';
 const T_BONECO = 20_000, T_MAPA = 20_000, T_CARREGANDO = 30_000, T_LARGADA = 2_500;
 const T_WO = 10_000, T_FIM = 5_000, T_APURAR = 10_000, T_REVANCHE = 10_000;
 // MAX_QUADROS: 3 rounds of 60 s + intros + KOs + hitstops + cinematic supers (the clock stops during them)

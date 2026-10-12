@@ -29,7 +29,7 @@ const PORT = +process.env.SIM_PORT || 8836, INSPECTOR = PORT + 500;
 const SERVER = 'http://localhost:' + PORT;
 const ASSETS = pathToFileURL(path.join(__dirname, '..', 'assets', 'jogo-luta', 'final')).href;
 const PERSIST = path.join(process.env.TEMP || require('os').tmpdir(), 'bando-sim-luta-' + Date.now().toString(36));
-const VERSAO = '0.2.46';
+const VERSAO = '0.2.47';
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 let fails = 0;
 const ok = (c, label, extra = '') => { console.log((c ? 'PASS ' : 'FAIL ') + label + (extra ? '  ' + extra : '')); if (!c) fails++; };

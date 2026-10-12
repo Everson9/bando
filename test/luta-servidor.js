@@ -48,7 +48,7 @@ const until = async (fn, ms = 8000, step = 50) => { const t0 = Date.now(); while
   const { MAPAS } = await imp('app/renderer/games/luta/elenco.js');
   const sfx = Date.now().toString(36).slice(-5);
   const hook = (X) => { X.games = []; X.frames = []; X.net.on('game:update', (d) => X.games.push(d)); X.net.on('luta:frames', (d) => { X.frames.push(d); X.onFrames?.(d); }); };
-  async function account(name, v = '0.2.46') {
+  async function account(name, v = '0.2.47') {
     const n = new Net(BASE); nets.push(n);
     await until(() => n.connected, 10000);
     const r = await n.request('auth:register', { username: `lt_${name}${sfx}`, name, password: 'senha-de-teste-123', terms: true, v });
