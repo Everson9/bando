@@ -82,6 +82,9 @@ export class Net {
   rtt() {
     const ws = this.ws;
     if (!this.connected || ws?.readyState !== 1) return Promise.resolve(null);
+    // Pongs come back in order (one TCP link), so each answers the oldest ping in flight. A pile-up means one
+    // went missing: start the line over (one wrong reading at most, never a shifted line for good).
+    if (this.pongs.length > 3) this.pongs.length = 0;
     return new Promise((done) => {
       const t0 = performance.now();
       let over = false;

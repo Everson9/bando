@@ -311,11 +311,14 @@ export const gameMethods = {
       const empty = !this.voiceList(roomId).length;
       if (t.game === 'luta' && t.phase === 'playing' && seat) {
         const et = t.luta?.etapa;
-        if (et === 'luta') {
+        // finishing: whoever already handed in their 'fim' and every block leaves like after the fight; the
+        // one still owing them leaves like during it (a W.O.: leaving must not dodge a defeat)
+        const quite = et === 'finalizando' && this.lutaQuite(t, t.seats.indexOf(seat));
+        if (et === 'luta' || (et === 'finalizando' && !quite)) {
           if (why === 'drop') { (t.away ||= {})[seat.userId] = Date.now() + this.gameT(10_000); return this.gameSet(roomId, t); }
           return this.gameOut(roomId, t, seat.userId, 'saiu');
         }
-        if (et === 'apurando') { if (why !== 'drop') { (t.left ||= []).includes(seat.userId) || t.left.push(seat.userId); this.gameSet(roomId, t); } return; }
+        if (et === 'apurando' || quite) { if (why !== 'drop') { (t.left ||= []).includes(seat.userId) || t.left.push(seat.userId); this.gameSet(roomId, t); } return; }
         return this.lutaCancelar(roomId, t, `${this.users[seat.userId]?.name || 'Alguém'} saiu antes da luta`, why === 'drop' ? null : seat.userId);
       }
       if (t.phase === 'playing' && seat) {

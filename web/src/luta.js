@@ -197,8 +197,9 @@ export const lutaMethods = {
       // not awaited: lutaApurar takes the room lock again after the re-simulation (we are inside it now)
       if (this.lutaMarcaOk(t)) { this.lutaApurar(roomId); return; }
       if (now < L.prazo) return;
-      // the end mark passed and someone's blocks never got there: that side stopped sending
-      const rt = this.lutaRt(t.matchId), falta = [0, 1].map((a) => rt.ultimo[a] < L.marca - 1);
+      // the deadline passed and someone's blocks never reached the mark, or their 'fim' never came: that side
+      // stopped sending
+      const rt = this.lutaRt(t.matchId), falta = [0, 1].map((a) => rt.ultimo[a] < L.marca - 1 || !L.rhFinal?.[a]);
       if (falta[0] && falta[1]) return this.gameFinish(roomId, t, { how: 'os dois caíram' });
       for (const a of [0, 1]) if (falta[a]) return this.gameFinish(roomId, t, { winners: [t.seats[1 - a].userId], how: 'W.O.' });
       this.lutaApurar(roomId);
@@ -300,9 +301,15 @@ export const lutaMethods = {
     this.gameSet(roomId, t);
     if (this.lutaMarcaOk(t)) this.lutaApurar(roomId);   // not awaited: it takes the room lock again
   },
+  // Ready to settle: both logs reach the end mark and both sent their 'fim' with the final hash. A side that
+  // keeps sending blocks but never says 'fim' would otherwise turn its defeat into an unranked fight.
+  lutaQuite(t, a) {
+    const rt = this.lutaRt(t.matchId);
+    return a >= 0 && !!t.luta.rhFinal?.[a] && rt.ultimo[a] >= (t.luta.marca || 0) - 1;
+  },
   lutaMarcaOk(t) {
     const rt = this.lutaRt(t.matchId), m = t.luta.marca || 0;
-    return rt.ultimo[0] >= m - 1 && rt.ultimo[1] >= m - 1;
+    return [0, 1].every((a) => rt.ultimo[a] >= m - 1 && t.luta.rhFinal?.[a]);
   },
   // Every block's `rh` and the final one against the other seat's log. A mismatch = someone's inputs to the
   // Hub differ from the ones the opponent played against (or a hash is missing): the fight is not ranked.
