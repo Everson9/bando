@@ -225,7 +225,12 @@ export class SessaoRollback {
   }
 }
 
-const ATRASO_PLATEIA = 90;   // ticks (1.5 s): a block a second plus the trip through the Hub
+// How far behind the fight the spectator plays (ticks). Each fighter sends a 1 s block only once it's
+// confirmed, so a block reaches the spectator ~1.3 s after it starts: 1.5 s fixed left ~0.2 s of margin,
+// and every late block froze the replay and then raced it at 2x to catch up (13/10, "lagado, teleportando").
+// Now a starved replay keeps the delay it fell into plus 0.4 s (up to 5 s) instead of racing, and gives it back one
+// tick every 5 s while blocks come on time (0.3% faster: invisible).
+const ATRASO_PLATEIA = 120, ATRASO_MAX = 300, DEVOLVE_A_CADA = 300, SOBRA = 24;
 
 // Spectator: runs the sim from the confirmed inputs of both seats, a few ticks behind, never predicts.
 export class Espectador {
@@ -233,6 +238,7 @@ export class Espectador {
     this.ctx = ctx; this.s = copiar(estado); this.atual = 0; this.folga = folga;
     this.in = [new Map(), new Map()];
     this.ultimo = [-1, -1];
+    this.atraso = ATRASO_PLATEIA; this.emDia = 0; this.travadas = 0;
   }
   receber(assento, de, bytes) {
     const m = this.in[assento];
@@ -240,10 +246,18 @@ export class Espectador {
     while (m.has(this.ultimo[assento] + 1)) this.ultimo[assento]++;
   }
   // advance to (known inputs - folga); `rapido` = catch up without drawing (joined mid-fight). `relogio`: the
-  // tick the fight is at by the clock; the replay keeps ATRASO_PLATEIA behind it, so the 1 s blocks from the
-  // Hub play smoothly instead of in bursts.
+  // tick the fight is at by the clock; the replay keeps `atraso` behind it.
   avancar(ev, rapido = false, ate = Infinity, relogio = Infinity) {
-    const limite = Math.min(this.ultimo[0], this.ultimo[1], ate - 1, rapido ? Infinity : relogio - ATRASO_PLATEIA) - (rapido ? 0 : this.folga);
+    const conhecido = Math.min(this.ultimo[0], this.ultimo[1], ate - 1) - (rapido ? 0 : this.folga);
+    if (!rapido && Number.isFinite(relogio)) {
+      const alvo = relogio - this.atraso;
+      if (this.atual <= alvo && this.atual > conhecido) {
+        // Starved by the inputs (not by the clock): the delay grows to where the replay really is.
+        this.atraso = Math.min(ATRASO_MAX, Math.max(this.atraso, relogio - this.atual + SOBRA));
+        this.emDia = 0; this.travadas++;
+      } else if (this.atraso > ATRASO_PLATEIA && ++this.emDia >= DEVOLVE_A_CADA) { this.atraso--; this.emDia = 0; }
+    }
+    const limite = Math.min(conhecido, rapido ? Infinity : relogio - this.atraso);
     let n = 0;
     while (this.atual <= limite && (rapido || n < 2)) {
       const f = this.atual;
