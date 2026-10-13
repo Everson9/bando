@@ -103,6 +103,23 @@ try {
   ok(n === 1, 'segundo pedido em menos de 3 min não repete', String(n));
   // The app adds data.pc in sendCallReport: the manual "reportar problema" path.
   await wait(11000); // the server takes one report per account every 10 s
+  // My PC too busy to make my voice: the real reading is ~1.0; then the reading is faked at 0.6 and the
+  // app must switch to the light filter (browser's own), say so, report it, and the voice keep flowing.
+  // (the app reads it every 5 s too: a read right after the app's own comes back null, so read again)
+  const lerVoz = async () => { let v = null; for (let k = 0; k < 6 && typeof v !== 'number'; k++) { await wait(2500); v = await A.run(`return await window.__bando.engine.vozSaindo()`); } return v; };
+  const real = await lerVoz();
+  ok(typeof real === 'number' && real > 0.9 && real < 1.1, 'voz saindo medida em ~1,0 numa call normal', String(real));
+  const den0 = await A.run(`return window.__bando.engine.denoiserKind`);
+  await A.run(`localStorage.removeItem('bando.reports'); return 1`); // the app's own 2 min gap between auto reports
+  await A.run(`window.__bando.engine.vozSaindo = async () => 0.6; return 1`);
+  const leve = await until(() => A.run(`return window.__bando.engine.denoiserKind === 'browser' && window.__bando.engine.micLeve === true`), 20000, 500);
+  ok(den0 === 'rnnoise' && leve, 'PC sem fôlego: troca sozinho pro filtro leve', den0 + ' -> ' + (await A.run(`return window.__bando.engine.denoiserKind`)));
+  ok(await A.run(`return [...document.querySelectorAll('.toast')].some((t) => /filtro leve/.test(t.textContent))`), 'avisa a pessoa na tela');
+  ok(await until(async () => (await admin({ op: 'reports', trigger: 'mic-leve' })).reports?.length === 1, 15000, 1000), 'relatório mic-leve guardado');
+  await A.run(`delete window.__bando.engine.vozSaindo; return 1`);
+  const depois = await lerVoz();
+  ok(typeof depois === 'number' && depois > 0.9, 'voz segue saindo inteira com o filtro leve', String(depois));
+  await wait(11000);
   const sent = await A.run(`const r = await window.__bandoNet.request('call:report', { trigger: 'manual', data: { v: 1, pc: { cpu: 1 } } }); return r.ok`);
   ok(sent, 'servidor aceita relatório com pc');
 } catch (e) { ok(false, 'exceção', e?.stack || String(e)); }

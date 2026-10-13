@@ -680,6 +680,7 @@ export class VoiceEngine extends EventTarget {
       const nodes = [src];
       if (s.noise === 'ai') {
         if (this.rnnoiseBroken) throw new Error('rnnoise failed earlier in this session');
+        if (this.micLeve) throw new Error('PC too busy for rnnoise in this call (modoLeve)');
         const rn = new RnnoiseWorkletNode(ctx, { maxChannels: 1, wasmBinary: this.rnnoiseWasm });
         // A worklet that dies after the chain is built passes silence: friends stop hearing me with
         // the mic "on". Rebuild once with the browser's suppression (the catch below) for the session.
@@ -961,6 +962,8 @@ export class VoiceEngine extends EventTarget {
   }
 
   async leave() {
+    this.micLeve = false; // next call tries RNNoise again
+    this.vozSaiPrev = null;
     if (!this.roomId) return;
     // Last count of what Cloudflare sent us in this call, while the links still exist (bounded wait).
     clearInterval(this.usageTimer); this.usageTimer = null;
@@ -1305,6 +1308,36 @@ export class VoiceEngine extends EventTarget {
 
   // Rebuild the mic chain (device or noise settings changed) without leaving the call.
   async reloadMic() { return this.setInput(this.settings.inputId); }
+
+  // How much of my voice left this PC per second of clock since the previous call (1.0 = whole), read on
+  // one connection that sends the mic (the same one each time; null while there's none or it changed).
+  // 13/10: WDOBLIZ's laptop, behind a game, made 0.65 s per second: the RNNoise chain starving.
+  async vozSaindo() {
+    const track = this.mic?.getAudioTracks?.()[0];
+    if (!track) { this.vozSaiPrev = null; return null; }
+    const pcs = [...this.peers.values()].map((p) => p.pc).concat([...this.vozes.values()].map((v) => v.pc), [this.sfuPub?.pc]).filter(Boolean);
+    for (const pc of pcs) {
+      const snd = pc.getSenders?.().find((x) => x.track === track);
+      if (!snd) continue;
+      let dur = null, id = null;
+      (await snd.getStats().catch(() => null))?.forEach((r) => { if (r.type === 'media-source' && r.kind === 'audio' && typeof r.totalSamplesDuration === 'number') { dur = r.totalSamplesDuration; id = r.id; } });
+      if (dur == null) continue;
+      const now = performance.now(), prev = this.vozSaiPrev;
+      this.vozSaiPrev = { pc, id, dur, t: now };
+      return prev && prev.pc === pc && prev.id === id && dur >= prev.dur && now - prev.t > 1000 ? (dur - prev.dur) / ((now - prev.t) / 1000) : null;
+    }
+    this.vozSaiPrev = null;
+    return null;
+  }
+  // The PC can't keep up with RNNoise: for the rest of this call the mic uses the browser's own noise
+  // suppression (native, outside the page's audio thread). Less clean, but whole. false = nothing to do.
+  async modoLeve() {
+    if (this.micLeve || this.denoiserKind !== 'rnnoise' || !this.roomId) return false;
+    this.micLeve = true;
+    this.vozSaiPrev = null;
+    await this.reloadMic().catch(() => {});
+    return true;
+  }
 
   async setInput(deviceId) {
     this.settings.inputId = deviceId;
@@ -2961,7 +2994,7 @@ export class VoiceEngine extends EventTarget {
       v: 1, mode: this.mode, phase: this.sfuPhase, n: room.length, relay: !!this.relay, sfu: !!this.sfuAvailable, brake: this.sfuBrake,
       sfuFail: this.sfuFailReason, sfuFailErr: this.sfuFailErr, muted: !!this.muted, mic: !!this.mic, cam: !!this.cam,
       live: this.screen ? clean({ codec: this.screenCodec, auto: !!this.liveAuto, rung: this.liveAuto ? LIVE_LADDER[this.liveRung] : this.screenPreset?.key, viewers: this.screenAudience || 0 }) : undefined,
-      watching: this.watchSet.size, denoiser: this.denoiserKind,
+      watching: this.watchSet.size, denoiser: this.denoiserKind, micLeve: this.micLeve || undefined,
       // the voice's path per friend and the direct voice's reserves this session (plan voz-direta.md)
       vozVia: this.sfuPeers.size ? Object.fromEntries([...this.sfuPeers.values()].map((e) => [String(e.userId).slice(0, 40), e.active || 'p2p'])) : undefined,
       voz: this.vozes.size || this.vozStats.reservas || this.vozStats.restarts ? { ok: this.#vozLigada(), links: this.vozes.size, ...this.vozStats } : undefined,

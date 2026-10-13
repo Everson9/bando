@@ -3071,6 +3071,29 @@ setInterval(async () => {
   for (const id of [...heardBy.keys()]) if (!list.some((x) => x.userId === id)) heardBy.delete(id);
   if (avisoRecebe(list, now)) toast('Sua internet tá perdendo a voz de todo mundo: os amigos podem chegar picotados. Cabo ou Wi-Fi 5 GHz ajudam.', true, 9000);
 }, 4000);
+// My PC too busy to make my voice (13/10, WDOBLIZ behind a game: 0.65 s of voice per second): under 90%
+// for two readings in a row (10 s) -> the light noise filter for the rest of the call (engine.modoLeve),
+// a toast for me and a report.
+let vozRuim = 0;
+setInterval(async () => {
+  if (!engine.roomId) { vozRuim = 0; return; }
+  const r = await engine.vozSaindo().catch(() => null);
+  if (r == null) return;
+  vozRuim = r < 0.9 ? vozRuim + 1 : 0;
+  if (vozRuim < 2) return;
+  vozRuim = 0;
+  if (await engine.modoLeve()) {
+    toast('Seu PC tá sem fôlego pra limpar sua voz: troquei pro filtro leve nesta call pra ela não picotar.', true, 9000);
+    // A report that can't go right now (another one just went, the 2 min gap) is retried a few times.
+    const info = { reason: `voz saindo a ${Math.round(r * 100)}%` }, room = engine.roomId;
+    const attempt = async (left) => {
+      if (engine.roomId !== room) return;
+      const rr = await sendCallReport('mic-leve', info);
+      if (!rr.ok && (rr.why === 'busy' || rr.why === 'soon') && left > 0) setTimeout(() => attempt(left - 1), 30_000);
+    };
+    attempt(4);
+  }
+}, 5000);
 // The other side of it: losing everyone's voice on the way in (recebe-mal.js, plan voz-direta.md).
 const avisoRecebe = criarAvisoRecebe();
 
