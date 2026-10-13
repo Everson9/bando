@@ -293,6 +293,23 @@ async function main() {
   await wait(500);
   const turned = await js(ana, `const v = window.__bando.game.golf; return { a: v.aimAngle, seq: window.__bando.game.table.state.shotSeq }`);
   ok(Math.abs(turned.a - (face.want - 0.15)) < 0.02 && turned.seq === 0, 'sinuca: arrastar pro lado gira a mira ~9° por 100 px, sem tacar', JSON.stringify(turned));
+  // The accident (13/10): aiming sideways with the hand drifting down must NOT strike on let go.
+  ana.webContents.sendInputEvent({ type: 'mouseDown', x: pr0.x, y: pr0.y, button: 'left', clickCount: 1 });
+  for (let k = 1; k <= 6; k++) { ana.webContents.sendInputEvent({ type: 'mouseMove', x: pr0.x - k * 15, y: pr0.y + k * 12, button: 'left' }); await wait(30); }
+  ana.webContents.sendInputEvent({ type: 'mouseUp', x: pr0.x - 90, y: pr0.y + 72, button: 'left', clickCount: 1 });
+  await wait(600);
+  const drift = await js(ana, `return window.__bando.game.table.state.shotSeq`);
+  ok(drift === 0, 'sinuca: mirar pro lado com a mão descendo não dá tacada', String(drift));
+  // Pulling down, then Esc: no stroke.
+  ana.webContents.sendInputEvent({ type: 'mouseDown', x: pr0.x, y: pr0.y, button: 'left', clickCount: 1 });
+  for (let k = 1; k <= 6; k++) { ana.webContents.sendInputEvent({ type: 'mouseMove', x: pr0.x, y: pr0.y + k * 15, button: 'left' }); await wait(30); }
+  ana.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' }); ana.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' }); await wait(100);
+  ana.webContents.sendInputEvent({ type: 'mouseUp', x: pr0.x, y: pr0.y + 90, button: 'left', clickCount: 1 });
+  await wait(600);
+  const esc = await js(ana, `return window.__bando.game.table.state.shotSeq`);
+  ok(esc === 0, 'sinuca: Esc no meio do puxão cancela a tacada', String(esc));
+  // Back to facing the 1 (the drift turned the aim).
+  await js(ana, `const v = window.__bando.game.golf; v.aimAngle = v.viewYaw = ${face.want}; v.dirty = true; return 1`);
   // Arrow up raises the camera.
   const y0 = await js(ana, `return window.__bando.game.golf.camera.position.y`);
   ana.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Up' }); await wait(400); ana.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Up' }); await wait(600);

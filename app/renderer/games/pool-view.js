@@ -1,8 +1,10 @@
 // Pool in 3D (plan .specs/planos/sinuca.md): table, numbered balls that roll, a real cue that pulls
 // back and strikes, the ball in hand, and the shot played from the server's tracks (or, for the
 // shooter, from the same physics run locally the moment the mouse is let go).
-// Aim where the camera looks: drag down pulls the cue back (how far = power), sideways turns the aim
-// and the camera follows the cue (slower once pulling, Shift = finer still); let go to strike.
+// Aim where the camera looks. One drag does ONE thing, decided by how it starts (13/10: aiming
+// sideways with the hand drifting down struck the ball by accident): sideways first = only aim (let
+// go never strikes); down first = pull the cue back (how far = power, sideways fine-tunes slowly,
+// Shift = finer still), let go to strike. Back to the top, Esc or the right button cancel the pull.
 // The camera sits behind the ball you strike and starts facing a ball you may hit; the mouse wheel,
 // the arrow keys (Shift = fine) or a right-button drag turn it, up/down raise and lower it, and a click
 // on a ball faces that one.
@@ -233,7 +235,11 @@ export class PoolView {
     el.addEventListener('pointerdown', (e) => {
       if (!this.#myTurn()) return;
       e.stopPropagation(); el.setPointerCapture(e.pointerId);
-      if (e.button === 2) { if (!this.#inHand() && !this.aim) this.orbit = { x: e.clientX }; return; }
+      if (e.button === 2) {
+        if (this.aim) { this.#cancelAim(); return; } // right button while pulling: no shot
+        if (!this.#inHand()) this.orbit = { x: e.clientX };
+        return;
+      }
       if (this.#inHand()) { this.place = { ok: false }; this.#placeAt(e); return; }
       this.aim = { power: 0, angle: this.aimAngle ?? this.viewYaw, x: e.clientX, y: e.clientY, lx: e.clientX };
       this.#aimAt(e);
@@ -251,9 +257,9 @@ export class PoolView {
         this.dirty = true; return;
       }
       if (!this.aim) return;
-      const { angle, power, moved } = this.aim;
+      const { angle, power, moved, mode } = this.aim;
       this.aim = null; this.dirty = true;
-      if (power >= 0.04 && this.#myTurn()) return this.#shoot(angle, power);
+      if (mode === 'shoot' && power >= 0.04 && this.#myTurn()) return this.#shoot(angle, power);
       this.cue.visible = !!this.#myTurn();
       // A click on a ball without dragging: face it.
       const id = !moved && e?.clientX != null ? this.#ballAt(e) : null;
@@ -266,6 +272,7 @@ export class PoolView {
     // Arrow keys while held: left/right turn the camera (Shift = slowly, for the fine aim), up/down
     // raise and lower it; never while typing.
     this.onKey = (e) => {
+      if (e.key === 'Escape' && e.type === 'keydown' && this.aim) { e.preventDefault(); e.stopImmediatePropagation(); this.#cancelAim(); return; }
       if (!/^Arrow(Left|Right|Up|Down)$/.test(e.key)) return;
       if (e.type === 'keyup') { this.keys.delete(e.key); return; }
       const tg = e.target;
@@ -288,15 +295,24 @@ export class PoolView {
     this.ghost.material.color.set(ok ? '#FFFFFF' : '#FF5C61'); this.ghost.material.opacity = ok ? 0.85 : 0.6;
     this.dirty = true;
   }
-  // Sideways turns the aim (incremental: about 9 degrees per 100 px, a quarter of that once the cue is
-  // pulled back so the pull doesn't drag the aim off, Shift a quarter again); down = power.
+  // The first 10 px decide the drag: mostly down = 'shoot' (power from there on), otherwise 'aim'.
+  // Aim: sideways turns it, about 9 degrees per 100 px, power stays 0. Shoot: down = power, sideways
+  // fine-tunes at a quarter of that (Shift a quarter again).
   #aimAt(e) {
-    const a = this.aim, dy = e.clientY - a.y;
-    if (Math.hypot(e.clientX - a.x, dy) > 6) a.moved = true;
-    a.angle -= (e.clientX - a.lx) * (a.power > 0.08 ? 0.0004 : 0.0015) * (e.shiftKey ? 0.25 : 1); a.lx = e.clientX;
-    a.power = Math.min(1, Math.max(0, dy) / (this.host.clientHeight * 0.4));
+    const a = this.aim, dx = e.clientX - a.x, dy = e.clientY - a.y;
+    if (Math.hypot(dx, dy) > 6) a.moved = true;
+    if (!a.mode && Math.hypot(dx, dy) > 10) a.mode = dy > Math.abs(dx) ? 'shoot' : 'aim';
+    if (!a.mode) return;
+    a.angle -= (e.clientX - a.lx) * (a.mode === 'shoot' ? 0.0004 : 0.0015) * (e.shiftKey ? 0.25 : 1); a.lx = e.clientX;
+    a.power = a.mode === 'shoot' ? Math.min(1, Math.max(0, dy) / (this.host.clientHeight * 0.4)) : 0;
     this.viewYaw = this.aimAngle = a.angle;
     this.dirty = true;
+  }
+  // Pull given up (Esc, right button): the cue goes back to rest, the aim stays where it was.
+  #cancelAim() {
+    if (!this.aim) return;
+    this.aimAngle = this.viewYaw = this.aim.angle;
+    this.aim = null; this.dirty = true;
   }
   #shoot(angle, power) {
     const st = this.#state(), id = cueOf(st, this.me), pos = this.#cuePos();
