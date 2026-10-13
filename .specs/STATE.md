@@ -1,5 +1,16 @@
 # STATE
 
+## 13/10 noite (encerramento): main tem 3 commits NÃO publicados depois da 0.2.52
+- **Som só do jogo na live** (5c358a2, plano `.specs/planos/qualidade-1-3.md`): janela compartilhada + som = só o processo daquela janela e filhos (loopback include do addon; PID pela janela via PowerShell no main, `audio:pidOf`); seletor "Só do jogo / PC inteiro" no Transmitir (`LS liveAudioScope`); sem PID cai no modo de hoje com toast. `test/som-do-jogo.js` verde (jogo entra, outro programa -72 dB). **Falta:** `test/live-audio-echo.js` com o dono FORA (toca som; 24/27 com volume baixo foi inconclusivo por causa do som do PC dele).
+- **Aviso de internet oscilando** (2+ amigos com folga >= 300 ms por 60 s, só pra pessoa) e **medidas** (`gapMs`/`gaps` por voz, `freezeMs` por vídeo, `pc.av1`, `live.audio`) no mesmo commit.
+- **Apoiar o Bando** (fd3e65d, plano `.specs/planos/apoio.md`): aba com QR Pix estático (`app/renderer/pix.js` + `vendor/qrcode.js`), selo ★ e nome dourado por 30 dias, só o `APP_OWNER` marca (clique direito). **Para ligar:** dono passa chave Pix aleatória + nome + cidade; deploy passa a levar `--var APP_OWNER:everson --var PIX_KEY:... --var "PIX_NAME:..." --var PIX_CITY:...`.
+- **Arena de qualidade** (scratchpad, vencedora a004): ordem som do jogo -> aviso -> medir -> RED-2 condicional -> AV1 condicional -> spike nativo (LiveKit) -> vigiar DRED no Electron. Não sair do Chromium agora.
+- Pesquisa do apoio: anúncio premiado descartado (AdSense proíbe em app, redes exigem escala, < US$10/mês); Pix por API (Mercado Pago) fica pra quando o volume pedir.
+- **Regra nova (dono, 13/10):** teste que toca som pelo Windows só com o dono fora (memória `testes-sem-som-alto`); `live-audio-echo.js` agora usa tons fora de nota (1117/1489/2003 Hz).
+- Hoje também: OS FUDIDOS passou pro everson; 0.2.52 publicada (Windows/Mac) com sinuca, joguinhos no perfil, plateia da luta, luta-trava, filtro leve automático, prioridade de áudio, mudo por ausência, Sensibilidade automática, linha de jogo na Galera, grade dos sons.
+- **Próximo:** (1) rodar `test/live-audio-echo.js` com o dono fora; (2) receber a chave Pix e ligar o apoio; (3) publicar 0.2.53 com Codex antes (som do jogo + aviso + medidas + apoio); (4) ler `gapMs`/`pc.av1`/`luta-trava` nos relatórios.
+
+
 ## 13/10 ~18h56: 0.2.52 PUBLICADA (Windows e Mac pelo Codemagic; tag v0.2.52 = 1858285; servidor 18f1eff9)
 - A tag v0.2.51 (2901aa3) nunca foi publicada: a 0.2.52 leva tudo dela mais o que vem aqui embaixo. Codex aprovou v0.2.50..v0.2.51 (o alerta de loop do `game:rank` foi desmentido por teste) e v0.2.51..HEAD.
 - **Novos na 0.2.52:** mudo por ausência (sem teclado/mouse 5 min + sem fala 5 min, `powerMonitor.getSystemIdleTime` via `app:idle`; nunca desmuta sozinho); Sensibilidade religada uma vez quando o mic vaza > 10% de 3 min com ela desligada (`gateAutoDone`); Galera com o jogo/música numa linha própria embaixo da sala; grade do soundboard `minmax(0,1fr)` + nomes em 2 linhas. Tudo coberto em `test/relatorio-pc.mjs` (call real, SHOTS=).
