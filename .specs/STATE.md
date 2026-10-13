@@ -6,6 +6,7 @@
 - **Testes verdes:** voz-direta (real, inteiro), sfu-3mais (real), voz-red, e2e 36/36 contra produção, unitários (sfu-mode, clock, vad-gate, recebe-mal, freio). wrangler dev local não sobe (binário velho pra compat date 2026-09-01): e2e foi contra produção.
 - **Diagnóstico sem bug:** mic-dead do WDOBLIZ (1119ca…) = provável falso positivo (amigos ouvem ele a -28..-38 dB; barulho de jogo conta como voz no medidor bruto); agora o relatório traz o gate. O "sem voz direta com o WDOBLIZ" = provavelmente ele entrou antes do deploy das 22h (chave lida no join); `vozFlags` vai confirmar.
 - **Próximo:** ler os relatórios novos (vozFlags, gate, sfuFailErr) quando a turma usar a 0.2.49.
+- 13/10 12h30 (encerramento): servidor de pé, 3 em call, nenhum relatório real desde a 0.2.49 (os 4 da madrugada são das contas zzsfu_ do teste). DO hoje: 3 mil escritas, 5,8 mil req. Abertas: mic mudo do WDOBLIZ e reserva da voz direta (esperam os relatórios novos), ping da luta, e-mails (domínio).
 
 
 ## 12/10 ~22h: VOZ DIRETA LIGADA no servidor (deploy 1c371c19)
