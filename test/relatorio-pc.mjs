@@ -21,7 +21,7 @@ const ok = (c, label, extra = '') => { console.log((c ? 'PASS ' : 'FAIL ') + lab
 const until = async (fn, ms = 8000, step = 200) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await fn()) return true; await wait(step); } return false; };
 
 const persist = fs.mkdtempSync(path.join(os.tmpdir(), 'bando-relpc-'));
-const wr = spawn(process.platform === 'win32' ? 'npx.cmd' : 'npx', ['wrangler', 'dev', '--port', String(PORT), '--compatibility-date', '2026-06-24', '--persist-to', persist],
+const wr = spawn(process.platform === 'win32' ? 'npx.cmd' : 'npx', ['wrangler', 'dev', '--port', String(PORT), '--compatibility-date', '2026-06-24', '--persist-to', persist, '--var', 'ADMIN_KEY:relpc-test'],
   { cwd: path.join(root, 'web'), stdio: ['ignore', 'pipe', 'pipe'], shell: process.platform === 'win32', env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
 const apps = [];
 const kill = (p) => { if (!p?.pid) return; if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(p.pid), '/T', '/F'], { stdio: 'ignore' }); try { p.kill('SIGKILL'); } catch {} };
@@ -88,7 +88,21 @@ try {
   ok(typeof pa?.out?.r1s === 'number' && pa.out.r1s > 0.8 && pa.out.r1s < 1.2, 'voz sai em tempo real (último 1 s)', JSON.stringify(pa?.out));
   ok(typeof pa?.out?.since === 'number' && pa.out.since > 0.8 && pa.out.since < 1.2 && pa.out.sinceS >= 8, 'voz sai em tempo real (desde o último relatório)', JSON.stringify(pa?.out));
   ok(typeof rep?.inA?.bufMs === 'number' && typeof rep?.inA?.speechConcealPct === 'number', 'voz recebida: atraso do buffer e inventado sem silêncio', JSON.stringify(rep?.inA));
+  // B hears A badly -> the server asks A's app, which reports its own side of that minute.
+  const aId = await A.run(`return window.__bando.S.me.id`);
+  const vb = await B.run(`return (await window.__bandoNet.request('call:report', { trigger: 'voice-bad', data: { v: 1, why: { uid: ${JSON.stringify(aId)}, reason: 'teste' } } })).ok`);
+  ok(vb, 'B manda voice-bad sobre o A');
+  const admin = (body) => fetch(BASE + '/api/admin', { method: 'POST', headers: { 'x-release-key': 'relpc-test', 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+  let asked = null;
+  await until(async () => { const r = await admin({ op: 'reports', trigger: 'asked' }); asked = r.reports?.[0]; return !!asked; }, 20000, 1000);
+  ok(asked?.user?.id === aId && !!asked?.data?.pc && !!asked?.data?.pcAudio, 'A manda o próprio relatório na hora (com pc e pcAudio)', JSON.stringify({ who: asked?.user?.id === aId, pc: !!asked?.data?.pc, pcAudio: asked?.data?.pcAudio }));
+  // A second complaint within 3 min doesn't ask again.
+  await B.run(`return (await window.__bandoNet.request('call:report', { trigger: 'voice-bad', data: { v: 1, why: { uid: ${JSON.stringify(aId)} } } })).ok`).catch(() => {});
+  await wait(4000);
+  const n = (await admin({ op: 'reports', trigger: 'asked' })).reports?.length;
+  ok(n === 1, 'segundo pedido em menos de 3 min não repete', String(n));
   // The app adds data.pc in sendCallReport: the manual "reportar problema" path.
+  await wait(11000); // the server takes one report per account every 10 s
   const sent = await A.run(`const r = await window.__bandoNet.request('call:report', { trigger: 'manual', data: { v: 1, pc: { cpu: 1 } } }); return r.ok`);
   ok(sent, 'servidor aceita relatório com pc');
 } catch (e) { ok(false, 'exceção', e?.stack || String(e)); }

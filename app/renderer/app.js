@@ -2943,6 +2943,9 @@ async function reportProblem() {
   toast(msg || (r.error === 'evento desconhecido' ? 'O servidor ainda não tem essa função' : r.error) || 'Não deu pra mandar o relatório', true);
 }
 engine.addEventListener('sfufail', (e) => sendCallReport('sfu-fallback', { reason: e.detail?.reason }));
+// A friend heard my voice badly (server 'report:ask'): my side of that same minute goes too, so the
+// report shows whether my PC or my connection is the cause.
+net.on('report:ask', () => { if (engine.roomId) sendCallReport('asked', { reason: 'um amigo ouviu sua voz mal' }); });
 engine.addEventListener('linkfail', (e) => sendCallReport('link-fail', { uid: e.detail?.userId, state: e.detail?.state, rebuild: e.detail?.rebuild }));
 // Past 98% of the month's free tier the server stops handing out relay (TURN): a friend behind some
 // networks then never connects. Say why, once per app run, instead of a link that silently fails.

@@ -40,7 +40,7 @@ const MIN_PASSWORD = 8;
 const REPORT_TTL = 30 * 86400000;
 const REPORT_MAX = 16 * 1024;
 const REPORT_DAY = 20;
-const REPORT_TRIGGERS = ['manual', 'unheard', 'live-freeze', 'sfu-fallback', 'link-fail', 'mic-dead', 'voice-bad'];
+const REPORT_TRIGGERS = ['manual', 'unheard', 'live-freeze', 'sfu-fallback', 'link-fail', 'mic-dead', 'voice-bad', 'asked'];
 // IP addresses never belong in a report: stripIps (privacy.js) is the server's own pass.
 const MIME = {
   png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
@@ -2070,7 +2070,7 @@ export class Hub extends DurableObject {
       }),
 
       // A call report from the app (see app.js callReport): numbers only, no audio, image or text.
-      'call:report': H(function ({ me, d }) {
+      'call:report': H(function ({ att, me, d }) {
         const trig = REPORT_TRIGGERS.includes(d.trigger) ? d.trigger : null;
         if (!trig || !d.data || typeof d.data !== 'object') return { ok: false, error: 'Relatório inválido' };
         let raw;
@@ -2090,6 +2090,18 @@ export class Hub extends DurableObject {
         const id = newId();
         this.sql.exec('INSERT INTO reports (id, ts, user_id, trig, data) VALUES (?, ?, ?, ?, ?)', id, now, me.id, trig, raw);
         this.purgeReports();
+        // A friend heard someone's voice badly: that someone's app reports too, right now, so the same
+        // minute has both ends (13/10: is it their PC or their Wi-Fi?). Only in the same call, at most
+        // once every 3 min per person (their app also keeps its own report budget).
+        const uid = trig === 'voice-bad' && typeof d.data.why?.uid === 'string' ? d.data.why.uid : null;
+        const roomId = att.voice?.roomId;
+        if (uid && uid !== me.id && roomId) {
+          const asked = (this.askAt ||= new Map());
+          if (now - (asked.get(uid) || 0) >= 180_000) {
+            const targets = this.sockets().filter((s) => s.att.userId === uid && s.att.voice?.roomId === roomId);
+            if (targets.length) { asked.set(uid, now); for (const s of targets) this.send(s.ws, 'report:ask', { why: 'voice-bad' }); }
+          }
+        }
         return { ok: true, id };
       }),
 
