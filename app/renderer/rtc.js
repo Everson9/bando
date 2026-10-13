@@ -410,7 +410,13 @@ export function statsSummary(c, a, b, label = new Map()) {
           speechConcealPct: s.totalSamplesReceived ? round1((Math.max(0, (s.concealedSamples || 0) - (s.silentConcealedSamples || 0)) * 100) / s.totalSamplesReceived) : undefined,
           bufMs: s.jitterBufferEmittedCount ? Math.round((s.jitterBufferDelay * 1000) / s.jitterBufferEmittedCount) : undefined,
           bufTargetMs: s.jitterBufferEmittedCount && typeof s.jitterBufferTargetDelay === 'number' ? Math.round((s.jitterBufferTargetDelay * 1000) / s.jitterBufferEmittedCount) : undefined,
+          // Average hole the decoder filled (ms) and how many (plan qualidade-1-3: decides double RED,
+          // which only covers ~40 ms holes).
+          gaps: typeof s.concealmentEvents === 'number' ? s.concealmentEvents : undefined,
+          gapMs: s.concealmentEvents ? Math.round(((s.concealedSamples || 0) - (s.silentConcealedSamples || 0)) / s.concealmentEvents / 48) : undefined,
         } : {}),
+        // Watched live/camera: total time frozen (ms) besides how many freezes.
+        freezeMs: s.kind === 'video' && typeof s.totalFreezesDuration === 'number' ? Math.round(s.totalFreezesDuration * 1000) : undefined,
       }));
     }
     if (s.type === 'outbound-rtp' && out.out.length < 8) {
@@ -1513,7 +1519,8 @@ export class VoiceEngine extends EventTarget {
     // source) keeps running across the switch: the new capture is video only and keepA below
     // keeps the live's audio track.
     const hasA = !!withAudio && live.getAudioTracks().length > 0;
-    const keepNative = hasA && this.screenAudioMode === 'native';
+    // "Só do jogo" keeps its capture too (switching windows mid-live keeps the first game's sound).
+    const keepNative = hasA && (this.screenAudioMode === 'native' || this.screenAudioMode === 'game');
     const { stream: fresh } = await captureScreen({
       sourceId, audio: !!withAudio && !keepNative, excludable: await this.#audioExcludable(), native: await this.#nativeAudio(),
       forceMode: hasA && !keepNative && this.screenAudioMode !== 'none' ? this.screenAudioMode : undefined,
@@ -1557,7 +1564,7 @@ export class VoiceEngine extends EventTarget {
 
   // presetKey 'auto' captures at the top rung's size (1280x720@60) so stepping up never needs a new
   // capture, then starts on the top rung this PC can do.
-  async startScreen(presetKey, sourceId, withAudio, mbps, priority) {
+  async startScreen(presetKey, sourceId, withAudio, mbps, priority, audioScope = 'pc') {
     // Leaving the call (or a newer start) while the capture/GPU check is pending must not bring
     // a live back to life outside the call: drop the fresh capture instead.
     const room = this.roomId, gen = this.callGen, op = (this.screenGen = (this.screenGen || 0) + 1);
@@ -1574,8 +1581,15 @@ export class VoiceEngine extends EventTarget {
     // PC sound without Bando's own playback first (Chromium's on Windows 11, our native capture on
     // Windows 10 2004+), then the full mix, then no sound (app/renderer/live-audio.js). Only a real
     // fallback warns about the echo.
+    // "Só do jogo" (plan qualidade-1-3): a shared window's own process tree, when its process is found.
+    let game = null;
+    const wantGame = !!withAudio && audioScope === 'game' && String(sourceId).startsWith('window:') && !!(await this.#nativeAudio());
+    if (wantGame) {
+      const pid = await window.bando.nativeAudio?.pidOf?.(sourceId).catch(() => null);
+      if (pid) game = preloadNativeOpener(5000, { pid });
+    }
     const cap = await captureScreen({
-      sourceId, audio: !!withAudio, excludable: await this.#audioExcludable(), native: await this.#nativeAudio(),
+      sourceId, audio: !!withAudio, excludable: await this.#audioExcludable(), native: await this.#nativeAudio(), game,
       select: (sel) => window.bando.selectScreen(sel),
       video: {
         width: { ideal: preset.width, max: preset.width },
@@ -1586,11 +1600,13 @@ export class VoiceEngine extends EventTarget {
     const stream = cap.stream;
     if (stale(stream)) throw new Error('Saiu da call');
     this.screenAudioMode = cap.audioMode;
+    this.screenAudioScope = cap.audioMode === 'game' ? 'game' : 'pc';
+    if (wantGame && cap.audioMode !== 'game') this.#emit('livegamefallback');
     if (cap.tried.some((t) => t.error)) console.warn('live audio:', JSON.stringify(cap.tried));
     // PC-audio capture failed on this machine: live without it rather than not at all.
     if (withAudio && cap.audioMode === 'none') this.#emit('error', 'Som do PC não funcionou neste computador: live sem o som do PC.');
     else if (cap.fellBack) this.#emit('liveaudioecho');
-    else if (cap.audioMode === 'exclude' || cap.audioMode === 'native') this.#emit('liveaudiook');
+    else if (cap.audioMode === 'exclude' || cap.audioMode === 'native' || cap.audioMode === 'game') this.#emit('liveaudiook');
     const vt = stream.getVideoTracks()[0];
     vt.contentHint = preset.content;
     try { await vt.applyConstraints({ frameRate: { ideal: preset.fps, max: preset.fps }, width: { max: preset.width }, height: { max: preset.height } }); } catch {}
@@ -1659,8 +1675,9 @@ export class VoiceEngine extends EventTarget {
     this.nativeUnwatch?.(); this.nativeUnwatch = null;
     const live = this.screen;
     const track = live?.getAudioTracks()[0];
-    if (!live || this.screenAudioMode !== 'native' || !track?.nativeRestart) return;
-    const isNative = () => this.screen === live && this.screenAudioMode === 'native' && live.getAudioTracks()[0] === track && track.readyState === 'live';
+    const nativeLike = () => this.screenAudioMode === 'native' || this.screenAudioMode === 'game';
+    if (!live || !nativeLike() || !track?.nativeRestart) return;
+    const isNative = () => this.screen === live && nativeLike() && live.getAudioTracks()[0] === track && track.readyState === 'live';
     const fail = (err) => { if (isNative()) this.#nativeFallback(live, err); };
     const onFailed = (e) => fail(e.error);
     track.addEventListener('nativefailed', onFailed);
@@ -2993,7 +3010,7 @@ export class VoiceEngine extends EventTarget {
     return clean({
       v: 1, mode: this.mode, phase: this.sfuPhase, n: room.length, relay: !!this.relay, sfu: !!this.sfuAvailable, brake: this.sfuBrake,
       sfuFail: this.sfuFailReason, sfuFailErr: this.sfuFailErr, muted: !!this.muted, mic: !!this.mic, cam: !!this.cam,
-      live: this.screen ? clean({ codec: this.screenCodec, auto: !!this.liveAuto, rung: this.liveAuto ? LIVE_LADDER[this.liveRung] : this.screenPreset?.key, viewers: this.screenAudience || 0 }) : undefined,
+      live: this.screen ? clean({ audio: this.screenAudioMode, codec: this.screenCodec, auto: !!this.liveAuto, rung: this.liveAuto ? LIVE_LADDER[this.liveRung] : this.screenPreset?.key, viewers: this.screenAudience || 0 }) : undefined,
       watching: this.watchSet.size, denoiser: this.denoiserKind, micLeve: this.micLeve || undefined,
       // the voice's path per friend and the direct voice's reserves this session (plan voz-direta.md)
       vozVia: this.sfuPeers.size ? Object.fromEntries([...this.sfuPeers.values()].map((e) => [String(e.userId).slice(0, 40), e.active || 'p2p'])) : undefined,

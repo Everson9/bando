@@ -50,7 +50,7 @@ const active = new Set();
 // sleep/wake (watchPowerResume). Same port, same excluded process tree: the old capture is stopped,
 // a new one started, and the port gets { restarted: true } (the worklet drops its buffer) or
 // { restartFailed: message } (the renderer falls back to the full mix).
-function startNativeAudio({ pid = process.pid, owner = null, lib = load() } = {}) {
+function startNativeAudio({ pid = process.pid, include = false, owner = null, lib = load() } = {}) {
   if (!lib) throw new Error('native audio addon unavailable' + (loadError ? `: ${loadError.message}` : ''));
   const { port1, port2 } = new MessageChannelMain();
   let stopped = false;
@@ -78,9 +78,11 @@ function startNativeAudio({ pid = process.pid, owner = null, lib = load() } = {}
   const begin = () => {
     const c = new lib.LoopbackCapture();
     const g = ++gen;
-    // false = PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE. Throws when activation fails.
+    // false = PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE (whole PC minus Bando); true =
+    // INCLUDE_TARGET_PROCESS_TREE (only the game's process and its children, plan qualidade-1-3).
+    // Throws when activation fails.
     c.at = Date.now(); c.ready = false;
-    c.start(pid, false, (buf) => {
+    c.start(pid, !!include, (buf) => {
       c.ready = true;
       if (stopped || g !== gen) return;
       entry.chunks++; entry.bytes += buf.length;
@@ -146,13 +148,41 @@ function watchPowerResume(powerMonitor) {
 // ipcMain wiring shared by app/main.js and the tests. The renderer sends 'audio:native:start'
 // with a request id; the answer comes back on 'audio:native:port' as { id, ok, error } plus the
 // port in event.ports when ok.
+// The process that owns a shared window ("window:<HWND>:0", desktopCapturer), for the live's "Só do jogo"
+// sound (plan qualidade-1-3). PowerShell, no window, once per live: the process whose main window it is,
+// else user32 GetWindowThreadProcessId. null when not found, not a window source, or one of Bando's own.
+const { execFile } = require('child_process');
+function ownPids() {
+  try { return new Set(require('electron').app.getAppMetrics().map((m) => m.pid).concat(process.pid)); } catch { return new Set([process.pid]); }
+}
+function gamePid(pid) {
+  return Number.isInteger(pid) && pid > 4 && !ownPids().has(pid) ? pid : null;
+}
+// raw: the owning process even when it's Bando's own (tests).
+function pidOfWindow(sourceId, platform = process.platform, { raw = false } = {}) {
+  const m = /^window:(\d+):/.exec(String(sourceId || ''));
+  if (!m || platform !== 'win32') return Promise.resolve(null);
+  const hwnd = m[1];
+  const ps = `$h=[IntPtr]${hwnd}; $p=(Get-Process | Where-Object { $_.MainWindowHandle -eq $h } | Select-Object -First 1 -ExpandProperty Id);`
+    + ` if (-not $p) { Add-Type -Namespace U -Name W -MemberDefinition '[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);'; $x=[uint32]0; [void][U.W]::GetWindowThreadProcessId($h, [ref]$x); $p=$x }; $p`;
+  return new Promise((resolve) => {
+    execFile('powershell', ['-NoProfile', '-NonInteractive', '-Command', ps], { windowsHide: true, timeout: 8000 }, (err, out) => {
+      const pid = err ? null : parseInt(String(out).trim(), 10);
+      resolve(raw ? (Number.isInteger(pid) ? pid : null) : gamePid(pid));
+    });
+  });
+}
+
 function registerNativeAudioIpc(ipcMain) {
   ipcMain.handle('audio:native:supported', () => nativeAudioSupported());
-  ipcMain.on('audio:native:start', (e, id) => {
+  ipcMain.handle('audio:pidOf', (_, sourceId) => pidOfWindow(sourceId));
+  ipcMain.on('audio:native:start', (e, id, opts) => {
     const reply = (msg, ports = []) => (e.senderFrame || e.sender).postMessage('audio:native:port', { id, ...msg }, ports);
     try {
       if (!nativeAudioSupported()) throw new Error('not supported on this system');
-      const { port, stop } = startNativeAudio({ owner: e.sender });
+      // "Só do jogo": only that process tree (never one of Bando's own: that would send the call back).
+      const game = gamePid(opts?.pid);
+      const { port, stop } = startNativeAudio({ owner: e.sender, ...(game ? { pid: game, include: true } : {}) });
       try { reply({ ok: true }, [port]); } catch (err) { stop(); throw err; }
     } catch (err) {
       try { reply({ ok: false, error: String(err?.message || err) }); } catch {}
@@ -160,4 +190,4 @@ function registerNativeAudioIpc(ipcMain) {
   });
 }
 
-module.exports = { nativeAudioSupported, startNativeAudio, stopAllNativeAudio, activeNativeAudio, restartAllNativeAudio, watchPowerResume, registerNativeAudioIpc, MIN_BUILD };
+module.exports = { pidOfWindow, gamePid, nativeAudioSupported, startNativeAudio, stopAllNativeAudio, activeNativeAudio, restartAllNativeAudio, watchPowerResume, registerNativeAudioIpc, MIN_BUILD };

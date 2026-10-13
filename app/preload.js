@@ -7,9 +7,10 @@ let nativeSeq = 0;
 ipcRenderer.on('audio:native:port', (e, r) => {
   window.postMessage({ bandoNativeAudio: { id: r?.id, ok: !!r?.ok, error: r?.error || null } }, '*', r?.ok ? e.ports : []);
 });
-function requestNativeAudio() {
+function requestNativeAudio(opts) {
   const id = `na-${Date.now()}-${++nativeSeq}`;
-  ipcRenderer.send('audio:native:start', id);
+  // opts.pid: "Só do jogo" (only that process tree); checked again in the main process.
+  ipcRenderer.send('audio:native:start', id, opts && Number.isInteger(opts.pid) ? { pid: opts.pid } : undefined);
   return id;
 }
 contextBridge.exposeInMainWorld('bando', {
@@ -35,6 +36,7 @@ contextBridge.exposeInMainWorld('bando', {
   nativeAudio: {
     supported: () => ipcRenderer.invoke('audio:native:supported'),
     request: requestNativeAudio,
+    pidOf: (sourceId) => ipcRenderer.invoke('audio:pidOf', String(sourceId || '')),
   },
   ytPlaylist: (listId) => ipcRenderer.invoke('yt:playlist', listId),
   activity: {

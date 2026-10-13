@@ -1024,6 +1024,8 @@ engine.addEventListener('liveaudioecho', () => {
   toast('O Windows não deixou separar o som do Bando: o som do PC vai com a voz da call (eco pro pessoal).', true);
 });
 engine.addEventListener('liveaudiook', () => LS.set('liveAudioEcho', false));
+// "Só do jogo" couldn't find or capture that program's sound: the live carries the PC sound instead.
+engine.addEventListener('livegamefallback', () => toast('Não achei o som desse programa: a live leva o som do PC.', true, 7000));
 // The call switched between P2P and the SFU (3+ people): every watched live moves to the new path,
 // make-before-break. To P2P: the SFU copy keeps playing until the direct one decodes a frame (decode
 // watchdog below) or the SFU session closes. To the SFU: the direct copy stays on until the SFU pull
@@ -2906,6 +2908,20 @@ function reportBudget() {
   const day = new Date().toISOString().slice(0, 10), r = LS.get('reports', null);
   return r && r.day === day ? r : { day, n: 0, autoAt: 0, manualAt: 0 };
 }
+// Can this PC encode/decode AV1 for a live (plan qualidade-1-3: decides AV1 later), read once per run.
+let av1Info = null;
+async function av1Support() {
+  if (av1Info) return av1Info;
+  const mc = navigator.mediaCapabilities;
+  if (!mc?.encodingInfo) return (av1Info = { na: true });
+  const video = { contentType: 'video/AV1', width: 1280, height: 720, bitrate: 2_500_000, framerate: 30 };
+  const pick = (r) => (r ? { ok: !!r.supported, smooth: !!r.smooth, eff: !!r.powerEfficient } : null);
+  const [enc, dec] = await Promise.all([
+    mc.encodingInfo({ type: 'webrtc', video }).catch(() => null),
+    mc.decodingInfo({ type: 'webrtc', video }).catch(() => null),
+  ]);
+  return (av1Info = { enc: pick(enc), dec: pick(dec) });
+}
 async function sendCallReport(trigger, info = {}) {
   if (!engine.roomId || !net.connected || reportBusy) return { ok: false, why: 'busy' };
   const b = reportBudget(), now = Date.now(), manual = trigger === 'manual';
@@ -2920,7 +2936,7 @@ async function sendCallReport(trigger, info = {}) {
     data.ver = window.bando.version;
     data.os = window.bando.platform;
     // The PC's load at report time (whole processor, the game included, and the app's own share).
-    try { const m = await window.bando.metrics(); data.pc = { cpu: m.sysCpu, app: m.cpu, cores: m.cores, model: m.cpuModel, memFreeMB: m.memFreeMB, memMB: m.memMB }; } catch {}
+    try { const m = await window.bando.metrics(); data.pc = { cpu: m.sysCpu, app: m.cpu, cores: m.cores, model: m.cpuModel, memFreeMB: m.memFreeMB, memMB: m.memMB, av1: await av1Support() }; } catch {}
     // Was Bando in front or behind a game (Windows may slow down a window in the background).
     data.front = { focus: document.hasFocus(), hidden: document.hidden };
     // "Assistir junto": sync health only (no title, no link).
@@ -3070,7 +3086,22 @@ setInterval(async () => {
   }
   for (const id of [...heardBy.keys()]) if (!list.some((x) => x.userId === id)) heardBy.delete(id);
   if (avisoRecebe(list, now)) toast('Sua internet tá perdendo a voz de todo mundo: os amigos podem chegar picotados. Cabo ou Wi-Fi 5 GHz ajudam.', true, 9000);
+  if (avisoOscila(now)) toast('Sua internet tá oscilando: a voz da galera chega atrasada pra você. Cabo ou Wi-Fi 5 GHz resolvem.', true, 9000);
 }, 4000);
+// Voice arriving late and in bursts, without packet loss (13/10, W do GP: the loss warnings never fired):
+// 2+ friends held at >= 300 ms of buffer at the same time for 60 s means it's my side, not one friend's.
+// Only for me; at most every 10 min, never in the call's first minute (plan qualidade-1-3).
+const OSCILA = { bufMs: 300, friends: 2, holdMs: 60_000, gapMs: 600_000, warmMs: 60_000 };
+const oscila = { since: 0, said: 0, callAt: 0, room: null };
+function avisoOscila(now) {
+  if (oscila.room !== engine.roomId) { oscila.room = engine.roomId; oscila.callAt = now; oscila.since = 0; }
+  const altos = [...heardBy.values()].filter((u) => (u.buf || 0) >= OSCILA.bufMs).length;
+  if (altos < OSCILA.friends) { oscila.since = 0; return false; }
+  oscila.since ||= now;
+  if (now - oscila.since < OSCILA.holdMs || now - oscila.callAt < OSCILA.warmMs || now - oscila.said < OSCILA.gapMs) return false;
+  oscila.said = now;
+  return true;
+}
 // My PC too busy to make my voice (13/10, WDOBLIZ behind a game: 0.65 s of voice per second): under 90%
 // for two readings in a row (10 s) -> the light noise filter for the rest of the call (engine.modoLeve),
 // a toast for me and a report.
@@ -4796,6 +4827,8 @@ async function openScreenPicker() {
   let quality = live ? (engine.liveAuto ? 'auto' : engine.screenPreset.key) : LS.get('liveQuality', 'auto');
   if (quality !== 'auto' && !LIVE_CAP[quality]) quality = 'auto';
   let audio = live ? engine.screen.getAudioTracks().length > 0 : LS.get('shareAudio', false);
+  // Which sound a shared WINDOW carries (plan qualidade-1-3): only that program (default) or the whole PC.
+  let scope = LS.get('liveAudioScope', 'game');
   let keep = LS.get('liveKeep', 'auto');
   if (!LIVE_KEEP.includes(keep)) keep = 'auto';
   let cap = {}; // per-quality upload limit override (Mbps)
@@ -4812,7 +4845,8 @@ async function openScreenPicker() {
       <span class="label">Qualidade</span>
       <div class="presets three">${QUALITY.map(([k, name, hint]) => `<button class="preset" data-q="${k}"><b>${name}${k === 'auto' ? REC : ''}</b><small>${hint}</small></button>`).join('')}</div>
       <small class="muted" data-q-locked hidden>Usando 720p · 60fps (Opções avançadas).</small>
-      ${window.bando.platform === 'win32' ? `<div class="row between"><div><b>Som do PC</b><br><small class="muted" data-audio-hint>Leva o som do jogo/vídeo junto.</small></div><button class="toggle" data-audio aria-label="Som do PC"></button></div>` : ''}
+      ${window.bando.platform === 'win32' ? `<div class="row between"><div><b>Som do PC</b><br><small class="muted" data-audio-hint>Leva o som do jogo/vídeo junto.</small></div><button class="toggle" data-audio aria-label="Som do PC"></button></div>
+      <div class="field audio-scope" data-scope-row hidden><div class="seg">${[['game', 'Só do jogo'], ['pc', 'PC inteiro']].map(([k, n]) => `<button data-scope="${k}">${n}</button>`).join('')}</div><small class="muted" data-scope-hint></small></div>` : ''}
       ${advanced('live', `
         <div class="field"><span>Qualidade exata</span>
           <div class="seg">${['720p60', '720p30', '1080p30'].map((k) => `<button data-p="${k}">${SCREEN_PRESETS[k].label}</button>`).join('')}</div>
@@ -4868,6 +4902,12 @@ async function openScreenPicker() {
     $('[data-gpu]', m.el).classList.toggle('on', engine.settings.liveGpu !== false);
     $('[data-details]', m.el).classList.toggle('on', !!LS.get('liveDetails', false));
     $('[data-audio]', m.el)?.classList.toggle('on', audio);
+    const sr = $('[data-scope-row]', m.el);
+    if (sr) {
+      sr.hidden = !(audio && kind === 'window' && !live);
+      $$('[data-scope]', sr).forEach((b) => b.classList.toggle('on', b.dataset.scope === scope));
+      $('[data-scope-hint]', sr).textContent = scope === 'game' ? 'Só o som desse programa: notificação, Spotify e navegador ficam de fora.' : 'Todo o som do PC, menos as vozes da call.';
+    }
   };
   $$('[data-k]', m.el).forEach((b) => (b.onclick = () => { kind = b.dataset.k; if (!sources.some((s) => s.id === chosen && s.kind === kind)) chosen = sources.find((s) => s.kind === kind)?.id; draw(); }));
   $$('[data-q]', m.el).forEach((b) => (b.onclick = () => { quality = b.dataset.q; draw(); }));
@@ -4885,6 +4925,7 @@ async function openScreenPicker() {
   $('[data-details]', m.el).onclick = () => { LS.set('liveDetails', !LS.get('liveDetails', false)); draw(); };
   const a = $('[data-audio]', m.el);
   if (a) a.onclick = () => { audio = !audio; draw(); };
+  $$('[data-scope]', m.el).forEach((b) => (b.onclick = () => { scope = b.dataset.scope; LS.set('liveAudioScope', scope); draw(); }));
   $('[data-x]', m.el).onclick = () => m.close();
   const stop = $('[data-stop]', m.el);
   if (stop) stop.onclick = () => { m.close(); stopLive(); };
@@ -4894,7 +4935,7 @@ async function openScreenPicker() {
     LS.set('liveQuality', quality); LS.set('liveKeep', keep); LS.set('liveCap', cap); LS.set('shareAudio', audio);
     m.close();
     try {
-      if (!engine.screen) { await engine.startScreen(quality, chosen, audio, mb(), prio()); sound.liveStart(); return; }
+      if (!engine.screen) { await engine.startScreen(quality, chosen, audio, mb(), prio(), kind === 'window' ? scope : 'pc'); sound.liveStart(); return; }
       // Already live: only touch what changed.
       if (chosen !== start.chosen || audio !== start.audio) {
         const r = await engine.switchScreen(chosen, audio);
@@ -5579,7 +5620,7 @@ function tabPerf(body) {
 
 window.__bando = { engine, S, get music() { return music; }, get watch() { return watch; }, get game() { return game; }, get sealedObs() { return sealedObs; }, voiceLog: () => voiceLogReport() };
 window.__bandoNet = net;
-window.__bandoAuto = { AFK, GATE_AUTO }; // tests: shorter times, a fake idle reading
+window.__bandoAuto = { AFK, GATE_AUTO, OSCILA, heardBy }; // tests: shorter times, a fake idle reading
 window.__bandoUpload = uploadFile; // tests
 window.__bandoMediaForm = openMediaForm; // tests: the emote/sticker/sound form with a given File
 window.__bandoShrink = shrinkImage; // tests

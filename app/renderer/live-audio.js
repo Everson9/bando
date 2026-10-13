@@ -17,10 +17,10 @@
 // fallback when there's no native mode to try, dropped for the native mode otherwise.
 
 export const SCREEN_AUDIO = { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2 };
-const NO_ECHO = new Set(['exclude', 'native']);
+const NO_ECHO = new Set(['exclude', 'native', 'game']);
 
 function audioFor(mode) {
-  if (mode === 'none' || mode === 'native') return false;
+  if (mode === 'none' || mode === 'native' || mode === 'game') return false;
   // suppressLocalAudioPlayback stays off: it would mute the shared app for the sharer.
   return mode === 'exclude' ? { ...SCREEN_AUDIO, restrictOwnAudio: true } : { ...SCREEN_AUDIO };
 }
@@ -39,7 +39,8 @@ function staysLive(track, ms) {
 // it; the MessagePort comes back as a window message tagged with the request id, app/preload.js):
 // a function that resolves that port and rejects when the capture can't start. Null without the API.
 // A port that arrives after the timeout is closed, which stops that capture in the main process.
-export function preloadNativeOpener(timeoutMs = 5000) {
+// opts.pid: "Só do jogo" (plan qualidade-1-3): only that process tree is captured.
+export function preloadNativeOpener(timeoutMs = 5000, opts = undefined) {
   const api = typeof window !== 'undefined' && window.bando?.nativeAudio;
   if (!api?.request) return null;
   return () => new Promise((resolve, reject) => {
@@ -55,7 +56,7 @@ export function preloadNativeOpener(timeoutMs = 5000) {
       if (port) resolve(port); else reject(new Error(r.error || 'native capture failed'));
     };
     window.addEventListener('message', on);
-    id = api.request();
+    id = api.request(opts);
   });
 }
 
@@ -155,26 +156,27 @@ export function watchNativeDevices({ mediaDevices, isNative, restart, onFail, de
 // Returns { stream, audioMode, fellBack, tried: [{ mode, error? }] }.
 // fellBack: a no-echo mode was available but none worked, so this live carries the echo (or no sound).
 export async function captureScreen(opts) {
-  const { sourceId, video, audio, excludable, native, forceMode, settleMs = 1000, select } = opts;
+  const { sourceId, video, audio, excludable, native, game, forceMode, settleMs = 1000, select } = opts;
   const gdm = opts.gdm || ((c) => navigator.mediaDevices.getDisplayMedia(c));
   const noEchoPossible = !!excludable || !!native;
   const modes = !audio ? ['none']
     : forceMode ? [forceMode]
-    : [excludable && 'exclude', native && 'native', 'loopback'].filter(Boolean);
+    : [game && 'game', excludable && 'exclude', native && 'native', 'loopback'].filter(Boolean);
   const tried = [];
   let lastErr = null;
   for (const mode of modes) {
     let stream = null;
     try {
       if (mode === 'native' && !native) throw new Error('native capture unavailable');
+      if (mode === 'game' && !game) throw new Error('game capture unavailable');
       await select({ id: sourceId, audio: !!audioFor(mode), audioMode: mode });
       stream = await gdm({ video, audio: audioFor(mode) });
       if (mode === 'none') { tried.push({ mode }); return { stream, audioMode: 'none', fellBack: false, tried }; }
-      if (mode === 'native') {
+      if (mode === 'native' || mode === 'game') {
         stream.getAudioTracks().forEach((t) => { stream.removeTrack(t); t.stop(); });
-        stream.addTrack(await nativeAudioTrack(native));
+        stream.addTrack(await nativeAudioTrack(mode === 'game' ? game : native));
         tried.push({ mode });
-        return { stream, audioMode: 'native', fellBack: false, tried };
+        return { stream, audioMode: mode, fellBack: false, tried };
       }
       const at = stream.getAudioTracks()[0];
       let got = mode;
