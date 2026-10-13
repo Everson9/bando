@@ -2972,7 +2972,7 @@ export class VoiceEngine extends EventTarget {
       leak: this.#leakLevels(),
       voiceBuf: this.voiceBuf?.size ? Object.fromEntries([...this.voiceBuf].map(([k, v]) => [String(k).slice(0, 40), v])) : undefined,
       peers: list.map((c, i) => statsSummary(c, a[i], b[i], label)),
-      pcAudio: this.#pcAudio(a, b),
+      pcAudio: (this.pcAudioConns = list.map((c) => c.pc), this.#pcAudio(a, b)),
     });
   }
 
@@ -2981,6 +2981,13 @@ export class VoiceEngine extends EventTarget {
   //   mic: frames the device delivered vs. the ones it dropped (Chromium's MediaStreamTrack stats);
   //   out: seconds of my voice handed to WebRTC per second of clock (media-source; 1.0 = whole);
   //   ctx: underruns of the voice-processing engine (AudioContext.playoutStats, where it exists).
+  // A stable name per RTCPeerConnection object for #pcAudio (a rebuilt link is a new object).
+  #pcKey(pc) {
+    if (!pc) return null;
+    const m = (this.pcKeys ||= new WeakMap());
+    if (!m.has(pc)) m.set(pc, 'pc' + (this.pcKeyN = (this.pcKeyN || 0) + 1));
+    return m.get(pc);
+  }
   #pcAudio(a, b) {
     const out = {};
     const prev = (this.pcAudioPrev ||= {}), now = performance.now();
@@ -2990,20 +2997,23 @@ export class VoiceEngine extends EventTarget {
       out.mic = { dropPct: tot > 0 ? Math.round(((tot - del) * 1000) / tot) / 10 : 0, latMs: typeof ts.latency === 'number' ? Math.round(ts.latency) : undefined };
       prev.mic = { tot: ts.totalFrames, del: ts.deliveredFrames };
     }
-    // media-source of the processed mic track, on any connection that sends it.
+    // media-source of the processed mic track. Each connection that sends it (one per friend on the
+    // direct voice, the SFU) counts from when it was opened, so "since" only compares the SAME one:
+    // the oldest (largest count) is kept by its connection + stats id; a rebuilt link starts over.
     const id = this.mic?.getAudioTracks?.()[0]?.id;
-    let dur = null, d1 = null;
+    let dur = null, d1 = null, key = null;
     b.forEach((st, i) => st?.forEach((s) => {
-      if (s.type !== 'media-source' || s.kind !== 'audio' || s.trackIdentifier !== id || typeof s.totalSamplesDuration !== 'number' || dur != null) return;
-      dur = s.totalSamplesDuration;
+      if (s.type !== 'media-source' || s.kind !== 'audio' || s.trackIdentifier !== id || typeof s.totalSamplesDuration !== 'number') return;
       const sa = a[i]?.get?.(s.id);
-      if (sa && typeof sa.totalSamplesDuration === 'number' && s.timestamp > sa.timestamp) d1 = (s.totalSamplesDuration - sa.totalSamplesDuration) / ((s.timestamp - sa.timestamp) / 1000);
+      const r = sa && typeof sa.totalSamplesDuration === 'number' && s.timestamp > sa.timestamp ? (s.totalSamplesDuration - sa.totalSamplesDuration) / ((s.timestamp - sa.timestamp) / 1000) : null;
+      const k = (this.#pcKey(this.pcAudioConns?.[i]) || i) + ':' + s.id;
+      if (dur == null || s.totalSamplesDuration > dur) { dur = s.totalSamplesDuration; d1 = r; key = k; }
     }));
     if (dur != null) {
       const p = prev.out;
-      const since = p && dur >= p.dur && now > p.t ? (dur - p.dur) / ((now - p.t) / 1000) : null;
+      const since = p && p.key === key && dur >= p.dur && now > p.t ? (dur - p.dur) / ((now - p.t) / 1000) : null;
       out.out = { r1s: d1 != null ? Math.round(d1 * 100) / 100 : undefined, since: since != null ? Math.round(since * 100) / 100 : undefined, sinceS: p ? Math.round((now - p.t) / 1000) : undefined };
-      prev.out = { dur, t: now };
+      prev.out = { dur, t: now, key };
     }
     const ps = this.procCtx?.playoutStats;
     if (ps && typeof ps.underrunDuration === 'number') {
