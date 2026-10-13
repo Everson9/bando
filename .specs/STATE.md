@@ -1,5 +1,15 @@
 # STATE
 
+## 13/10 noite: 0.2.51 PRONTA (tag v0.2.51 = 2901aa3), publicando quando a call esvaziar (dono ausente)
+- **Sinuca:** um arrasto faz uma coisa só (os primeiros 10 px decidem: pro lado = mira, nunca taca; pra baixo = puxa); Esc/botão direito cancelam o puxão. `test/sim-jogos.js` 45 PASS.
+- **Perfil:** joguinhos do bando no card (vitórias/partidas/%/posição, `game:rank` em cache de 60 s; op de teste `rank:set` com TEST_HOOKS). Codex desconfiou de loop de `game:rank`: provado que não (0 pedidos em 5 s com o card redesenhando, teste no `perfil-tela.mjs`).
+- **Luta, plateia:** atraso adaptativo (`rollback.js Espectador`: cresce até onde a plateia caiu + 0,4 s, máx 5 s, devolve 1 tick a cada 5 s). `test/luta-plateia.js`: congelamentos 22 -> 1, quadros a 2x 577 -> 10. Zero requisição a mais.
+- **Luta, trava:** relatório `luta-trava` (1 por luta) com sessão + canal quando um lutador fica 2 s parado. W do GP (1i2u3oi1u23n) congela no começo com o dono; ele recebe todo mundo em rajada (folga 350-600 ms pra todos, ping 35 ms, rotas trocando).
+- **Voz do WDOBLIZ = PC** (i5-12450H híbrido): `pcAudio.out.r1s` 0,65 jogando com CPU 17%. Correções: `AudioWorkletThreadRealtimePriority` ligado, `UseEcoQoSForBackgroundProcess` desligado (switches.js), e **filtro leve automático** (`engine.vozSaindo`/`modoLeve`: < 90% duas leituras de 5 s -> filtro nativo do Chromium até o fim da call, toast e relatório `mic-leve`). Relatório ganhou `front` (foco/escondido).
+- **Relatórios:** servidor pede o relatório de quem foi ouvido mal (`report:ask` -> `asked`, 1 a cada 3 min por pessoa); `pcAudio.out.since` agora só compara a mesma ligação (o 0,25 de antes era erro de medida).
+- Requisições do DO hoje: 9,8 mil/100 mil, escritas 4,8 mil.
+- Vigia de relatórios: `$TEMP/vigia.js` (ignora voice-bad sobre o WDOBLIZ e mic-dead falso dele na 0.2.49).
+
 ## 13/10 tarde: 0.2.50 PUBLICADA (Windows e Mac; Mac pelo Codemagic, build 12) — perfil + medidor de PC
 - **Perfil** (plano `.specs/planos/perfil.md`, 3 rodadas do Codex no plano, 15 achados corrigidos): card ao clicar em alguém (faixa/GIF, foto GIF, bio, cores, jogando/ouvindo agora, mais joga com capa da Steam, bandos em comum, membro desde); apelido por bando (`guild:nick`, admin muda dos outros); detecção de jogo/Spotify no main (`app/activity.js` + `app/games.json` ~110 jogos, IDs conferidos na Steam; PEAK com `img` própria), ligada com aviso, 2 chaves e "Adicionar jogo". Servidor: atividade só no socket (sem escrita), `games:add` com sid, `profile:update` com dono do arquivo + 20/min, faixa protegida no sweep.
 - **Relatório da call** ganhou `pc` (CPU do PC inteiro e do app, núcleos, memória), `pcAudio` (mic `dropPct`, voz entregue por segundo `out.r1s`/`out.since`; `playoutStats` não existe no Chromium 152) e, por amigo, `speechConcealPct`/`bufMs`/`bufTargetMs`. `packetsDiscarded` descartado (conta as cópias do RED: 71% numa call perfeita).
