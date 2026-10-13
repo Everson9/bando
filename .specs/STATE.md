@@ -1,6 +1,6 @@
 # STATE
 
-## 13/10 tarde: 0.2.50 PUBLICADA (Windows; Mac no Codemagic) — perfil + medidor de PC
+## 13/10 tarde: 0.2.50 PUBLICADA (Windows e Mac; Mac pelo Codemagic, build 12) — perfil + medidor de PC
 - **Perfil** (plano `.specs/planos/perfil.md`, 3 rodadas do Codex no plano, 15 achados corrigidos): card ao clicar em alguém (faixa/GIF, foto GIF, bio, cores, jogando/ouvindo agora, mais joga com capa da Steam, bandos em comum, membro desde); apelido por bando (`guild:nick`, admin muda dos outros); detecção de jogo/Spotify no main (`app/activity.js` + `app/games.json` ~110 jogos, IDs conferidos na Steam; PEAK com `img` própria), ligada com aviso, 2 chaves e "Adicionar jogo". Servidor: atividade só no socket (sem escrita), `games:add` com sid, `profile:update` com dono do arquivo + 20/min, faixa protegida no sweep.
 - **Relatório da call** ganhou `pc` (CPU do PC inteiro e do app, núcleos, memória), `pcAudio` (mic `dropPct`, voz entregue por segundo `out.r1s`/`out.since`; `playoutStats` não existe no Chromium 152) e, por amigo, `speechConcealPct`/`bufMs`/`bufTargetMs`. `packetsDiscarded` descartado (conta as cópias do RED: 71% numa call perfeita).
 - **Folga de voz** sobe até 600 ms (passos de 100 depois de 250) pra quem segue picotando no teto.
