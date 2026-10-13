@@ -96,6 +96,7 @@ const P = {
   bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
   flag: '<path d="M5 22V4"/><path d="M5 4h12l-2.5 4.5L17 13H5"/>',
   check: '<path d="M20 6 9 17l-5-5"/>',
+  pad: '<path d="M6 8h12a4 4 0 0 1 4 4v1a4 4 0 0 1-7.2 2.4L14 14h-4l-.8 1.4A4 4 0 0 1 2 13v-1a4 4 0 0 1 4-4z"/><path d="M7 10.5v3M5.5 12h3"/><circle cx="16" cy="11" r=".6"/><circle cx="18" cy="13" r=".6"/>',
   grid: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
 };
 P.tv = '<rect x="2" y="4" width="20" height="14" rx="2"/><path d="m10 8.5 4.5 2.5-4.5 2.5z"/><path d="M8 21h8"/>';
@@ -117,6 +118,7 @@ const S = {
   me: null,
   users: new Map(),
   online: new Set(),
+  activity: new Map(), // userId -> { game, music } (plan perfil.md)
   guilds: new Map(),
   dms: new Map(),
   voice: {},
@@ -386,10 +388,44 @@ document.addEventListener('keydown', (e) => {
 });
 
 // ---------- users / avatars ----------
-const user = (id) => S.users.get(id) || { id, name: 'Alguém', color: '#5B6270' };
-function avatar(u, { dot = false, sid = null, cls = '' } = {}) {
-  const inner = u?.avatar ? `<img src="${esc(S.server + u.avatar)}" alt="" loading="lazy">` : esc(initials(u?.name));
-  return `<div class="avatar ${cls}" style="background:${u?.avatar ? 'transparent' : esc(u?.color || '#5B6270')}" ${sid ? `data-sid="${esc(sid)}"` : ''}>${inner}${dot ? `<i class="dot ${dotClass(u)}"></i>` : ''}</div>`;
+// Inside a bando, a nickname set there (plan perfil.md) replaces the name everywhere: chat, call,
+// Galera. `profileName` keeps the profile's own. DMs (home) always show the profile name.
+const viewGuild = () => (S.view.g !== 'home' ? S.guilds.get(S.view.g) : null);
+const user = (id) => {
+  const u = S.users.get(id) || { id, name: 'Alguém', color: '#5B6270' };
+  const nick = viewGuild()?.nicks?.[id];
+  return nick ? { ...u, name: nick, profileName: u.name } : u;
+};
+// Animated GIF photos only move in the card and on hover (plan perfil.md): in lists they show their
+// first frame, made once per file. Until it's ready the initials show.
+const gifStills = new Map();
+const isGif = (url) => /\.gif$/i.test(url || '');
+function gifStill(url) {
+  if (gifStills.has(url)) return gifStills.get(url);
+  gifStills.set(url, null);
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
+  img.onload = () => {
+    try {
+      const c = document.createElement('canvas');
+      c.width = Math.min(256, img.naturalWidth); c.height = Math.round(c.width * img.naturalHeight / img.naturalWidth) || c.width;
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      gifStills.set(url, c.toDataURL('image/png'));
+    } catch { gifStills.set(url, url); }
+    mark('sidebar', 'members', 'main', 'user');
+  };
+  img.onerror = () => gifStills.set(url, url);
+  img.src = url;
+  return null;
+}
+function avatar(u, { dot = false, sid = null, cls = '', anim = false } = {}) {
+  let inner = esc(initials(u?.name));
+  if (u?.avatar) {
+    const src = S.server + u.avatar;
+    const still = !anim && isGif(u.avatar) ? gifStill(src) : src;
+    if (still) inner = `<img src="${esc(still)}" alt="" loading="lazy"${still !== src ? ` data-gif="${esc(src)}" data-still="${esc(still)}"` : ''}>`;
+  }
+  return `<div class="avatar ${cls}" style="background:${inner.startsWith('<img') ? 'transparent' : esc(u?.color || '#5B6270')}" ${sid ? `data-sid="${esc(sid)}"` : ''}>${inner}${dot ? `<i class="dot ${dotClass(u)}"></i>` : ''}</div>`;
 }
 // Invisible mode: only I see my own "invisível" ring; friends just see me offline (the server never
 // tells them, see web/src/privacy.js).
@@ -408,6 +444,8 @@ function statusMenu(x, y) {
     { label: 'Online', icon: 'eye', checked: !meInvisible(), run: () => setInvisible(false) },
     { label: 'Invisível (aparece offline)', icon: 'eyeOff', checked: meInvisible(), run: () => setInvisible(true) },
     '-',
+    { label: 'Ver meu perfil', icon: 'users', run: () => openProfile(S.me.id) },
+    ...(viewGuild() ? [{ label: 'Meu apelido neste bando', icon: 'edit', run: () => openNick(viewGuild(), S.me.id) }] : []),
     { label: 'Editar perfil', icon: 'gear', run: () => openSettings('conta') },
   ]);
 }
@@ -529,6 +567,7 @@ function applyBootstrap(res) {
   if (res.token) { S.token = res.token; LS.set('token', res.token); }
   S.users = new Map(res.users.map((u) => [u.id, u]));
   S.online = new Set(res.online);
+  S.activity = new Map(Object.entries(res.activity || {}));
   S.guilds = new Map(res.guilds.map((g) => [g.id, g]));
   S.dms = new Map(res.dms.map((d) => [d.id, d]));
   S.voice = Object.fromEntries(Object.entries(res.voice || {}).map(([k, v]) => [k, dedupeVoice(v)]));
@@ -544,6 +583,8 @@ function applyBootstrap(res) {
   $('#auth').hidden = true;
   $('#app').hidden = false;
   S.booted = true;
+  // The server keeps what I'm playing only on the socket: a new connection starts empty.
+  act.sent = 'null'; actSend(); gameQueueFlush(); actStart();
   mark('rail', 'sidebar', 'voicepanel', 'user', 'main', 'members');
   if (engine.roomId) engine.resume().then((ok) => { if (ok === false) return; loadMusic(engine.roomId); loadWatch(engine.roomId); loadGame(engine.roomId); mark('main', 'sidebar', 'voicepanel', 'stage'); }).catch((e) => toast(e.message, true));
 }
@@ -551,6 +592,8 @@ function applyBootstrap(res) {
 // ---------- server events ----------
 net.on('presence', ({ userId, online }) => {
   online ? S.online.add(userId) : S.online.delete(userId);
+  if (!online) S.activity.delete(userId);
+  refreshProfile();
   mark('members', 'sidebar', 'main');
 });
 net.on('user:update', (u) => {
@@ -559,6 +602,14 @@ net.on('user:update', (u) => {
   // The public profile never carries my private choices (invisible): keep them.
   if (u.id === S.me.id) S.me = { ...u, invisible: S.me.invisible };
   mark('sidebar', 'members', 'user', 'main');
+  refreshProfile();
+});
+// Playing / listening changed (plan perfil.md). Empty = stopped, closed the app or went invisible.
+net.on('activity', ({ userId, game, music } = {}) => {
+  if (!userId || userId === S.me?.id) return;
+  if (game || music) S.activity.set(userId, { game: game || null, music: music || null }); else S.activity.delete(userId);
+  mark('members');
+  refreshProfile();
 });
 // Invisible turned on/off on another of my PCs.
 net.on('me:invisible', ({ invisible } = {}) => {
@@ -571,6 +622,7 @@ net.on('guild:update', (g) => {
   if (S.view.g === g.id && S.view.c) { const st = S.msgs.get(S.view.c); if (st?.loaded) renderMessages({ keepScroll: true }); }
   if (S.view.g === g.id && S.view.c && !g.channels.some((c) => c.id === S.view.c)) S.view.c = null, go(g.id);
   mark('rail', 'sidebar', 'main', 'members');
+  refreshProfile();
 });
 net.on('guild:delete', ({ guildId }) => {
   const g = S.guilds.get(guildId);
@@ -2022,10 +2074,16 @@ function bindMessages(box, only) {
       lb.onclick = () => lb.remove();
       document.body.append(lb);
     }));
-    $$('[data-user]', el).forEach((n) => (n.onclick = (e) => memberMenu(n.dataset.user, e.clientX, e.clientY)));
+    $$('[data-user]', el).forEach((n) => {
+      n.onclick = () => openProfile(n.dataset.user, n);
+      n.oncontextmenu = (e) => { e.preventDefault(); memberMenu(n.dataset.user, e.clientX, e.clientY); };
+    });
     $$('[data-unlock]', el).forEach((n) => (n.onclick = () => askUnlock(true)));
     hydrateSealed(el);
-    $$('.avatar', el).forEach((n) => (n.onclick = (e) => memberMenu(find()?.authorId, e.clientX, e.clientY)));
+    $$('.avatar', el).forEach((n) => {
+      n.onclick = () => openProfile(find()?.authorId, n);
+      n.oncontextmenu = (e) => { e.preventDefault(); memberMenu(find()?.authorId, e.clientX, e.clientY); };
+    });
     const jump = $('[data-jump]', el);
     if (jump) jump.onclick = () => {
       const target = $(`#messages [data-id="${jump.dataset.jump}"]`);
@@ -4167,6 +4225,197 @@ function renderMusicPanel(stage) {
 
 // ---------- members ----------
 // "na Resenha" / "ao vivo na Resenha" under a member's name while they're in one of this bando's rooms.
+// ---------- profile card, nickname, playing/listening (plan .specs/planos/perfil.md) ----------
+// Steam's public header image by app id; newer games keep it at a hashed path (app/games.json "img").
+let coverFix = {};
+window.bando.activity?.covers?.().then((c) => { coverFix = c || {}; }).catch(() => {});
+const steamCover = (id) => coverFix[id] || (/^s:\d+$/.test(id || '') ? `https://cdn.cloudflare.steamstatic.com/steam/apps/${id.slice(2)}/header.jpg` : null);
+const agoMin = (since) => {
+  const m = Math.max(0, Math.round((Date.now() - since) / 60000));
+  return m < 1 ? 'agora' : m < 60 ? `há ${m} min` : `há ${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`;
+};
+const hoursText = (min) => (min < 60 ? `${min} min` : `${Math.round(min / 6) / 10} h`.replace('.', ','));
+// One line for lists: "jogando X" / "ouvindo Y".
+function activityLine(userId) {
+  const a = S.activity.get(userId);
+  if (!a || !S.online.has(userId)) return '';
+  if (a.game) return `<small class="act">${icon('pad')}jogando ${esc(a.game.name)}</small>`;
+  if (a.music) return `<small class="act">${brand('spotify', 'Spotify')}ouvindo ${esc(a.music.title)}</small>`;
+  return '';
+}
+function coverHTML(id, name) {
+  const url = steamCover(id);
+  return url ? `<img class="pc-cover" src="${esc(url)}" alt="" loading="lazy">` : `<span class="pc-cover none">${icon('pad')}</span>`;
+}
+
+let profileEl = null;
+function closeProfile() { profileEl?.remove(); profileEl = null; }
+document.addEventListener('mousedown', (e) => { if (profileEl && !profileEl.contains(e.target) && !e.target.closest('[data-m], [data-user], .msg .avatar')) closeProfile(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && profileEl) { e.stopImmediatePropagation(); closeProfile(); } }, true);
+// GIF photos in lists move only on hover.
+document.addEventListener('mouseover', (e) => { const img = e.target.closest?.('img[data-gif]'); if (img) img.src = img.dataset.gif; });
+document.addEventListener('mouseout', (e) => { const img = e.target.closest?.('img[data-gif]'); if (img) img.src = img.dataset.still; });
+
+function profileHTML(u, { preview = false } = {}) {
+  const g = viewGuild();
+  const me = u.id === S.me.id;
+  const theme = Array.isArray(u.theme) ? u.theme : null;
+  const a = !preview && S.online.has(u.id) ? S.activity.get(u.id) : null;
+  const common = !me && !preview ? [...S.guilds.values()].filter((x) => x.members.includes(u.id)) : [];
+  const since = u.created ? new Date(u.created).toLocaleDateString('pt-BR', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+  const games = Array.isArray(u.games) ? u.games.slice(0, 3) : [];
+  const role = g ? ROLE[rank(g, u.id)] : null;
+  return `
+    <div class="pc-banner" style="background:${esc(theme?.[0] || u.color || '#5B6270')}">${u.banner ? `<img src="${esc(S.server + u.banner)}" alt="">` : ''}</div>
+    <div class="pc-body">
+      <div class="pc-av">${avatar(u, { dot: !preview, anim: true })}</div>
+      ${me && !preview ? `<button class="btn small-btn pc-edit" data-edit>${icon('edit')}Editar perfil</button>` : ''}
+      <div class="pc-card">
+        <h2 class="pc-name">${esc(u.name)}${role ? `<span class="role-badge ${role.cls}" title="${role.name}">${icon(role.icon)}</span>` : ''}</h2>
+        <div class="pc-handle">@${esc(u.username || '')}${u.profileName ? ` · <span title="Nome do perfil">${esc(u.profileName)}</span>` : ''}</div>
+        ${u.status ? `<div class="pc-status">${esc(u.status)}</div>` : ''}
+        ${u.bio ? `<div class="pc-sec"><span class="label">Sobre mim</span><p class="pc-bio">${esc(u.bio)}</p></div>` : ''}
+        ${a?.game ? `<div class="pc-sec"><span class="label">Jogando agora</span><div class="pc-act">${coverHTML(a.game.id)}<div><b>${esc(a.game.name)}</b><small>${agoMin(a.game.since)}</small></div></div></div>` : ''}
+        ${a?.music ? `<div class="pc-sec"><span class="label">Ouvindo agora</span><div class="pc-act music">${brand('spotify', 'Spotify')}<div><b>${esc(a.music.title)}</b><small>${esc(a.music.artist)}</small></div></div></div>` : ''}
+        ${games.length ? `<div class="pc-sec"><span class="label">Mais joga</span><div class="pc-games">${games.map((x) => `<div class="pc-game" title="${esc(x.name)}">${coverHTML(x.id)}<b>${esc(x.name)}</b><small>${hoursText(x.min)}</small></div>`).join('')}</div></div>` : ''}
+        ${common.length ? `<div class="pc-sec"><span class="label">Bandos em comum · ${common.length}</span><div class="pc-common">${common.slice(0, 6).map((x) => `<span class="pc-chip">${x.icon ? `<img src="${esc(S.server + x.icon)}" alt="">` : `<i>${esc(initials(x.name))}</i>`}${esc(x.name)}</span>`).join('')}</div></div>` : ''}
+        ${since ? `<div class="pc-sec"><span class="label">Membro desde</span><p>${since}</p></div>` : ''}
+        ${!me && !preview ? `<div class="pc-actions"><button class="btn primary" data-dm>${icon('chat')}Mensagem</button><button class="btn" data-call>${icon('phone')}Ligar</button></div>` : ''}
+      </div>
+    </div>`;
+}
+function paintProfile(el, u, opts) {
+  const theme = Array.isArray(u.theme) ? u.theme : null;
+  el.style.background = theme ? `linear-gradient(180deg, ${theme[0]}, ${theme[1]})` : '';
+  el.classList.toggle('themed', !!theme);
+  el.innerHTML = profileHTML(u, opts);
+  // A cover that doesn't load becomes the controller icon (inline onerror is blocked by the CSP).
+  $$('img.pc-cover', el).forEach((img) => img.addEventListener('error', () => { const n = document.createElement('span'); n.className = 'pc-cover none'; n.innerHTML = icon('pad'); img.replaceWith(n); }, { once: true }));
+}
+
+// Opens the card next to what was clicked (a Galera row, a name or photo in the chat).
+function openProfile(userId, anchor) {
+  if (!userId) return;
+  closeMenu();
+  if (profileEl?.dataset.uid === userId) return closeProfile();
+  closeProfile();
+  const el = document.createElement('div');
+  el.className = 'profile-card';
+  el.dataset.uid = userId;
+  el.setAttribute('role', 'dialog');
+  const draw = () => {
+    paintProfile(el, user(userId));
+    const dm = $('[data-dm]', el), call = $('[data-call]', el), edit = $('[data-edit]', el);
+    if (dm) dm.onclick = () => { closeProfile(); openDM(userId); };
+    if (call) call.onclick = () => { closeProfile(); openDM(userId, true); };
+    if (edit) edit.onclick = () => { closeProfile(); openSettings('conta'); };
+  };
+  draw();
+  el._redraw = draw;
+  document.body.append(el);
+  const r = anchor?.getBoundingClientRect?.() || { left: innerWidth / 2, right: innerWidth / 2, top: 120, width: 0 };
+  const w = el.offsetWidth, h = el.offsetHeight;
+  // Galera is on the right: open to the left of the row. Elsewhere: to the right of what was clicked.
+  let x = r.left > innerWidth / 2 ? r.left - w - 12 : r.right + 12;
+  x = Math.max(8, Math.min(x, innerWidth - w - 8));
+  const y = Math.max(8, Math.min(r.top - 20, innerHeight - h - 8));
+  el.style.left = x + 'px'; el.style.top = y + 'px';
+  el.style.transformOrigin = r.left > innerWidth / 2 ? 'right top' : 'left top';
+  profileEl = el;
+}
+// Live data changed (profile saved, started a game): the open card follows.
+const refreshProfile = () => profileEl?._redraw?.();
+
+function openNick(g, userId) {
+  const u = user(userId), mine = userId === S.me.id;
+  const cur = g.nicks?.[userId] || '';
+  const m = modal(`
+    <div class="modal-head"><h2>${mine ? 'Seu apelido' : `Apelido de ${esc(S.users.get(userId)?.name || u.name)}`} em ${esc(g.name)}</h2><p>Só vale neste bando. Nos outros e nas conversas privadas aparece o nome do perfil${mine ? '' : ` (${esc(S.users.get(userId)?.name || '')})`}.</p></div>
+    <label class="field"><span>Apelido</span><input data-nick maxlength="32" placeholder="${esc(S.users.get(userId)?.name || '')}" value="${esc(cur)}"></label>
+    <div class="modal-foot">${cur ? '<button class="btn ghost" data-clear>Tirar apelido</button>' : ''}<button class="btn ghost" data-x>Cancelar</button><button class="btn primary" data-ok>Salvar</button></div>`);
+  const save = async (nick) => {
+    const r = await net.request('guild:nick', { guildId: g.id, userId, nick });
+    if (!r?.ok) return toast(r?.error === 'evento desconhecido' ? 'O servidor ainda não tem apelido' : r?.error || 'Não deu pra salvar', true);
+    m.close();
+    toast(nick ? 'Apelido salvo' : 'Apelido tirado');
+  };
+  $('[data-x]', m.el).onclick = () => m.close();
+  $('[data-ok]', m.el).onclick = () => save($('[data-nick]', m.el).value.trim());
+  $('[data-nick]', m.el).onkeydown = (e) => { if (e.key === 'Enter') save(e.target.value.trim()); };
+  const clear = $('[data-clear]', m.el);
+  if (clear) clear.onclick = () => save('');
+}
+
+// ----- playing / listening detection (app/activity.js runs in the main process) -----
+// Two switches (Minha conta), on by default; the first detection shows a notice once.
+const act = {
+  timer: null,
+  sent: 'null',        // last activity:set payload (JSON), resent after a reconnect
+  game: null,          // { id, name, since } being played now
+  music: null,
+};
+const actOn = (k) => LS.get(k === 'game' ? 'actGames' : 'actMusic', true);
+function actPayload() {
+  return { game: actOn('game') && act.game ? act.game : null, music: actOn('music') && act.music ? act.music : null };
+}
+function actSend(force) {
+  const p = actPayload(), key = JSON.stringify(p);
+  if (!force && key === act.sent) return;
+  net.request('activity:set', p).then((r) => { if (r?.ok) act.sent = key; else if (r?.error !== 'evento desconhecido') act.sent = 'retry'; });
+  S.activity.set(S.me.id, p.game || p.music ? p : null);
+  if (!p.game && !p.music) S.activity.delete(S.me.id);
+  mark('members'); refreshProfile();
+}
+// Finished play sessions wait here until the server says ok (it dedupes by sid), so a session that
+// ends with the connection down is sent on the next connect.
+function gameQueueFlush() {
+  const q = LS.get('gameQueue', []);
+  if (!q.length || !net.connected) return;
+  const [first] = q;
+  net.request('games:add', first).then((r) => {
+    if (r?.ok || r?.error === 'Partida inválida') { LS.set('gameQueue', LS.get('gameQueue', []).filter((x) => x.sid !== first.sid)); gameQueueFlush(); }
+  });
+}
+function gameEnded(g) {
+  const min = Math.round((Date.now() - g.since) / 60000);
+  if (min < 1 || !actOn('game')) return;
+  const q = LS.get('gameQueue', []);
+  q.push({ id: g.id, name: g.name, min: Math.min(720, min), sid: Date.now().toString(36) + Math.random().toString(36).slice(2, 8) });
+  LS.set('gameQueue', q.slice(-30));
+  gameQueueFlush();
+}
+function actNotice() {
+  if (LS.get('actNoticed', false)) return;
+  LS.set('actNoticed', true);
+  const m = modal(`
+    <div class="modal-head"><h2>Seu perfil mostra o que você joga</h2><p>Quem está nos seus bandos e conversas vê o jogo aberto e a música do Spotify, tipo "jogando Valorant". Dá pra desligar quando quiser em Minha conta.</p></div>
+    <div class="modal-foot"><button class="btn ghost" data-off>Desligar</button><button class="btn primary" data-ok>Beleza</button></div>`);
+  $('[data-ok]', m.el).onclick = () => m.close();
+  $('[data-off]', m.el).onclick = () => { LS.set('actGames', false); LS.set('actMusic', false); m.close(); actSend(); toast('Desligado: ninguém vê o que você joga ou ouve'); };
+}
+async function actScan() {
+  if (!window.bando.activity || !S.me) return;
+  let r;
+  try { r = await window.bando.activity.scan({ custom: LS.get('customGames', []), games: actOn('game'), music: actOn('music') }); } catch { return; }
+  const now = Date.now();
+  const g = r?.game || null, mu = r?.music || null;
+  if ((g?.id || null) !== (act.game?.id || null)) {
+    if (act.game) gameEnded(act.game);
+    act.game = g ? { id: g.id, name: g.name, since: now } : null;
+  }
+  const mkey = mu ? mu.artist + '\n' + mu.title : null;
+  if (mkey !== (act.music ? act.music.artist + '\n' + act.music.title : null)) act.music = mu ? { title: mu.title, artist: mu.artist, since: now } : null;
+  if ((act.game && actOn('game')) || (act.music && actOn('music'))) actNotice();
+  actSend();
+}
+function actStart() {
+  if (act.timer || !window.bando.activity) return;
+  act.timer = setInterval(actScan, 20_000);
+  setTimeout(actScan, 3000);
+}
+// Closing the app ends the session being played: queued now, sent on the next start.
+window.addEventListener('beforeunload', () => { if (act.game) gameEnded(act.game); });
+
 function whereIs(g, userId) {
   for (const c of g.channels) {
     const p = (S.voice[c.id] || []).find((x) => x.userId === userId);
@@ -4184,10 +4433,10 @@ function renderMembers() {
   const on = members.filter((u) => S.online.has(u.id));
   const off = members.filter((u) => !S.online.has(u.id));
   const row = (u) => `<button class="member ${S.online.has(u.id) ? '' : 'off'}" data-m="${u.id}">${avatar(u, { dot: true })}
-    <span class="who"><b>${esc(u.name)}${ROLE[rank(g, u.id)] ? `<span class="role-badge ${ROLE[rank(g, u.id)].cls}" title="${ROLE[rank(g, u.id)].name}">${icon(ROLE[rank(g, u.id)].icon)}</span>` : ''}</b>${whereIs(g, u.id) || (u.id === S.me.id && meInvisible() ? '<small class="inv-tag">Invisível</small>' : u.status ? `<small>${esc(u.status)}</small>` : g.voiceBans?.[u.id] ? '<small>banido das calls</small>' : '')}</span></button>`;
+    <span class="who"><b>${esc(u.name)}${ROLE[rank(g, u.id)] ? `<span class="role-badge ${ROLE[rank(g, u.id)].cls}" title="${ROLE[rank(g, u.id)].name}">${icon(ROLE[rank(g, u.id)].icon)}</span>` : ''}</b>${whereIs(g, u.id) || (u.id === S.me.id && meInvisible() ? '<small class="inv-tag">Invisível</small>' : activityLine(u.id) || (u.status ? `<small>${esc(u.status)}</small>` : g.voiceBans?.[u.id] ? '<small>banido das calls</small>' : ''))}</span></button>`;
   el.innerHTML = `<span class="label">Galera on · ${on.length}</span>${on.map(row).join('')}${off.length ? `<span class="label">Fora · ${off.length}</span>${off.map(row).join('')}` : ''}`;
   $$('[data-m]', el).forEach((b) => {
-    b.onclick = (e) => memberMenu(b.dataset.m, e.clientX, e.clientY);
+    b.onclick = () => openProfile(b.dataset.m, b);
     b.oncontextmenu = (e) => { e.preventDefault(); memberMenu(b.dataset.m, e.clientX, e.clientY); };
   });
 }
@@ -4199,9 +4448,11 @@ function memberMenu(userId, x, y) {
   const g = S.view.g !== 'home' ? S.guilds.get(S.view.g) : null;
   const inMyCall = engine.roomId && (S.voice[engine.roomId] || []).some((p) => p.userId === userId);
   const items = [
+    { label: 'Ver perfil', icon: 'users', run: () => openProfile(userId) },
     { label: `Mensagem pra ${u.name}`, icon: 'chat', run: () => openDM(userId) },
     { label: 'Ligar', icon: 'phone', run: () => openDM(userId, true) },
   ];
+  if (g && g.members.includes(userId) && canAct(g, userId, 2)) items.push({ label: 'Mudar apelido', icon: 'edit', run: () => openNick(g, userId) });
   if (inMyCall) {
     const vol = Math.round((engine.settings.volumes[userId] ?? 1) * 100);
     items.push('-', { label: `Voz de ${u.name}`, value: vol, max: 200, range: (v) => { engine.setUserVolume(userId, v / 100); saveVoiceSettings(); } });
@@ -4587,16 +4838,45 @@ function openSettings(tab = 'conta') {
 
 function tabAccount(body) {
   let color = S.me.color, avatarUrl;
+  // Card colors (plan perfil.md): null = the plain card.
+  let theme = Array.isArray(S.me.theme) ? [...S.me.theme] : null;
+  const custom = LS.get('customGames', []);
   body.innerHTML = `
     <h2>Minha conta</h2>
+    <div class="acct">
+    <div class="acct-form">
     <div class="row">
       <button class="avatar" data-av style="width:80px;height:80px;font-size:32px;background:${S.me.avatar ? 'transparent' : esc(color)}">${S.me.avatar ? `<img src="${esc(S.server + S.me.avatar)}" alt="">` : esc(initials(S.me.name))}</button>
-      <div><b style="font-size:22px">${esc(S.me.name)}</b><br><span class="muted">@${esc(S.me.username || '')}</span><br><button class="btn small-btn" data-av2>${icon('plus')}${S.me.avatar ? 'Trocar foto' : 'Pôr foto'}</button></div>
+      <div><b style="font-size:22px">${esc(S.me.name)}</b><br><span class="muted">@${esc(S.me.username || '')}</span><br><button class="btn small-btn" data-av2>${icon('plus')}${S.me.avatar ? 'Trocar foto' : 'Pôr foto'}</button><small class="muted"> pode ser GIF</small></div>
     </div>
     <label class="field"><span>Nome de exibição</span><input data-name maxlength="32" value="${esc(S.me.name)}"></label>
     <label class="field"><span>Status</span><input data-status maxlength="80" placeholder="Jogando, estudando, dormindo…" value="${esc(S.me.status || '')}"></label>
+    <label class="field"><span>Sobre mim <small class="muted" data-biocount></small></span><textarea data-bio maxlength="190" rows="3" placeholder="Uma frase sobre você">${esc(S.me.bio || '')}</textarea></label>
+    <div class="field"><span>Faixa do perfil</span>
+      <div class="row"><button class="btn" data-banner>${icon('plus')}${S.me.banner ? 'Trocar faixa' : 'Pôr faixa'}</button>${S.me.banner ? '<button class="btn ghost" data-rmbanner>Tirar faixa</button>' : ''}</div>
+      <small class="muted">Imagem ou GIF, até ${MB_LIMIT}. Aparece no topo do seu perfil.</small>
+    </div>
+    <div class="field"><span>Cores do perfil</span>
+      <div class="row theme-row">
+        <button class="toggle ${theme ? 'on' : ''}" data-themeon aria-label="Usar cores no perfil"></button>
+        <label class="swatch" ${theme ? '' : 'hidden'}><input type="color" data-t0 value="${esc(theme?.[0] || '#2a3a12')}"><span>Em cima</span></label>
+        <label class="swatch" ${theme ? '' : 'hidden'}><input type="color" data-t1 value="${esc(theme?.[1] || '#0e0f12')}"><span>Embaixo</span></label>
+      </div>
+    </div>
     <div class="field"><span>Cor</span><div class="colors">${COLORS.map((c) => `<button data-color="${c}" style="background:${c}" class="${c === color ? 'on' : ''}"></button>`).join('')}</div></div>
     <div class="row">${S.me.avatar ? '<button class="btn ghost" data-rmav>Remover foto</button>' : ''}<button class="btn primary" data-save>Salvar</button></div>
+    <div class="field acct-act"><span>Jogo e música no perfil</span>
+      ${onOff('data-act="actGames"', actOn('game'), 'Mostrar o jogo que estou jogando', 'Quem está nos seus bandos e conversas vê "jogando Valorant" e os jogos que você mais joga.')}
+      ${onOff('data-act="actMusic"', actOn('music'), 'Mostrar o que estou ouvindo no Spotify', 'Só o nome da música e do artista.')}
+      <div class="custom-games">
+        ${custom.map((c, i) => `<div class="cg">${icon('pad')}<b>${esc(c.name)}</b><small class="muted">${esc(c.exe)}</small><button class="icon-btn" data-cgrm="${i}" aria-label="Tirar ${esc(c.name)}">${icon('x')}</button></div>`).join('')}
+        <button class="btn" data-addgame>${icon('plus')}Adicionar jogo</button>
+        <small class="muted">O Bando já conhece os jogos mais jogados. Seu jogo não aparece? Abra ele e adicione aqui.</small>
+      </div>
+    </div>
+    </div>
+    <div class="acct-preview"><span class="label">Prévia do perfil</span><div class="profile-card preview" data-preview></div></div>
+    </div>
     ${advanced('conta', `
       <div class="field"><span>Trocar senha</span>
         <div class="row"><input class="input" type="password" data-cur placeholder="Senha atual" style="flex:1"><input class="input" type="password" data-next placeholder="Senha nova (8+)" style="flex:1"><button class="btn" data-pw>Trocar</button></div>
@@ -4610,16 +4890,64 @@ function tabAccount(body) {
       </div>
     `, 'Senha e dados')}`;
   wireAdvanced(body);
+  // Live preview of the card with what's typed (nothing is saved until Salvar).
+  const preview = () => {
+    const bio = $('[data-bio]', body).value;
+    $('[data-biocount]', body).textContent = `${bio.length}/190`;
+    paintProfile($('[data-preview]', body), { ...S.me, name: $('[data-name]', body).value || S.me.name, status: $('[data-status]', body).value, bio, color, theme, avatar: avatarUrl || S.me.avatar }, { preview: true });
+  };
+  ['[data-name]', '[data-status]', '[data-bio]'].forEach((q) => ($(q, body).oninput = preview));
+  $('[data-themeon]', body).onclick = (e) => {
+    theme = theme ? null : [$('[data-t0]', body).value, $('[data-t1]', body).value];
+    e.currentTarget.classList.toggle('on', !!theme);
+    $$('.swatch', body).forEach((x) => (x.hidden = !theme));
+    preview();
+  };
+  $('[data-t0]', body).oninput = (e) => { if (theme) theme[0] = e.target.value; preview(); };
+  $('[data-t1]', body).oninput = (e) => { if (theme) theme[1] = e.target.value; preview(); };
+  // Banner saves on its own, like the photo. GIFs go up untouched (shrinkImage skips them).
+  $('[data-banner]', body).onclick = async () => {
+    const f = await pickImage();
+    if (!f) return;
+    if (f.size > MAX_UPLOAD && !shrinkable(f)) return toast(`Faixa grande demais (máx. ${MB_LIMIT})`, true);
+    try {
+      toast('Enviando a faixa…');
+      const url = (await uploadFile(f, { max: 1200 })).url;
+      const r = await net.request('profile:update', { banner: url });
+      if (!r.ok) throw new Error(r.error || 'Não salvou');
+      S.me = r.me; S.users.set(r.me.id, r.me);
+      toast('Faixa atualizada');
+      tabAccount(body);
+    } catch (e) { toast(e.message, true); }
+  };
+  const rmb = $('[data-rmbanner]', body);
+  if (rmb) rmb.onclick = async () => { const r = await net.request('profile:update', { banner: null }); if (r.ok) { S.me = r.me; S.users.set(r.me.id, r.me); } toast('Faixa tirada'); tabAccount(body); };
+  $$('[data-act]', body).forEach((b) => (b.onclick = () => {
+    const on = !LS.get(b.dataset.act, true);
+    LS.set(b.dataset.act, on);
+    LS.set('actNoticed', true);
+    b.classList.toggle('on', on);
+    actSend();
+  }));
+  $$('[data-cgrm]', body).forEach((b) => (b.onclick = () => {
+    const list = LS.get('customGames', []);
+    list.splice(+b.dataset.cgrm, 1);
+    LS.set('customGames', list);
+    tabAccount(body);
+  }));
+  $('[data-addgame]', body).onclick = () => openAddGame(() => tabAccount(body));
   $$('[data-color]', body).forEach((b) => (b.onclick = () => {
     color = b.dataset.color;
     $$('[data-color]', body).forEach((x) => x.classList.toggle('on', x === b));
     if (!S.me.avatar && !avatarUrl) $('[data-av]', body).style.background = color;
+    preview();
   }));
+  preview();
   // Photo saves on its own (no need to hit Salvar): pick → upload → profile updated for everyone.
   const pickAvatar = async () => {
     const f = await pickImage();
     if (!f) return;
-    if (f.size > 5 * 1024 * 1024) return toast('Foto grande demais (máx. 5 MB)', true);
+    if (f.size > (f.type === 'image/gif' ? 8 : 5) * 1024 * 1024) return toast(`Foto grande demais (máx. ${f.type === 'image/gif' ? 8 : 5} MB)`, true);
     try {
       avatarUrl = (await uploadFile(f, { square: IMAGE_SIZES.avatar })).url;
       const r = await net.request('profile:update', { avatar: avatarUrl });
@@ -4635,10 +4963,11 @@ function tabAccount(body) {
   const rm = $('[data-rmav]', body);
   if (rm) rm.onclick = async () => { await net.request('profile:update', { avatar: null }); toast('Foto removida'); tabAccount(body); };
   $('[data-save]', body).onclick = async () => {
-    const payload = { name: $('[data-name]', body).value, status: $('[data-status]', body).value, color };
+    const payload = { name: $('[data-name]', body).value, status: $('[data-status]', body).value, color, bio: $('[data-bio]', body).value, theme };
     if (avatarUrl) payload.avatar = avatarUrl;
     const r = await net.request('profile:update', payload);
     if (r.ok) { S.me = r.me; S.users.set(r.me.id, r.me); toast('Perfil salvo'); mark('user', 'members', 'sidebar'); }
+    else toast(r.error || 'Não salvou', true);
   };
   $('[data-policy]', body).onclick = (e) => { e.preventDefault(); window.open(S.server + '/privacidade'); };
   $('[data-export]', body).onclick = async () => {
@@ -4688,6 +5017,36 @@ function tabAccount(body) {
     toast(r.ok ? 'Senha trocada' : r.error, !r.ok);
     if (r.ok) { $('[data-cur]', body).value = ''; $('[data-next]', body).value = ''; }
   };
+}
+
+// "Adicionar jogo" (plan perfil.md): lists the programs with a window right now; the person picks one
+// and names it. Saved on this PC only (LS customGames), checked before the built-in list.
+async function openAddGame(done) {
+  const m = modal(`<div class="modal-head"><h2>Adicionar jogo</h2><p>Abra o jogo, depois escolha ele aqui.</p></div><div class="add-game"><p class="muted">Procurando programas abertos…</p></div>
+    <div class="modal-foot"><button class="btn ghost" data-x>Fechar</button></div>`);
+  $('[data-x]', m.el).onclick = () => m.close();
+  const list = await window.bando.activity?.windows?.().catch(() => []) || [];
+  const box = $('.add-game', m.el);
+  if (!box) return;
+  if (!list.length) { box.innerHTML = '<p class="muted">Não achei nenhum programa aberto com janela.</p>'; return; }
+  box.innerHTML = list.map((w, i) => `<button class="ag-row" data-i="${i}"><b>${esc(w.title)}</b><small class="muted">${esc(w.exe)}</small></button>`).join('');
+  $$('[data-i]', box).forEach((b) => (b.onclick = () => {
+    const w = list[+b.dataset.i];
+    box.innerHTML = `<label class="field"><span>Nome do jogo</span><input data-gname maxlength="64" value="${esc(w.title.slice(0, 64))}"></label><button class="btn primary" data-gok>Adicionar</button>`;
+    const ok = () => {
+      const name = $('[data-gname]', box).value.trim();
+      if (!name) return;
+      const cur = LS.get('customGames', []).filter((c) => c.exe !== w.exe);
+      LS.set('customGames', [...cur, { exe: w.exe, name }].slice(-50));
+      m.close();
+      toast(`${name} adicionado`);
+      actScan();
+      done?.();
+    };
+    $('[data-gok]', box).onclick = ok;
+    $('[data-gname]', box).onkeydown = (e) => { if (e.key === 'Enter') ok(); };
+    $('[data-gname]', box).focus();
+  }));
 }
 
 function tabVoice(body) {

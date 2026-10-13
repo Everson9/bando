@@ -22,6 +22,11 @@ let quitting = false;
 // Live PC sound without Bando's own playback + the getDisplayMedia handler: app/capture.js.
 const { ownAudioExcludable, makeDisplayMediaHandler } = require('./capture');
 ipcMain.handle('audio:excludable', () => ownAudioExcludable());
+// Playing/listening detection for the profile (app/activity.js, plan perfil.md).
+const activity = require('./activity');
+ipcMain.handle('activity:scan', (_, opts) => activity.scan(opts || {}));
+ipcMain.handle('activity:windows', () => activity.windows());
+ipcMain.handle('activity:covers', () => activity.covers());
 // Where Chromium can't exclude Bando (Windows 10), our own process-loopback capture does: app/native-audio.js.
 const nativeAudio = require('./native-audio');
 nativeAudio.registerNativeAudioIpc(ipcMain);

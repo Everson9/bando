@@ -55,6 +55,7 @@ Espaço base 4: 4 · 8 · 12 · 16 · 24 · 32.
 - Botão de live/câmera ligados: halo verde 2.4s `ease-in-out` 2 vezes, depois anel fixo de 2px (`rgba(200,242,90,.55)`).
 - Rádio: música nova na fila desliza 12px + brilho verde 1.2s; "tocando agora" troca com `scale(.97→1)` 280ms; confirmação ✓ desenha o traço em 300ms e some em 2.6s.
 - Soundboard: botão do som aperta `scale(.94)` e pisca verde; balão "🔊 nome" sobe sobre o quadrado de quem tocou (2.2s).
+- Card de perfil (0.2.50): entra `opacity` + `scale(.96→1)` a partir do lado de quem foi clicado (`transform-origin`), 160ms curva de UI. Sai sem animar. A prévia em Minha conta não anima.
 - Hover de lista, troca de canal, mensagem nova: **não anima** (ação de 100+ vezes/dia).
 - Joguinhos: peça **não anima** ao mover (lance chega do servidor, o tabuleiro redesenha). Seleção = anel `--accent` 3px por dentro; destino = bolinha `--accent` 75%; último lance = casa com `--accent` 16%; xeque = brilho `--danger` no rei.
 - `prefers-reduced-motion`: corta todas.
@@ -72,6 +73,9 @@ Espaço base 4: 4 · 8 · 12 · 16 · 24 · 32.
 - Presença: bolinha `--online` = online, cinza `#5B6270` = offline. **Invisível** (só no meu próprio avatar): anel oco `--muted` sobre `--bg` + rótulo "Invisível" (700, `--muted`) no painel do usuário e na minha linha da Galera. Escolha Online / Invisível no menu que abre clicando no meu nome (painel do usuário ou minha linha na Galera), com ✓ `--accent` na opção atual; sem animação (ação simples).
 - Corte de som do soundboard (áudio > 10 s): no modal "Novo som", cartão `--bg` com forma de onda em `--raised` (84px); barras dentro do trecho `--accent`, fora `#4A5160`; janela de 10 s com borda 2px `--accent`, fundo `rgba(200,242,90,.10)`, alças de 4×26px. Clique centra, arrastar move, setas ±0,1 s (Shift ±1 s), Home/End, Espaço ouve. "Ouvir trecho" ↔ "Parar" com cursor branco de 2px correndo. **Sem animação** (arrastar é resposta direta). Som ≤ 10 s mostra só a duração + "Ouvir". Botão final: Salvar.
 - Selo da live de quem transmite (linha no quadrado, sem números por padrão): "Live lisa", "PC no limite: …", "Internet apertou: …", "Ninguém assistindo ainda". Os números (resolução, fps, placa de vídeo) só aparecem com "Mostrar detalhes da live" ligado.
+
+- Perfil (0.2.50, plano perfil.md): card de 340px (`--panel`, raio 10, sombra) com faixa de 120px (imagem/GIF, ou a 1ª cor do tema / cor da pessoa), foto 88px sobreposta com anel de 5px, e um miolo `--bg` com o texto. **Cores do perfil**: degradê das duas cores na moldura do card e o miolo vira `rgba(14,15,18,.78)` — o texto nunca fica direto sobre a cor escolhida (contraste ≥4.5:1 em qualquer cor). Nome 24/800, @ 15/600 `--muted` (com o nome do perfil quando há apelido), seções com rótulo de 12px uppercase: Sobre mim, Jogando agora (capa da Steam 92×43 + "há N min"), Ouvindo agora (glifo do Spotify 36px), Mais joga (3 capas 460:215 + horas), Bandos em comum (chips 28px), Membro desde. Capa que não carrega vira ícone de controle em `--raised`. GIF de foto anima no card; nas listas mostra o 1º quadro e anima só no hover.
+- Galera: "jogando X" / "ouvindo Y" com ícone 13px no lugar do status, quando a pessoa não está em sala (sala ganha).
 
 ## Configurações (2026-10-06)
 

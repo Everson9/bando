@@ -53,6 +53,16 @@ const inviteCode = () => hex(4).toUpperCase();
 const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'x-token, x-filename, content-type' };
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', ...cors } });
 // A link to a file from /upload ("/f/<id>.<ext>"): bounded, so nobody stores megabyte "urls".
+// activity:set payload (plan perfil.md): game { id, name, since } and/or music { title, artist, since };
+// null = stopped. Anything off-shape refuses the whole op (null return).
+function cleanActivity(d) {
+  const str = (v, n) => typeof v === 'string' && v.trim() && v.length <= n ? v.trim() : null;
+  const since = (v) => Number.isFinite(v) && v > 0 && v <= Date.now() + 60_000;
+  let game = null, music = null;
+  if (d.game != null) { const id = str(d.game.id, 64), name = str(d.game.name, 64); if (!id || !name || !since(d.game.since)) return null; game = { id, name, since: d.game.since }; }
+  if (d.music != null) { const title = str(d.music.title, 100), artist = str(d.music.artist, 100); if (!title || !artist || !since(d.music.since)) return null; music = { title, artist, since: d.music.since }; }
+  return { game, music };
+}
 const isFileUrl = (u) => typeof u === 'string' && u.length <= 64 && /^\/f\/[\w.\-]+$/.test(u);
 // Rate limits are keyed by IP, but the IP itself is not kept at rest: a salted SHA-256 tag.
 async function ipTag(ip) {
@@ -107,7 +117,7 @@ const BROWSER = {
 const MUSIC_QUEUE = 100;
 const WATCH_QUEUE = 30; // "Assistir junto" (plan youtube-junto.md): videos waiting in a room
 // Token cost of the events that write to storage (see the write brake in webSocketMessage).
-const WRITE_COST = { 'game:leave': 1, 'game:ready': 1, 'game:open': 2, 'game:sit': 1, 'game:stand': 1, 'game:start': 1, 'game:move': 1, 'game:resign': 1, 'game:draw': 1, 'game:wo': 1, 'game:close': 1, 'msg:send': 1, 'msg:edit': 1, 'msg:react': 1, 'guild:create': 5, 'channel:create': 2, 'channel:rename': 1 };
+const WRITE_COST = { 'game:leave': 1, 'game:ready': 1, 'game:open': 2, 'game:sit': 1, 'game:stand': 1, 'game:start': 1, 'game:move': 1, 'game:resign': 1, 'game:draw': 1, 'game:wo': 1, 'game:close': 1, 'msg:send': 1, 'msg:edit': 1, 'msg:react': 1, 'guild:create': 5, 'channel:create': 2, 'channel:rename': 1, 'profile:update': 1, 'games:add': 1, 'guild:nick': 1 };
 
 // YouTube sometimes answers a burst of requests with redirects that set a cookie and loop when the
 // cookie isn't sent back (Workers' fetch keeps no cookie jar): follow by hand, carrying cookies.
@@ -404,7 +414,7 @@ export class Hub extends DurableObject {
     if (failed.length) console.error('dropFiles: R2 failures', failed);
   }
   // Which of these R2 keys ("u/<id>.<ext>") something still points at: a message's attachments or
-  // sticker, a bando's icon or media, an account's avatar. Only the structured file fields count: a
+  // sticker, a bando's icon or media, an account's avatar or banner. Only the structured file fields count: a
   // link typed as text must not keep a deleted file public. One pass over the messages for the
   // whole batch; a false match only keeps a file, never loses one.
   referencedKeys(keys) {
@@ -418,7 +428,7 @@ export class Hub extends DurableObject {
       mark(m.sticker?.url);
     }
     for (const g of Object.values(this.guilds)) { mark(g.icon); for (const x of Object.values(g.media || {}).flat()) mark(x.url); }
-    for (const u of Object.values(this.users)) if (!this.deleting?.has(u.id)) mark(u.avatar);
+    for (const u of Object.values(this.users)) if (!this.deleting?.has(u.id)) { mark(u.avatar); mark(u.banner); }
     return used;
   }
   // Files dropFiles couldn't delete (R2 errors), written down as "orphan:<key>". The owner is
@@ -553,7 +563,7 @@ export class Hub extends DurableObject {
       for (const m of mine) this.toUsers(this.audience(m.channelId), 'msg:delete', { channelId: m.channelId, messageId: m.id });
       await this.dropMessageFiles(mine);
     }
-    if (u.avatar) await this.dropFiles([u.avatar], u.id);
+    if (u.avatar || u.banner) await this.dropFiles([u.avatar, u.banner].filter(Boolean), u.id);
     // Every other file they uploaded, attached or not. Icons of bandos that live on (passed to an
     // heir) stay. R2 errors are retried; deletes that still fail become orphans (admin op
     // 'orphans'), and a listing that fails is written down as a pending sweep. Never blocks the deletion.
@@ -716,6 +726,24 @@ export class Hub extends DurableObject {
       return json({ ok: true, deleted: done });
     }
     // Files dropFiles couldn't delete (R2 errors): see sweepOrphans. `max` caps the deletions.
+    // Owner tool: hands a bando to another member when its owner's account is lost (scripts/admin.js
+    // dono). `guild` matches the bando's name (case-insensitive, exactly one); dry = only show.
+    if (d.op === 'guild:owner') {
+      const q = String(d.guild || '').trim().toLowerCase();
+      const gs = Object.values(this.guilds).filter((g) => g.name.toLowerCase() === q || g.id === d.guild);
+      if (gs.length !== 1) return json({ ok: false, error: gs.length ? 'mais de um bando com esse nome' : 'bando não achado', found: gs.map((g) => g.id), names: Object.values(this.guilds).map((g) => g.name) });
+      const g = gs[0];
+      const u = Object.values(this.users).find((x) => x.username === String(d.user || '').toLowerCase());
+      if (!u || !g.members.includes(u.id)) return json({ ok: false, error: 'conta não achada ou fora do bando' });
+      const before = { id: g.ownerId, username: this.users[g.ownerId]?.username || null };
+      if (!d.dry) {
+        g.ownerId = u.id;
+        if (g.roles) delete g.roles[u.id];
+        this.store('guild', g);
+        this.toUsers(g.members, 'guild:update', g);
+      }
+      return json({ ok: true, guild: { id: g.id, name: g.name, members: g.members.length }, before, after: { id: u.id, username: u.username }, dry: !!d.dry });
+    }
     if (d.op === 'orphans') {
       const max = Number.isFinite(+d.max) && +d.max > 0 ? Math.min(10000, +d.max) : Infinity;
       return json({ ok: true, ...(await this.sweepOrphans(max)) });
@@ -747,7 +775,7 @@ export class Hub extends DurableObject {
     }
     const out = {
       geradoEm: new Date().toISOString(),
-      perfil: { ...profile, criadaEm: new Date(user.created).toISOString(), avatar: user.avatar ? new URL(user.avatar, req.url).href : null },
+      perfil: { ...profile, criadaEm: new Date(user.created).toISOString(), avatar: user.avatar ? new URL(user.avatar, req.url).href : null, banner: user.banner ? new URL(user.banner, req.url).href : null, gameSids: undefined },
       bandos: Object.values(this.guilds).filter((g) => g.members.includes(user.id)).map((g) => ({ nome: g.name, papel: g.ownerId === user.id ? 'dono' : g.roles?.[user.id] || 'membro' })),
       conversas: Object.values(this.dms).filter((d) => d.members.includes(user.id)).map((d) => ({ com: '@' + name(d.members.find((m) => m !== user.id)) })),
       loginsAtivos: [...this.sql.exec('SELECT created FROM sessions WHERE user_id = ?', user.id)].map((r) => ({ ultimoUso: new Date(r.created).toISOString() })),
@@ -925,6 +953,7 @@ export class Hub extends DurableObject {
   removeMember(g, userId) {
     g.members = g.members.filter((m) => m !== userId);
     if (g.roles) delete g.roles[userId];
+    if (g.nicks) delete g.nicks[userId];
     this.store('guild', g);
     this.kickFromVoice(g, userId, null);
     this.toUsers(g.members, 'guild:member', { guildId: g.id, user: this.publicUser(this.users[userId]), joined: false });
@@ -932,7 +961,11 @@ export class Hub extends DurableObject {
     this.toUsers([userId], 'guild:delete', { guildId: g.id });
   }
 
-  publicUser(u) { return u && { id: u.id, name: u.name, username: u.username, color: u.color, avatar: u.avatar || null, status: u.status || '', pub: u.pub || null }; }
+  publicUser(u) {
+    return u && { id: u.id, name: u.name, username: u.username, color: u.color, avatar: u.avatar || null, status: u.status || '', pub: u.pub || null,
+      // Profile card (plan perfil.md): all optional, an account from before it shows the defaults.
+      bio: u.bio || '', banner: u.banner || null, theme: u.theme || null, games: (u.games || []).slice(0, 3), created: u.created || null };
+  }
 
   // true / false, or 'need-password': an account from before 0.2.21 still holds a hash of the
   // raw password, so the app sends it once (with `auth`) and the account moves to `auth`.
@@ -1291,9 +1324,41 @@ export class Hub extends DurableObject {
   disconnect(ws) {
     const att = this.att(ws);
     if (att.closed) return;
-    this.setAtt(ws, { closed: true, voice: null, userId: null });
+    // activity: a socket signed in again as someone else must not carry the old account's game.
+    this.setAtt(ws, { closed: true, voice: null, userId: null, activity: null });
     if (att.voice) this.leftVoice(att.sid, att.voice.roomId, 'drop', 'drop', att.userId);
     if (att.userId && !this.isOnline(att.userId)) this.presenceTo(this.relatedIds(att.userId), att.userId, false);
+    if (att.userId && att.activity) this.activitySync(att.userId);
+  }
+
+  // What userId's friends see them playing/listening to (plan perfil.md): each PC keeps its own on
+  // the socket; the account shows the newest game and the newest song among its open PCs. Nothing
+  // while invisible.
+  activityOf(userId) {
+    if (this.users[userId]?.invisible) return null;
+    let game = null, music = null;
+    for (const s of this.sockets()) {
+      const a = s.att.userId === userId && !s.att.closed ? s.att.activity : null;
+      if (a?.game && (!game || a.game.since > game.since)) game = a.game;
+      if (a?.music && (!music || a.music.since > music.since)) music = a.music;
+    }
+    return game || music ? { game, music } : null;
+  }
+  // Sends the account's activity whenever it changes, including to empty (closed PC, invisible,
+  // switch turned off), so nobody is left showing an old game.
+  activitySync(userId) {
+    const now = this.activityOf(userId);
+    const key = JSON.stringify(now), last = (this.actLast ||= new Map());
+    if ((last.get(userId) ?? 'null') === key) return;
+    if (now) last.set(userId, key); else last.delete(userId);
+    this.toUsers(this.relatedIds(userId), 'activity', { userId, game: now?.game || null, music: now?.music || null });
+  }
+  // profile:update, games:add and guild:nick write and broadcast: 20 a minute per account.
+  profileLimit(userId) {
+    const k = 'prof:' + userId, c = this.limGet(k);
+    if (c && c.n >= 20) return false;
+    this.limSet(k, (c?.n || 0) + 1, c?.until || Date.now() + 60_000);
+    return true;
   }
 
   // reason goes to the friends' media links; why tells the game table whether it was on purpose
@@ -1316,6 +1381,7 @@ export class Hub extends DurableObject {
       dms: Object.values(this.dms).filter((d) => d.members.includes(me.id)),
       users: this.knownUsers(me.id),
       online: onlineFor(this.onlineIds(), this.users, me.id, this.relatedIds(me.id)),
+      activity: Object.fromEntries([...this.relatedIds(me.id)].map((id) => [id, this.activityOf(id)]).filter((x) => x[1])),
       minVersion: MIN_APP_VERSION,
       voice: this.voiceSnapshot(me.id),
       socketId: this.att(ws).sid,
@@ -1500,14 +1566,65 @@ export class Hub extends DurableObject {
         return { ok: true, me: this.selfUser(me) };
       }),
 
-      'profile:update': H(function ({ me, d }) {
+      'profile:update': H(async function ({ me, d }) {
+        // Every save is a write broadcast to everyone related: 20 a minute at most (plan perfil.md).
+        if (!this.profileLimit(me.id)) return { ok: false, error: 'Salvou demais. Espera um minuto.' };
+        // A photo or banner must be a file this account uploaded: someone else's would stay pinned
+        // (the sweep keeps every referenced file) and vanish when its owner deletes it.
+        for (const f of ['avatar', 'banner']) {
+          if (!isFileUrl(d[f]) || d[f] === me[f]) continue;
+          const h = await this.env.FILES.head('u/' + d[f].slice(3)).catch(() => null);
+          if (h?.customMetadata?.owner !== me.id) return { ok: false, error: 'Arquivo inválido' };
+        }
+        const old = [];
         if (typeof d.name === 'string' && d.name.trim()) me.name = d.name.trim().slice(0, 32);
         if (/^#[0-9a-f]{6}$/i.test(d.color || '')) me.color = d.color;
-        if (d.avatar === null || isFileUrl(d.avatar)) me.avatar = d.avatar;
+        for (const f of ['avatar', 'banner']) if ((d[f] === null || isFileUrl(d[f])) && d[f] !== me[f]) { if (me[f]) old.push(me[f]); me[f] = d[f]; }
         if (typeof d.status === 'string') me.status = d.status.slice(0, 80);
+        if (typeof d.bio === 'string') me.bio = d.bio.trim().slice(0, 190);
+        if (d.theme === null) delete me.theme;
+        else if (Array.isArray(d.theme) && d.theme.length === 2 && d.theme.every((c) => /^#[0-9a-f]{6}$/i.test(c))) me.theme = d.theme.map((c) => c.toLowerCase());
         this.store('user', me);
         this.toUsers(this.relatedIds(me.id), 'user:update', this.publicUser(me));
+        // The old file goes only now: before the account is saved, referencedKeys still sees it.
+        if (old.length) await this.dropFiles(old, me.id);
         return { ok: true, me: this.selfUser(me) };
+      }),
+
+      // One finished play session (plan perfil.md): the server adds it up, so two PCs of the same
+      // account add instead of overwriting each other. `sid` makes a resend after a dropped
+      // connection count once. A showcase, not a ranking: minutes aren't verified.
+      'games:add': H(function ({ me, d }) {
+        const id = typeof d.id === 'string' ? d.id.trim().slice(0, 64) : '';
+        const name = typeof d.name === 'string' ? d.name.trim().slice(0, 64) : '';
+        if (!id || !name || !Number.isInteger(d.min) || d.min < 1 || d.min > 720 || typeof d.sid !== 'string' || !/^[\w-]{1,40}$/.test(d.sid)) return { ok: false, error: 'Partida inválida' };
+        const sids = me.gameSids || [];
+        if (sids.includes(d.sid)) return { ok: true, dup: true };
+        if (!this.profileLimit(me.id)) return { ok: false, error: 'Calma' };
+        me.gameSids = [...sids, d.sid].slice(-20);
+        const prev = (me.games || []).find((g) => g.id === id);
+        const games = (me.games || []).filter((g) => g.id !== id);
+        games.push({ id, name, min: (prev?.min || 0) + d.min });
+        me.games = games.sort((a, b) => b.min - a.min).slice(0, 20);
+        this.store('user', me);
+        this.toUsers(this.relatedIds(me.id), 'user:update', this.publicUser(me));
+        return { ok: true };
+      }),
+
+      // What I'm playing / listening to right now (plan perfil.md). Never stored: it lives on the
+      // socket and is lost on a restart until the app sends it again (every 20 s at most).
+      'activity:set': H(function ({ ws, me, d }) {
+        const act = cleanActivity(d);
+        if (!act) return { ok: false, error: 'Atividade inválida' };
+        // Per account, in memory: burst 4, one back every 15 s.
+        const b = (this.actRl ||= new Map()), now = Date.now();
+        const r = b.get(me.id) || { tok: 4, at: now };
+        r.tok = Math.min(4, r.tok + (now - r.at) / 15_000); r.at = now; b.set(me.id, r);
+        if (r.tok < 1) return { ok: false, error: 'Calma' };
+        r.tok -= 1;
+        this.setAtt(ws, { activity: act.game || act.music ? act : null });
+        this.activitySync(me.id);
+        return { ok: true };
       }),
 
       // Invisible mode (privacy.js): Online / Invisível, kept on the account so every PC agrees and it
@@ -1524,6 +1641,8 @@ export class Hub extends DurableObject {
         if (inv) me.invisible = true; else delete me.invisible;
         this.store('user', me);
         if (this.isOnline(me.id)) this.toUsers([...this.relatedIds(me.id)].filter((i) => i !== me.id), 'presence', { userId: me.id, online: !inv });
+        // Invisible hides what I'm playing too; coming back shows it again.
+        this.activitySync(me.id);
         // The account's other PCs update their own menu and avatar.
         this.toUsers([me.id], 'me:invisible', { invisible: inv }, ws);
         // In a call right now: the rest of the bando sees the room with/without me from here on.
@@ -1568,6 +1687,10 @@ export class Hub extends DurableObject {
           this.presenceTo(g.members, me.id, true);
           for (const m of g.members) if (m !== me.id && this.seenOnline(m, me.id)) this.toUsers([me.id], 'presence', { userId: m, online: true });
           for (const ch of g.channels) if (ch.type === 'voice') { const p = this.voiceFor(me.id, ch.id); if (p.length) this.toUsers([me.id], 'voice:update', { roomId: ch.id, participants: p }); }
+          // Playing/listening too, both ways.
+          const mine = this.activityOf(me.id);
+          if (mine) this.toUsers(g.members, 'activity', { userId: me.id, ...mine });
+          for (const m of g.members) { const a = m !== me.id && this.activityOf(m); if (a) this.toUsers([me.id], 'activity', { userId: m, ...a }); }
         }
         return { ok: true, guild: g, users: g.members.map((m) => this.publicUser(this.users[m])) };
       }),
@@ -1579,6 +1702,20 @@ export class Hub extends DurableObject {
         if (d.icon === null || isFileUrl(d.icon)) g.icon = d.icon;
         this.store('guild', g);
         this.toUsers(g.members, 'guild:update', g);
+      }),
+
+      // Nickname inside one bando (plan perfil.md): your own, or anyone below you if you're an admin.
+      // Empty = back to the profile name.
+      'guild:nick': H(function ({ me, d }) {
+        const g = this.guilds[d.guildId];
+        if (!g?.members.includes(me.id) || !g.members.includes(d.userId)) return { ok: false, error: 'Sem acesso' };
+        if (d.userId !== me.id && !this.canAct(g, me, d.userId, 2)) return { ok: false, error: 'Só admin muda o apelido dos outros' };
+        if (!this.profileLimit(me.id)) return { ok: false, error: 'Trocou demais. Espera um minuto.' };
+        const nick = typeof d.nick === 'string' ? d.nick.trim().slice(0, 32) : '';
+        if (nick) (g.nicks ||= {})[d.userId] = nick; else if (g.nicks) delete g.nicks[d.userId];
+        this.store('guild', g);
+        this.toUsers(g.members, 'guild:update', g);
+        return { ok: true };
       }),
 
       'guild:invite:reset': H(function ({ me, d }) {
@@ -1597,6 +1734,7 @@ export class Hub extends DurableObject {
         } else {
           g.members = g.members.filter((m) => m !== me.id);
           if (g.roles) delete g.roles[me.id];
+          if (g.nicks) delete g.nicks[me.id];
           this.store('guild', g);
           this.kickFromVoice(g, me.id, null);
           this.toUsers(g.members, 'guild:member', { guildId: g.id, user: this.publicUser(me), joined: false });

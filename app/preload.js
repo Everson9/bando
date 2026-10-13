@@ -36,6 +36,11 @@ contextBridge.exposeInMainWorld('bando', {
     request: requestNativeAudio,
   },
   ytPlaylist: (listId) => ipcRenderer.invoke('yt:playlist', listId),
+  activity: {
+    scan: (opts) => ipcRenderer.invoke('activity:scan', opts),
+    windows: () => ipcRenderer.invoke('activity:windows'),
+    covers: () => ipcRenderer.invoke('activity:covers'),
+  },
   update: {
     state: () => ipcRenderer.invoke('update:state'),
     check: () => ipcRenderer.invoke('update:check'),
