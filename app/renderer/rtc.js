@@ -403,6 +403,14 @@ export function statsSummary(c, a, b, label = new Map()) {
         fps: s.framesPerSecond, decoded: s.framesDecoded, dropped: s.framesDropped, freezes: s.freezeCount, size: size(s),
         level: s.kind === 'audio' ? audioDb(A.get(s.id), s) : undefined,
         concealPct: s.kind === 'audio' && s.totalSamplesReceived ? round1(((s.concealedSamples || 0) * 100) / s.totalSamplesReceived) : undefined,
+        // 13/10: the concealed share without silence, and how deep the jitter buffer runs on average vs.
+        // its target (ms). packetsDiscarded is left out: with RED every redundant copy counts there
+        // (71% on a perfect test call).
+        ...(s.kind === 'audio' ? {
+          speechConcealPct: s.totalSamplesReceived ? round1((Math.max(0, (s.concealedSamples || 0) - (s.silentConcealedSamples || 0)) * 100) / s.totalSamplesReceived) : undefined,
+          bufMs: s.jitterBufferEmittedCount ? Math.round((s.jitterBufferDelay * 1000) / s.jitterBufferEmittedCount) : undefined,
+          bufTargetMs: s.jitterBufferEmittedCount && typeof s.jitterBufferTargetDelay === 'number' ? Math.round((s.jitterBufferTargetDelay * 1000) / s.jitterBufferEmittedCount) : undefined,
+        } : {}),
       }));
     }
     if (s.type === 'outbound-rtp' && out.out.length < 8) {
@@ -2964,7 +2972,46 @@ export class VoiceEngine extends EventTarget {
       leak: this.#leakLevels(),
       voiceBuf: this.voiceBuf?.size ? Object.fromEntries([...this.voiceBuf].map(([k, v]) => [String(k).slice(0, 40), v])) : undefined,
       peers: list.map((c, i) => statsSummary(c, a[i], b[i], label)),
+      pcAudio: this.#pcAudio(a, b),
     });
+  }
+
+  // Does my voice leave this PC whole? (13/10: WDOBLIZ arrived 25-30% concealed with ~0 packets lost:
+  // a PC too busy with the game could be the cause.) Three readings, each since the previous report:
+  //   mic: frames the device delivered vs. the ones it dropped (Chromium's MediaStreamTrack stats);
+  //   out: seconds of my voice handed to WebRTC per second of clock (media-source; 1.0 = whole);
+  //   ctx: underruns of the voice-processing engine (AudioContext.playoutStats, where it exists).
+  #pcAudio(a, b) {
+    const out = {};
+    const prev = (this.pcAudioPrev ||= {}), now = performance.now();
+    const raw = this.mic?.rawTrack, ts = raw?.stats;
+    if (ts && typeof ts.totalFrames === 'number') {
+      const p = prev.mic, tot = ts.totalFrames - (p?.tot || 0), del = ts.deliveredFrames - (p?.del || 0);
+      out.mic = { dropPct: tot > 0 ? Math.round(((tot - del) * 1000) / tot) / 10 : 0, latMs: typeof ts.latency === 'number' ? Math.round(ts.latency) : undefined };
+      prev.mic = { tot: ts.totalFrames, del: ts.deliveredFrames };
+    }
+    // media-source of the processed mic track, on any connection that sends it.
+    const id = this.mic?.getAudioTracks?.()[0]?.id;
+    let dur = null, d1 = null;
+    b.forEach((st, i) => st?.forEach((s) => {
+      if (s.type !== 'media-source' || s.kind !== 'audio' || s.trackIdentifier !== id || typeof s.totalSamplesDuration !== 'number' || dur != null) return;
+      dur = s.totalSamplesDuration;
+      const sa = a[i]?.get?.(s.id);
+      if (sa && typeof sa.totalSamplesDuration === 'number' && s.timestamp > sa.timestamp) d1 = (s.totalSamplesDuration - sa.totalSamplesDuration) / ((s.timestamp - sa.timestamp) / 1000);
+    }));
+    if (dur != null) {
+      const p = prev.out;
+      const since = p && dur >= p.dur && now > p.t ? (dur - p.dur) / ((now - p.t) / 1000) : null;
+      out.out = { r1s: d1 != null ? Math.round(d1 * 100) / 100 : undefined, since: since != null ? Math.round(since * 100) / 100 : undefined, sinceS: p ? Math.round((now - p.t) / 1000) : undefined };
+      prev.out = { dur, t: now };
+    }
+    const ps = this.procCtx?.playoutStats;
+    if (ps && typeof ps.underrunDuration === 'number') {
+      const p = prev.ctx, und = ps.underrunDuration - (p?.und || 0), n = ps.underrunEvents - (p?.n || 0), totd = ps.totalDuration - (p?.tot || 0);
+      out.ctx = { underrunMs: Math.round(und * 1000), events: n, ofS: Math.round(totd) };
+      prev.ctx = { und: ps.underrunDuration, n: ps.underrunEvents, tot: ps.totalDuration };
+    }
+    return Object.keys(out).length ? out : undefined;
   }
 
   // Per friend: how loud their voice plays here while they talk (meter average, dBFS), plus mine.

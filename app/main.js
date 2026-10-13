@@ -233,8 +233,24 @@ ipcMain.handle('app:metrics', () => {
     ram += m.memory.workingSetSize; // KB
     cpu += m.cpu.percentCPUUsage;
   }
-  return { ramMB: Math.round(ram / 1024), cpu: Math.round(cpu * 10) / 10, processes: metrics.length };
+  return { ramMB: Math.round(ram / 1024), cpu: Math.round(cpu * 10) / 10, processes: metrics.length, ...systemLoad() };
 });
+// The whole PC's processor (all programs, the game included), for call reports: busy share since the
+// previous reading (the first one compares against the app's start). One os.cpus() read, no polling.
+const os = require('os');
+let cpuPrev = os.cpus();
+function systemLoad() {
+  const now = os.cpus();
+  let busy = 0, total = 0;
+  now.forEach((c, i) => {
+    const p = cpuPrev[i]?.times || { user: 0, nice: 0, sys: 0, idle: 0, irq: 0 };
+    const t = c.times;
+    const all = (t.user - p.user) + (t.nice - p.nice) + (t.sys - p.sys) + (t.idle - p.idle) + (t.irq - p.irq);
+    busy += all - (t.idle - p.idle); total += all;
+  });
+  cpuPrev = now;
+  return { sysCpu: total > 0 ? Math.round((busy * 1000) / total) / 10 : null, cores: now.length, cpuModel: (now[0]?.model || '').replace(/\s+/g, ' ').trim().slice(0, 60), memFreeMB: Math.round(os.freemem() / 1048576), memMB: Math.round(os.totalmem() / 1048576) };
+}
 
 ipcMain.on('app:attention', (_, { title, body, flash = true } = {}) => {
   if (!win || win.isFocused()) return;
