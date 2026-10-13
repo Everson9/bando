@@ -2987,14 +2987,17 @@ function checkVoiceBad(u, x, now) {
   }
 }
 // Adaptive buffer per friend: over the last poll (4 s) more than 3% of their voice concealed -> 50 ms
-// more buffer here (up to 250 ms: 150 sat at the cap with 29% concealed, report 09/10); a calm minute (under 0.5%) -> 50 ms less. Cuts from a shaky Wi-Fi
-// become a little delay instead (engine.setVoiceBuffer).
+// more buffer here (100 ms steps past 250); a calm minute (under 0.5%) -> 50 ms less. Cuts from a
+// shaky Wi-Fi become a little delay instead (engine.setVoiceBuffer).
+// Cap 600 ms (13/10): WDOBLIZ sat at the old 250 with 25-30% concealed while losing ~0 packets
+// (rtt 5 ms): his voice arrives, late and in bursts. Only a friend who stays bad climbs past 250.
+const VOICE_BUF_MAX = 600;
 function tuneVoiceBuffer(u, x, now) {
   const prev = u.bufPrev;
   u.bufPrev = { c: x.conceal, n: x.total, via: x.via };
   if (!prev || prev.via !== x.via || x.total == null || x.total <= prev.n || x.conceal < prev.c) { engine.setVoiceBuffer(x.userId, u.buf || 0); return; }
   const pct = ((x.conceal - prev.c) * 100) / (x.total - prev.n);
-  if (pct > 3) { u.buf = Math.min(250, (u.buf || 0) + 50); u.calmAt = now; }
+  if (pct > 3) { u.buf = Math.min(VOICE_BUF_MAX, (u.buf || 0) + ((u.buf || 0) >= 250 ? 100 : 50)); u.calmAt = now; }
   else if (pct >= 0.5) u.calmAt = now;
   else if (u.buf && now - (u.calmAt || now) >= 60_000) { u.buf = Math.max(0, u.buf - 50); u.calmAt = now; }
   engine.setVoiceBuffer(x.userId, u.buf || 0);
