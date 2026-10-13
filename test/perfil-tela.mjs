@@ -21,7 +21,7 @@ const ok = (c, label, extra = '') => { console.log((c ? 'PASS ' : 'FAIL ') + lab
 const until = async (fn, ms = 8000, step = 150) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await fn()) return true; await wait(step); } return false; };
 
 const persist = fs.mkdtempSync(path.join(os.tmpdir(), 'bando-perfil-tela-'));
-const wr = spawn(process.platform === 'win32' ? 'npx.cmd' : 'npx', ['wrangler', 'dev', '--port', String(PORT), '--compatibility-date', '2026-06-24', '--persist-to', persist],
+const wr = spawn(process.platform === 'win32' ? 'npx.cmd' : 'npx', ['wrangler', 'dev', '--port', String(PORT), '--compatibility-date', '2026-06-24', '--persist-to', persist, '--var', 'ADMIN_KEY:pf-test', '--var', 'TEST_HOOKS:1'],
   { cwd: path.join(root, 'web'), stdio: ['ignore', 'pipe', 'pipe'], shell: process.platform === 'win32', env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
 let wrLog = '';
 wr.stdout.on('data', (b) => { wrLog += b; });
@@ -65,6 +65,10 @@ try {
   await B.request('games:add', { id: 's:730', name: 'Counter-Strike 2', min: 340, sid: 'a1' });
   await B.request('games:add', { id: 's:3527290', name: 'PEAK', min: 95, sid: 'a2' });
   await B.request('games:add', { id: 'n:valorant', name: 'VALORANT', min: 40, sid: 'a3' });
+
+  // Minigame record in this bando, as if played: Beto 3 of 5 in Xadrez, 1 of 4 in Sinuca.
+  await fetch(BASE + '/api/admin', { method: 'POST', headers: { 'x-release-key': 'pf-test', 'content-type': 'application/json' },
+    body: JSON.stringify({ op: 'rank:set', guildId: g.id, rank: { chess: { [beto.id]: { w: 3, p: 5 } }, pool: { [beto.id]: { w: 1, p: 4 } } } }) });
 
   // ----- Ana (the app) -----
   const env = { ...process.env, BANDO_QUIET: '1' };
@@ -119,7 +123,7 @@ try {
   const card = await run(`const c = document.querySelector('.profile-card'); if (!c) return null; const r = c.getBoundingClientRect(); return { text: c.innerText, w: r.width, x: r.x, y: r.y, h: r.height, vw: innerWidth, vh: innerHeight, bg: c.style.background, banner: !!c.querySelector('.pc-banner img') }`);
   ok(!!card, 'clique abre o card');
   if (card) {
-    for (const [re, label] of [[/W da Silva/, 'apelido no título'], [/@zzpf_beto/, '@usuário'], [/Beto Silva/, 'nome do perfil ao lado do @'], [/odeio quem rusha B/, 'bio'], [/jogando agora[\s\S]*Counter-Strike 2/, 'jogando agora'], [/há 23 min/, 'tempo de jogo'], [/Ouvindo agora[\s\S]*Quer Voar[\s\S]*Matuê/, 'ouvindo agora'], [/Mais joga[\s\S]*5,7 h[\s\S]*PEAK/, 'mais joga com horas'], [/Bandos em comum · 1[\s\S]*Os Testados/, 'bandos em comum'], [/Membro desde/, 'membro desde']]) ok(new RegExp(re.source, 'i').test(card.text), 'card: ' + label);
+    for (const [re, label] of [[/W da Silva/, 'apelido no título'], [/@zzpf_beto/, '@usuário'], [/Beto Silva/, 'nome do perfil ao lado do @'], [/odeio quem rusha B/, 'bio'], [/jogando agora[\s\S]*Counter-Strike 2/, 'jogando agora'], [/há 23 min/, 'tempo de jogo'], [/Ouvindo agora[\s\S]*Quer Voar[\s\S]*Matuê/, 'ouvindo agora'], [/Mais joga[\s\S]*5,7 h[\s\S]*PEAK/, 'mais joga com horas'], [/Bandos em comum · 1[\s\S]*Os Testados/, 'bandos em comum'], [/Joguinhos em Os Testados[\s\S]*Xadrez[\s\S]*3 vitórias · 5 partidas · 60%[\s\S]*Sinuca[\s\S]*1 vitória · 4 partidas · 25%/, 'joguinhos no bando'], [/Membro desde/, 'membro desde']]) ok(new RegExp(re.source, 'i').test(card.text), 'card: ' + label);
     ok(card.x >= 0 && card.y >= 0 && card.x + card.w <= card.vw && card.y + card.h <= card.vh + 1, 'card cabe na janela', JSON.stringify({ x: card.x, y: card.y, w: card.w, h: card.h, vw: card.vw, vh: card.vh }));
     ok(/gradient/.test(card.bg) && card.banner, 'cores do perfil e faixa aplicadas');
     ok(await run(`return /\.gif$/.test(document.querySelector('.profile-card .pc-av img')?.getAttribute('src') || '')`), 'foto GIF anima no card');

@@ -4256,6 +4256,32 @@ function coverHTML(id, name) {
   return url ? `<img class="pc-cover" src="${esc(url)}" alt="" loading="lazy">` : `<span class="pc-cover none">${icon('pad')}</span>`;
 }
 
+// Minigame record of the bando being viewed (the same numbers as its Ranking, server 'game:rank'),
+// fetched when a card opens, kept 60 s.
+const rankCache = new Map();
+function guildRank(g) {
+  const c = rankCache.get(g.id);
+  if (c && (c.loading || Date.now() - c.at < 60_000)) return c.rank;
+  rankCache.set(g.id, { at: Date.now(), rank: c?.rank || null, loading: true });
+  net.request('game:rank', { guildId: g.id }).then((r) => {
+    rankCache.set(g.id, { at: Date.now(), rank: r?.ok ? r.rank || {} : c?.rank || null });
+    refreshProfile();
+  }).catch(() => rankCache.set(g.id, { at: Date.now(), rank: c?.rank || null }));
+  return c?.rank || null;
+}
+// Per game this person has played in the bando: wins, matches, and their place (Ranking order).
+function gameStats(g, uid) {
+  const rank = guildRank(g);
+  if (!rank) return null;
+  const out = [];
+  for (const [k, name] of Object.entries(GAME_NAMES)) {
+    const rows = Object.entries(rank[k] || {}).filter(([id]) => g.members.includes(id)).sort((a, b) => b[1].w - a[1].w || a[1].p - b[1].p);
+    const i = rows.findIndex(([id]) => id === uid);
+    if (i >= 0 && rows[i][1].p > 0) out.push({ name, w: rows[i][1].w, p: rows[i][1].p, pos: i + 1, of: rows.length });
+  }
+  return out;
+}
+
 let profileEl = null;
 function closeProfile() { profileEl?.remove(); profileEl = null; }
 document.addEventListener('mousedown', (e) => { if (profileEl && !profileEl.contains(e.target) && !e.target.closest('[data-m], [data-user], .msg .avatar')) closeProfile(); });
@@ -4273,6 +4299,7 @@ function profileHTML(u, { preview = false } = {}) {
   const since = u.created ? new Date(u.created).toLocaleDateString('pt-BR', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
   const games = Array.isArray(u.games) ? u.games.slice(0, 3) : [];
   const role = g ? ROLE[rank(g, u.id)] : null;
+  const stats = g && !preview && g.members.includes(u.id) ? gameStats(g, u.id) : null;
   return `
     <div class="pc-banner" style="background:${esc(theme?.[0] || u.color || '#5B6270')}">${u.banner ? `<img src="${esc(S.server + u.banner)}" alt="">` : ''}</div>
     <div class="pc-body">
@@ -4286,6 +4313,7 @@ function profileHTML(u, { preview = false } = {}) {
         ${a?.game ? `<div class="pc-sec"><span class="label">Jogando agora</span><div class="pc-act">${coverHTML(a.game.id)}<div><b>${esc(a.game.name)}</b><small>${agoMin(a.game.since)}</small></div></div></div>` : ''}
         ${a?.music ? `<div class="pc-sec"><span class="label">Ouvindo agora</span><div class="pc-act music">${brand('spotify', 'Spotify')}<div><b>${esc(a.music.title)}</b><small>${esc(a.music.artist)}</small></div></div></div>` : ''}
         ${games.length ? `<div class="pc-sec"><span class="label">Mais joga</span><div class="pc-games">${games.map((x) => `<div class="pc-game" title="${esc(x.name)}">${coverHTML(x.id)}<b>${esc(x.name)}</b><small>${hoursText(x.min)}</small></div>`).join('')}</div></div>` : ''}
+        ${stats?.length ? `<div class="pc-sec"><span class="label">Joguinhos em ${esc(g.name)}</span><div class="pc-stats">${stats.map((x) => `<div class="pc-stat"><b>${esc(x.name)}</b><span>${x.w} ${x.w === 1 ? 'vitória' : 'vitórias'} · ${x.p} ${x.p === 1 ? 'partida' : 'partidas'} · ${Math.round((x.w / x.p) * 100)}%</span><i class="${x.pos === 1 ? 'top' : ''}">${x.pos}º</i></div>`).join('')}</div><button class="pc-link" data-rank>Ver ranking do bando</button></div>` : ''}
         ${common.length ? `<div class="pc-sec"><span class="label">Bandos em comum · ${common.length}</span><div class="pc-common">${common.slice(0, 6).map((x) => `<span class="pc-chip">${x.icon ? `<img src="${esc(S.server + x.icon)}" alt="">` : `<i>${esc(initials(x.name))}</i>`}${esc(x.name)}</span>`).join('')}</div></div>` : ''}
         ${since ? `<div class="pc-sec"><span class="label">Membro desde</span><p>${since}</p></div>` : ''}
         ${!me && !preview ? `<div class="pc-actions"><button class="btn primary" data-dm>${icon('chat')}Mensagem</button><button class="btn" data-call>${icon('phone')}Ligar</button></div>` : ''}
@@ -4317,6 +4345,8 @@ function openProfile(userId, anchor) {
     if (dm) dm.onclick = () => { closeProfile(); openDM(userId); };
     if (call) call.onclick = () => { closeProfile(); openDM(userId, true); };
     if (edit) edit.onclick = () => { closeProfile(); openSettings('conta'); };
+    const rk = $('[data-rank]', el);
+    if (rk) rk.onclick = () => { const g = viewGuild(); closeProfile(); if (g) openRanking(g); };
   };
   draw();
   el._redraw = draw;

@@ -749,6 +749,12 @@ export class Hub extends DurableObject {
       return json({ ok: true, ...(await this.sweepOrphans(max)) });
     }
     // Test hook: writes orphan entries ("orphan:<key>") as dropFiles does when R2 fails.
+    // Test hook: a bando's minigame record as if those matches were played (test/perfil-tela.mjs).
+    if (d.op === 'rank:set' && this.env.TEST_HOOKS) {
+      if (!this.guilds[d.guildId] || !d.rank || typeof d.rank !== 'object') return json({ ok: false });
+      this.sql.exec('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', 'rank:' + d.guildId, JSON.stringify(d.rank));
+      return json({ ok: true });
+    }
     if (d.op === 'orphans:mark' && this.env.TEST_HOOKS) {
       const items = (Array.isArray(d.items) ? d.items : []).slice(0, 1000);
       for (const it of items) if (typeof it?.key === 'string' && /^u\/[\w.\-]+$/.test(it.key)) this.sql.exec('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', 'orphan:' + it.key, JSON.stringify({ owner: String(it.owner || ''), ts: Date.now() }));

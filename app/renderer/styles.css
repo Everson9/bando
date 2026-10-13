@@ -923,3 +923,12 @@ button.glob-seat.vago:hover { border-color: var(--accent); color: var(--text); }
 .ag-row:hover { background: var(--hover); }
 .ag-row b { font-size: 15px; } .ag-row small { font-size: 13px; }
 @media (max-width: 900px) { .acct { grid-template-columns: 1fr; } .acct-preview { position: static; } }
+/* Perfil: joguinhos no bando (same numbers as the Ranking) */
+.pc-stats { display: flex; flex-direction: column; gap: 4px; }
+.pc-stat { display: grid; grid-template-columns: 1fr auto; grid-template-rows: auto auto; column-gap: 8px; padding: 6px 10px; border-radius: var(--r-sm); background: var(--raised); }
+.pc-stat b { font-size: 15px; font-weight: 700; }
+.pc-stat span { grid-row: 2; color: var(--muted); font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.pc-stat i { grid-row: 1 / 3; grid-column: 2; align-self: center; font-style: normal; font-size: 18px; font-weight: 800; color: var(--muted); font-variant-numeric: tabular-nums; }
+.pc-stat i.top { color: var(--accent); }
+.pc-link { align-self: flex-start; color: var(--accent); font-size: 13px; font-weight: 700; padding: 2px 0; }
+.pc-link:hover { text-decoration: underline; }
