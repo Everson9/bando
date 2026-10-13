@@ -1,3 +1,4 @@
+// PLAYS TONES through Windows (quiet): run only when the owner says he is away (13/10).
 // "Só do jogo" on the live (plan .specs/planos/qualidade-1-3.md), in the real Electron main process on
 // Windows: two PowerShell processes play quiet tones (-50 dBFS, barely audible) through Windows: the
 // "game" 440 Hz, another program 880 Hz.

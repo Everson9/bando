@@ -1,3 +1,4 @@
+// PLAYS AUDIBLE TONES through Windows: run only when the owner says he is away (13/10).
 // Live with PC sound must not carry Bando's own playback (friends' voices, radio) back to the call.
 // Run: env -u ELECTRON_RUN_AS_NODE npx electron test/live-audio-echo.js
 //
@@ -33,7 +34,8 @@ if (ADD_BACK) { // last --disable-features wins: the product list minus the add-
 }
 app.setPath('userData', path.join(os.tmpdir(), 'bando-test-echo'));
 
-const SELF_HZ = 880, OTHER_HZ = 660, EXT_HZ = 1000;
+// Off-note frequencies (13/10): with the quiet tones, music playing on the PC at 660 Hz (an E) read as a leak.
+const SELF_HZ = 1117, OTHER_HZ = 1489, EXT_HZ = 2003;
 // Nobody plays these: the mirror images of 880/660 around the game's 1000 Hz. A glitch in the
 // captured game sound (an underrun on a slow machine) spreads it symmetrically around 1000 Hz, so a
 // Bando tone only counts as leaked when it stands above its mirror, i.e. above that skirt.
@@ -80,7 +82,7 @@ nativeAudio.registerNativeAudioIpc(ipcMain); // same IPC as the product (app/mai
 const TONE = `window.play = async (hz) => {
   const ctx = new AudioContext(); await ctx.resume();
   const o = ctx.createOscillator(), g = ctx.createGain();
-  o.frequency.value = hz; g.gain.value = 0.12; o.connect(g); g.connect(ctx.destination); o.start();
+  o.frequency.value = hz; g.gain.value = 0.12; // AUDIBLE: run only when the owner is away (13/10, it hurt his ears; quiet tones read his PC's own audio as leaks) o.connect(g); g.connect(ctx.destination); o.start();
   (window.players ||= []).push(ctx); return ctx.state;
 };`;
 
