@@ -106,9 +106,17 @@ async function waitAll(who, code, ms, label) {
   if (label) ok(false, label, JSON.stringify(last));
   return false;
 }
-// RED on the direct voice links: the codec of the outgoing audio on each one.
+// RED on the direct voice links: the first codec of the audio section in the answer (the stats
+// name the Opus inside RED, so they can't tell; test/voz-red.js proves the size), plus bytes/packet.
 const RED = `const e = window.__bando.engine; const out = [];
-  for (const v of e.vozes.values()) { const st = await v.pc.getStats(); const c = {}; let mime = null; st.forEach((s) => { if (s.type === 'codec') c[s.id] = s.mimeType; }); st.forEach((s) => { if (s.type === 'outbound-rtp' && s.kind === 'audio') mime = c[s.codecId] || mime; }); out.push(mime); }
+  for (const v of e.vozes.values()) {
+    const d = [v.pc.currentLocalDescription, v.pc.currentRemoteDescription].find((x) => x?.type === 'answer');
+    const sec = (d?.sdp || '').split('\\r\\nm=').find((x) => x.startsWith('audio')) || '';
+    const pt = sec.split('\\r\\n')[0].split(' ')[3];
+    const mime = (new RegExp('a=rtpmap:' + pt + ' ([^/]+)/').exec(sec) || [])[1] || null;
+    let pk = 0, by = 0; (await v.pc.getStats()).forEach((s) => { if (s.type === 'outbound-rtp' && s.kind === 'audio') { pk = s.packetsSent; by = s.bytesSent; } });
+    out.push(mime + ' ' + (pk ? Math.round(by / pk) : 0) + 'B');
+  }
   return out;`;
 const STATE = `const e = window.__bando.engine; return { mode: e.mode, peers: e.peers.size, vozes: e.vozes.size, micSfu: !!e.sfuMine?.mic, reservas: e.vozStats.reservas, ok: e.vozDiretaOk };`;
 const SIGNALS = `window.__sig = 0; if (!window.__sigHook) { window.__sigHook = true; const o = WebSocket.prototype.send; WebSocket.prototype.send = function (d) { if (typeof d === 'string' && d.includes('"rtc:signal"')) window.__sig++; return o.call(this, d); }; } return 1`;
