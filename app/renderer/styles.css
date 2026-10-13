@@ -939,3 +939,15 @@ button.glob-seat.vago:hover { border-color: var(--accent); color: var(--text); }
 .pc-link:hover { text-decoration: underline; }
 .picker.board { width: min(400px, calc(100vw - 16px)); }
 .picker.board .board-grid { flex: 1 1 auto; min-height: 0; }
+
+/* Apoiar o Bando (plan apoio.md): --warning gold, ~9:1 on the chat background */
+.apoio-badge { color: var(--warning); font-size: 13px; font-weight: 800; margin-left: 4px; }
+.pc-apoio { color: var(--warning); font-size: 13px; font-weight: 700; }
+.apoio-txt { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.4; color: var(--text); }
+.apoio-box { display: flex; gap: 18px; align-items: center; background: var(--raised); border-radius: var(--r-md); padding: 16px; }
+.apoio-qr { width: 180px; height: 180px; flex: none; background: #fff; border-radius: var(--r-sm); padding: 6px; }
+.apoio-qr svg { width: 100%; height: 100%; display: block; }
+.apoio-side { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.apoio-side b { font-size: 18px; }
+.apoio-ganha { display: flex; flex-direction: column; gap: 6px; }
+.apoio-ganha p { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.4; }

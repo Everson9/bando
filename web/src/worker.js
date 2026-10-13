@@ -117,7 +117,7 @@ const BROWSER = {
 const MUSIC_QUEUE = 100;
 const WATCH_QUEUE = 30; // "Assistir junto" (plan youtube-junto.md): videos waiting in a room
 // Token cost of the events that write to storage (see the write brake in webSocketMessage).
-const WRITE_COST = { 'game:leave': 1, 'game:ready': 1, 'game:open': 2, 'game:sit': 1, 'game:stand': 1, 'game:start': 1, 'game:move': 1, 'game:resign': 1, 'game:draw': 1, 'game:wo': 1, 'game:close': 1, 'msg:send': 1, 'msg:edit': 1, 'msg:react': 1, 'guild:create': 5, 'channel:create': 2, 'channel:rename': 1, 'profile:update': 1, 'games:add': 1, 'guild:nick': 1 };
+const WRITE_COST = { 'game:leave': 1, 'game:ready': 1, 'game:open': 2, 'game:sit': 1, 'game:stand': 1, 'game:start': 1, 'game:move': 1, 'game:resign': 1, 'game:draw': 1, 'game:wo': 1, 'game:close': 1, 'msg:send': 1, 'msg:edit': 1, 'msg:react': 1, 'guild:create': 5, 'channel:create': 2, 'channel:rename': 1, 'profile:update': 1, 'games:add': 1, 'guild:nick': 1, 'apoio:marcar': 1, 'apoio:tirar': 1 };
 
 // YouTube sometimes answers a burst of requests with redirects that set a cookie and loop when the
 // cookie isn't sent back (Workers' fetch keeps no cookie jar): follow by hand, carrying cookies.
@@ -970,7 +970,9 @@ export class Hub extends DurableObject {
   publicUser(u) {
     return u && { id: u.id, name: u.name, username: u.username, color: u.color, avatar: u.avatar || null, status: u.status || '', pub: u.pub || null,
       // Profile card (plan perfil.md): all optional, an account from before it shows the defaults.
-      bio: u.bio || '', banner: u.banner || null, theme: u.theme || null, games: (u.games || []).slice(0, 3), created: u.created || null };
+      bio: u.bio || '', banner: u.banner || null, theme: u.theme || null, games: (u.games || []).slice(0, 3), created: u.created || null,
+      // Supporter badge until this time (plan apoio.md); the screen decides, nothing expires on the server.
+      apoioAte: u.apoioAte || null };
   }
 
   // true / false, or 'need-password': an account from before 0.2.21 still holds a hash of the
@@ -1388,6 +1390,10 @@ export class Hub extends DurableObject {
       users: this.knownUsers(me.id),
       online: onlineFor(this.onlineIds(), this.users, me.id, this.relatedIds(me.id)),
       activity: Object.fromEntries([...this.relatedIds(me.id)].map((id) => [id, this.activityOf(id)]).filter((x) => x[1])),
+      // "Apoiar o Bando" (plan apoio.md): the owner's Pix key, name and city (shown to whoever pays: not
+      // a secret) and whether this account is the app's owner (it marks supporters).
+      pix: this.env.PIX_KEY ? { key: String(this.env.PIX_KEY), name: String(this.env.PIX_NAME || ''), city: String(this.env.PIX_CITY || '') } : null,
+      appOwner: !!this.env.APP_OWNER && me.username === String(this.env.APP_OWNER).toLowerCase(),
       minVersion: MIN_APP_VERSION,
       voice: this.voiceSnapshot(me.id),
       socketId: this.att(ws).sid,
@@ -1708,6 +1714,30 @@ export class Hub extends DurableObject {
         if (d.icon === null || isFileUrl(d.icon)) g.icon = d.icon;
         this.store('guild', g);
         this.toUsers(g.members, 'guild:update', g);
+      }),
+
+      // Supporter badge (plan apoio.md): only the app's owner (APP_OWNER) marks it after seeing the Pix;
+      // each mark adds 30 days from now or from the current end, whichever is later.
+      'apoio:marcar': H(function ({ me, d }) {
+        if (!this.env.APP_OWNER || me.username !== String(this.env.APP_OWNER).toLowerCase()) return { ok: false, error: 'Só o dono do Bando' };
+        const u = this.users[d.userId];
+        if (!u) return { ok: false, error: 'Conta não existe' };
+        if (!this.profileLimit(me.id)) return { ok: false, error: 'Calma' };
+        u.apoioAte = Math.max(Date.now(), u.apoioAte || 0) + 30 * 86400_000;
+        u.apoioN = (u.apoioN || 0) + 1;
+        this.store('user', u);
+        this.toUsers(this.relatedIds(u.id), 'user:update', this.publicUser(u));
+        return { ok: true, apoioAte: u.apoioAte };
+      }),
+      'apoio:tirar': H(function ({ me, d }) {
+        if (!this.env.APP_OWNER || me.username !== String(this.env.APP_OWNER).toLowerCase()) return { ok: false, error: 'Só o dono do Bando' };
+        const u = this.users[d.userId];
+        if (!u) return { ok: false, error: 'Conta não existe' };
+        if (!this.profileLimit(me.id)) return { ok: false, error: 'Calma' };
+        delete u.apoioAte;
+        this.store('user', u);
+        this.toUsers(this.relatedIds(u.id), 'user:update', this.publicUser(u));
+        return { ok: true };
       }),
 
       // Nickname inside one bando (plan perfil.md): your own, or anyone below you if you're an admin.

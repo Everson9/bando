@@ -20,7 +20,8 @@ const ok = (c, label, extra = '') => { console.log((c ? 'PASS ' : 'FAIL ') + lab
 const until = async (fn, ms = 8000, step = 100) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await fn()) return true; await wait(step); } return false; };
 
 const persist = fs.mkdtempSync(path.join(os.tmpdir(), 'bando-perfil-'));
-const wr = spawn(process.platform === 'win32' ? 'npx.cmd' : 'npx', ['wrangler', 'dev', '--port', String(PORT), '--compatibility-date', '2026-06-24', '--persist-to', persist, '--var', 'ADMIN_KEY:perfil-test'],
+const sfx = Date.now().toString(36).slice(-5); // before the server: APP_OWNER below is Ana's username
+const wr = spawn(process.platform === 'win32' ? 'npx.cmd' : 'npx', ['wrangler', 'dev', '--port', String(PORT), '--compatibility-date', '2026-06-24', '--persist-to', persist, '--var', 'ADMIN_KEY:perfil-test', '--var', `APP_OWNER:zzpf_ana${sfx}`, '--var', 'PIX_KEY:123e4567-e89b-12d3-a456-426614174000', '--var', 'PIX_NAME:Everson Teste', '--var', 'PIX_CITY:Recife'],
   { cwd: path.join(root, 'web'), stdio: ['ignore', 'pipe', 'pipe'], shell: process.platform === 'win32', env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
 let wrLog = '';
 wr.stdout.on('data', (b) => { wrLog += b; });
@@ -51,7 +52,6 @@ const upload = async (token) => {
   if (!up) return finish(1);
   const { Net } = await import(pathToFileURL(path.join(root, 'app', 'renderer', 'net.js')).href);
 
-  const sfx = Date.now().toString(36).slice(-5);
   const watch = (n) => { n.events = []; for (const t of ['user:update', 'guild:update', 'activity']) n.on(t, (d) => n.events.push({ t, d })); };
   async function account(name) {
     const n = new Net(BASE); nets.push(n);
@@ -144,6 +144,22 @@ const upload = async (token) => {
     r = await A.net.request('games:add', { id: 's:1', name: 'X', min: 10, sid: 'b' + Math.random().toString(36).slice(2, 6), ...bad });
     ok(!r.ok, 'partida inválida recusada ' + JSON.stringify(bad));
   }
+
+  // ----- Apoiar o Bando (plan apoio.md) -----
+  const bootA = await socketOf(A);
+  ok(bootA.boot?.appOwner === true && bootA.boot?.pix?.key === '123e4567-e89b-12d3-a456-426614174000' && bootA.boot.pix.city === 'Recife', 'dono recebe appOwner e a chave Pix no bootstrap');
+  const bootB = await socketOf(B);
+  ok(bootB.boot?.appOwner === false && !!bootB.boot?.pix, 'outra conta: vê a chave, não é dono');
+  r = await B.net.request('apoio:marcar', { userId: C.me.id });
+  ok(!r.ok, 'quem não é dono não marca apoiador', r.error);
+  const t1 = Date.now();
+  r = await A.net.request('apoio:marcar', { userId: B.me.id });
+  ok(r.ok && Math.abs(r.apoioAte - (t1 + 30 * 86400000)) < 5000, 'dono marca: 30 dias');
+  r = await A.net.request('apoio:marcar', { userId: B.me.id });
+  ok(r.ok && Math.abs(r.apoioAte - (t1 + 60 * 86400000)) < 5000, 'segundo apoio soma: 60 dias');
+  ok(await until(() => last(C.net, 'user:update', (u) => u.id === B.me.id && u.apoioAte > t1 + 59 * 86400000)), 'amigos recebem o selo (apoioAte)');
+  r = await A.net.request('apoio:tirar', { userId: B.me.id });
+  ok(r.ok && (await until(() => last(C.net, 'user:update', (u) => u.id === B.me.id && !u.apoioAte))), 'tirar apoiador zera');
 
   // ----- write limit: 20 a minute for profile:update + games:add + guild:nick -----
   let refused = 0;

@@ -21,7 +21,8 @@ const ok = (c, label, extra = '') => { console.log((c ? 'PASS ' : 'FAIL ') + lab
 const until = async (fn, ms = 8000, step = 150) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await fn()) return true; await wait(step); } return false; };
 
 const persist = fs.mkdtempSync(path.join(os.tmpdir(), 'bando-perfil-tela-'));
-const wr = spawn(process.platform === 'win32' ? 'npx.cmd' : 'npx', ['wrangler', 'dev', '--port', String(PORT), '--compatibility-date', '2026-06-24', '--persist-to', persist, '--var', 'ADMIN_KEY:pf-test', '--var', 'TEST_HOOKS:1'],
+const sfx = Date.now().toString(36).slice(-5); // before the server: Ana is APP_OWNER
+const wr = spawn(process.platform === 'win32' ? 'npx.cmd' : 'npx', ['wrangler', 'dev', '--port', String(PORT), '--compatibility-date', '2026-06-24', '--persist-to', persist, '--var', 'ADMIN_KEY:pf-test', '--var', 'TEST_HOOKS:1', '--var', `APP_OWNER:zzpf_ana${sfx}`, '--var', 'PIX_KEY:123e4567-e89b-12d3-a456-426614174000', '--var', 'PIX_NAME:Everson Teste', '--var', 'PIX_CITY:Recife'],
   { cwd: path.join(root, 'web'), stdio: ['ignore', 'pipe', 'pipe'], shell: process.platform === 'win32', env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
 let wrLog = '';
 wr.stdout.on('data', (b) => { wrLog += b; });
@@ -43,7 +44,6 @@ try {
   if (!up) done(1);
   globalThis.window = globalThis;
   const { Net } = await import(pathToFileURL(path.join(root, 'app', 'renderer', 'net.js')).href);
-  const sfx = Date.now().toString(36).slice(-5);
 
   // ----- Beto (Node) -----
   const B = new Net(BASE); nets.push(B);
@@ -143,6 +143,18 @@ try {
   // My own detection: "Jogo de Teste" = node.exe (this test runs on node). First scan 3 s after start.
   ok(await until(() => B.events.some((d) => d.userId !== beto.id && d.game?.name === 'Jogo de Teste'), 30000, 500), 'detecção da Ana chega no Beto (jogo adicionado à mão)');
 
+  // Apoiar o Bando (plan apoio.md): Ana is the app's owner: marks Beto from the right-click menu.
+  await run(`document.querySelector('#members [data-m="${beto.id}"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 900, clientY: 200 })); return 1`);
+  await wait(300);
+  const itens = await run(`return [...document.querySelectorAll('.menu button')].map((b) => b.textContent.trim())`);
+  ok(itens.some((t) => /Marcar como apoiador/.test(t)), 'dono vê "Marcar como apoiador" no clique direito', JSON.stringify(itens));
+  await run(`[...document.querySelectorAll('.menu button')].find((b) => /Marcar como apoiador/.test(b.textContent)).click(); return 1`);
+  ok(await until(() => run(`return /★/.test(document.querySelector('#members [data-m="${beto.id}"]')?.textContent || '')`)), 'selo ★ aparece na Galera');
+  await run(`document.querySelector('#members [data-m="${beto.id}"]').click(); return 1`);
+  await wait(400);
+  ok(await run(`return /Apoiador do Bando até/.test(document.querySelector('.profile-card')?.innerText || '')`), 'card mostra "Apoiador do Bando até"');
+  await run(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); return 1`);
+
   // Minha conta: preview.
   await run(`document.querySelector('[data-settings]').click(); return 1`);
   await wait(800);
@@ -152,6 +164,11 @@ try {
   ok(await until(() => run(`return /bio digitada agora/.test(document.querySelector('[data-preview]')?.innerText || '')`)), 'prévia acompanha o que se digita');
   ok(await run(`return /Jogo de Teste/.test(document.querySelector('.custom-games')?.innerText || '')`), 'jogo adicionado à mão listado');
   await snap('perfil-minha-conta');
+  await run(`document.querySelector('[data-tab="apoio"]').click(); return 1`);
+  await wait(500);
+  const ap = await run(`const b = document.querySelector('#settings-body'); return { svg: !!b.querySelector('.apoio-qr svg'), copy: !!b.querySelector('[data-copy]'), txt: b.innerText }`);
+  ok(ap.svg && ap.copy && /Recebedor: Everson/.test(ap.txt), 'aba Apoiar mostra o QR, o botão de copiar e o recebedor');
+  await snap('apoio-aba');
 
   ok(!errors.length, 'sem erro na página', errors.slice(0, 3).join(' | '));
 } catch (e) { ok(false, 'exceção', e?.stack || String(e)); }

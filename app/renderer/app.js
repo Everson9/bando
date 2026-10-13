@@ -7,6 +7,8 @@ import * as Damas from './games/damas.js';
 import { COURSES as GOLF_COURSES, holePoints } from './games/golf-course.js';
 import { sfx } from './games/sfx.js';
 import { criarAvisoRecebe } from './recebe-mal.js';
+import { pixCode } from './pix.js';
+import qrcode from './vendor/qrcode.js';
 
 const DEFAULT_SERVER = 'https://bando.ej061222.workers.dev';
 const QUICK_REACTIONS = ['👍', '❤️', '😂', '🔥', '😮', '😢'];
@@ -396,6 +398,10 @@ const user = (id) => {
   const nick = viewGuild()?.nicks?.[id];
   return nick ? { ...u, name: nick, profileName: u.name } : u;
 };
+// Supporter badge (plan apoio.md): shown while apoioAte is in the future; nothing expires server-side.
+const apoiador = (u) => !!u?.apoioAte && u.apoioAte > Date.now();
+const apoioData = (u) => new Date(u.apoioAte).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
+const apoioBadge = (u) => (apoiador(u) ? `<span class="apoio-badge" title="Apoiador do Bando até ${apoioData(u)}">★</span>` : '');
 // Animated GIF photos only move in the card and on hover (plan perfil.md): in lists they show their
 // first frame, made once per file. Until it's ready the initials show.
 const gifStills = new Map();
@@ -447,6 +453,7 @@ function statusMenu(x, y) {
     { label: 'Ver meu perfil', icon: 'users', run: () => openProfile(S.me.id) },
     ...(viewGuild() ? [{ label: 'Meu apelido neste bando', icon: 'edit', run: () => openNick(viewGuild(), S.me.id) }] : []),
     { label: 'Editar perfil', icon: 'gear', run: () => openSettings('conta') },
+    { label: 'Apoiar o Bando', icon: 'flag', run: () => openSettings('apoio') },
   ]);
 }
 // Roles: owner 3 > admin 2 > mod 1 > member 0 (same rule as the server).
@@ -568,6 +575,7 @@ function applyBootstrap(res) {
   S.users = new Map(res.users.map((u) => [u.id, u]));
   S.online = new Set(res.online);
   S.activity = new Map(Object.entries(res.activity || {}));
+  S.pix = res.pix || null; S.appOwner = !!res.appOwner; // "Apoiar o Bando" (plan apoio.md)
   S.guilds = new Map(res.guilds.map((g) => [g.id, g]));
   S.dms = new Map(res.dms.map((d) => [d.id, d]));
   S.voice = Object.fromEntries(Object.entries(res.voice || {}).map(([k, v]) => [k, dedupeVoice(v)]));
@@ -1977,7 +1985,7 @@ function messageHTML(m, prev) {
     ${ref}
     ${first ? avatar(u) : `<span class="gutter">${fmtTime(m.ts)}</span>`}
     <div>
-      ${first ? `<div class="meta"><b style="color:${esc(u.color)}" data-user="${u.id}">${esc(u.name)}</b><time>${fmtDate(m.ts)}</time></div>` : ''}
+      ${first ? `<div class="meta"><b style="color:${apoiador(u) ? 'var(--warning)' : esc(u.color)}" data-user="${u.id}">${esc(u.name)}</b>${apoioBadge(u)}<time>${fmtDate(m.ts)}</time></div>` : ''}
       ${m.content ? `<div class="body ${isJumbo(m.content, g) ? 'jumbo' : ''}">${fmt(m.content, g)}${m.edited ? '<span class="edited">(editada)</span>' : ''}</div>` : ''}
       ${m.sticker ? `<img class="sticker" src="${esc(S.server + m.sticker.url)}" alt="${esc(m.sticker.name)}" title="${esc(m.sticker.name)}">` : ''}
       ${m.locked ? `<div class="body sealed-note" data-unlock>${icon('lock')}Mensagem protegida. Clique pra digitar sua senha e ler.</div>` : ''}
@@ -4404,7 +4412,8 @@ function profileHTML(u, { preview = false } = {}) {
       <div class="pc-av">${avatar(u, { dot: !preview, anim: true })}</div>
       ${me && !preview ? `<button class="btn small-btn pc-edit" data-edit>${icon('edit')}Editar perfil</button>` : ''}
       <div class="pc-card">
-        <h2 class="pc-name">${esc(u.name)}${role ? `<span class="role-badge ${role.cls}" title="${role.name}">${icon(role.icon)}</span>` : ''}</h2>
+        <h2 class="pc-name">${esc(u.name)}${role ? `<span class="role-badge ${role.cls}" title="${role.name}">${icon(role.icon)}</span>` : ''}${apoioBadge(u)}</h2>
+        ${apoiador(u) ? `<div class="pc-apoio">★ Apoiador do Bando até ${apoioData(u)}</div>` : ''}
         <div class="pc-handle">@${esc(u.username || '')}${u.profileName ? ` · <span title="Nome do perfil">${esc(u.profileName)}</span>` : ''}</div>
         ${u.status ? `<div class="pc-status">${esc(u.status)}</div>` : ''}
         ${u.bio ? `<div class="pc-sec"><span class="label">Sobre mim</span><p class="pc-bio">${esc(u.bio)}</p></div>` : ''}
@@ -4570,7 +4579,7 @@ function renderMembers() {
   const on = members.filter((u) => S.online.has(u.id));
   const off = members.filter((u) => !S.online.has(u.id));
   const row = (u) => `<button class="member ${S.online.has(u.id) ? '' : 'off'}" data-m="${u.id}">${avatar(u, { dot: true })}
-    <span class="who"><b>${esc(u.name)}${ROLE[rank(g, u.id)] ? `<span class="role-badge ${ROLE[rank(g, u.id)].cls}" title="${ROLE[rank(g, u.id)].name}">${icon(ROLE[rank(g, u.id)].icon)}</span>` : ''}</b>${whereIs(g, u.id, activityHTML(u.id)) || (u.id === S.me.id && meInvisible() ? '<small class="inv-tag">Invisível</small>' : activityLine(u.id) || (u.status ? `<small>${esc(u.status)}</small>` : g.voiceBans?.[u.id] ? '<small>banido das calls</small>' : ''))}</span></button>`;
+    <span class="who"><b>${esc(u.name)}${ROLE[rank(g, u.id)] ? `<span class="role-badge ${ROLE[rank(g, u.id)].cls}" title="${ROLE[rank(g, u.id)].name}">${icon(ROLE[rank(g, u.id)].icon)}</span>` : ''}${apoioBadge(u)}</b>${whereIs(g, u.id, activityHTML(u.id)) || (u.id === S.me.id && meInvisible() ? '<small class="inv-tag">Invisível</small>' : activityLine(u.id) || (u.status ? `<small>${esc(u.status)}</small>` : g.voiceBans?.[u.id] ? '<small>banido das calls</small>' : ''))}</span></button>`;
   el.innerHTML = `<span class="label">Galera on · ${on.length}</span>${on.map(row).join('')}${off.length ? `<span class="label">Fora · ${off.length}</span>${off.map(row).join('')}` : ''}`;
   $$('[data-m]', el).forEach((b) => {
     b.onclick = () => openProfile(b.dataset.m, b);
@@ -4578,6 +4587,16 @@ function renderMembers() {
   });
 }
 
+async function marcarApoio(userId) {
+  const r = await net.request('apoio:marcar', { userId });
+  if (!r?.ok) return toast(r?.error === 'evento desconhecido' ? 'O servidor ainda não tem o apoio' : r?.error || 'Não deu', true);
+  toast(`${S.users.get(userId)?.name || 'Pessoa'} é apoiador até ${new Date(r.apoioAte).toLocaleDateString('pt-BR')}`);
+}
+async function tirarApoio(userId) {
+  if (!(await confirmDialog('Tirar o selo de apoiador?', 'O selo e o nome dourado somem agora.', 'Tirar'))) return;
+  const r = await net.request('apoio:tirar', { userId });
+  toast(r?.ok ? 'Selo tirado' : r?.error || 'Não deu', !r?.ok);
+}
 function memberMenu(userId, x, y) {
   if (!userId) return;
   if (userId === S.me.id) return statusMenu(x, y);
@@ -4590,6 +4609,11 @@ function memberMenu(userId, x, y) {
     { label: 'Ligar', icon: 'phone', run: () => openDM(userId, true) },
   ];
   if (g && g.members.includes(userId) && canAct(g, userId, 2)) items.push({ label: 'Mudar apelido', icon: 'edit', run: () => openNick(g, userId) });
+  // Only the app's owner, after seeing the Pix in the bank (plan apoio.md).
+  if (S.appOwner) {
+    items.push('-', { label: 'Marcar como apoiador (+30 dias)', icon: 'check', run: () => marcarApoio(userId) });
+    if (apoiador(S.users.get(userId))) items.push({ label: 'Tirar apoiador', icon: 'x', run: () => tirarApoio(userId) });
+  }
   if (inMyCall) {
     const vol = Math.round((engine.settings.volumes[userId] ?? 1) * 100);
     items.push('-', { label: `Voz de ${u.name}`, value: vol, max: 200, range: (v) => { engine.setUserVolume(userId, v / 100); saveVoiceSettings(); } });
@@ -4961,6 +4985,7 @@ function openSettings(tab = 'conta') {
         <button data-tab="notif">Notificações</button>
         <button data-tab="sobreposicao">Sobreposição</button>
         <button data-tab="desempenho">Versão e desempenho</button>
+        <button data-tab="apoio">Apoiar o Bando</button>
         <button class="danger" data-logout>Sair da conta</button>
       </nav>
       <section id="settings-body"></section>
@@ -4969,7 +4994,7 @@ function openSettings(tab = 'conta') {
   const show = (t) => {
     stopTab?.(); stopTab = null;
     $$('[data-tab]', m.el).forEach((b) => b.classList.toggle('on', b.dataset.tab === t));
-    stopTab = ({ conta: tabAccount, voz: tabVoice, atalhos: tabKeys, notif: tabNotif, sobreposicao: tabOverlay, desempenho: tabPerf })[t](body);
+    stopTab = ({ conta: tabAccount, voz: tabVoice, atalhos: tabKeys, notif: tabNotif, sobreposicao: tabOverlay, desempenho: tabPerf, apoio: tabApoio })[t](body);
   };
   $$('[data-tab]', m.el).forEach((b) => (b.onclick = () => show(b.dataset.tab)));
   $('[data-logout]', m.el).onclick = async () => {
@@ -5194,6 +5219,35 @@ async function openAddGame(done) {
     $('[data-gname]', box).onkeydown = (e) => { if (e.key === 'Enter') ok(); };
     $('[data-gname]', box).focus();
   }));
+}
+
+// "Apoiar o Bando" (plan apoio.md): the owner's static Pix QR code, copy-and-paste code, what you get.
+function tabApoio(body) {
+  let code = null;
+  try { code = S.pix ? pixCode(S.pix) : null; } catch { code = null; }
+  let qrSvg = '';
+  if (code) { const qr = qrcode(0, 'M'); qr.addData(code); qr.make(); qrSvg = qr.createSvgTag({ cellSize: 5, margin: 3, scalable: true }); }
+  const meu = S.users.get(S.me.id) || S.me;
+  body.innerHTML = `
+    <h2>Apoiar o Bando</h2>
+    <p class="apoio-txt">O Bando é grátis e continua grátis. O servidor tem custo, e quem quiser ajudar pode mandar um Pix de qualquer valor. É voluntário: ninguém perde nada por não apoiar.</p>
+    ${code ? `<div class="apoio-box">
+      <div class="apoio-qr" aria-label="QR code Pix">${qrSvg}</div>
+      <div class="apoio-side">
+        <b>Escaneia no app do banco</b>
+        <small class="muted">Ou copia o código e cola em "Pix copia e cola". Você escolhe o valor.</small>
+        <button class="btn primary" data-copy>${icon('copy')}Copiar código Pix</button>
+        <small class="muted">Recebedor: ${esc(S.pix.name || '')}</small>
+      </div>
+    </div>` : '<p class="muted">O apoio ainda não foi ligado.</p>'}
+    <div class="apoio-ganha">
+      <span class="label">Como agradecimento</span>
+      <p><span class="apoio-badge">★</span> Selo de apoiador ao lado do seu nome e o nome em dourado no chat, por 30 dias a cada apoio. Ele aparece depois que o dono do Bando vê o Pix (pode levar um pouco).</p>
+      <small class="muted">Mudou de ideia? Em até 7 dias o valor volta e o selo sai: é só falar com o dono.</small>
+      ${apoiador(meu) ? `<p class="pc-apoio">★ Você é apoiador até ${apoioData(meu)}. Valeu!</p>` : ''}
+    </div>`;
+  const c = $('[data-copy]', body);
+  if (c) c.onclick = async () => { await copyText(code); toast('Código Pix copiado'); };
 }
 
 function tabVoice(body) {
