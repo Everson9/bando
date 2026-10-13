@@ -246,6 +246,7 @@ export class LutaView {
     this.inicio = L.inicio;
     this.sons.tocarMusica(Math.random() < 0.5 ? 'luta-1' : 'luta-2');
     const atrasado = this.o.now() > L.inicio + 200;
+    this.entrouAtrasado = atrasado ? Math.round(this.o.now() - L.inicio) : 0; this.andouEm = null;
     const evento = (ev) => this.tela?.eventos(ev, this.sons.evento);
     if (eu >= 0) {
       const sess = new SessaoRollback({ ctx, estado: inicial, eu, atraso: this.atrasoPorPing(),
@@ -313,6 +314,7 @@ export class LutaView {
     if (this.treino) return this.avancarTreino();
     if (!this.vivo || !this.sess || this.o.now() < this.inicio) return;
     const agora = performance.now();
+    this.vigiarTrava(agora);
     this.acc = (this.acc ?? 0) + Math.min(250, agora - (this.ultimo ?? agora));
     this.ultimo = agora;
     while (this.acc >= PASSO) {
@@ -320,7 +322,7 @@ export class LutaView {
       // preview/test bot (localStorage bando.lutaBot): the CPU plays this seat instead of the keyboard
       if (this.bot && !this.cpuBot) this.cpuBot = new CPU(this.sess.eu, 'medio', this.sess.ctx, 13);
       const inp = this.bot ? this.cpuBot.entrada(this.sess.s) : this.pausa || this.configAberta ? 0 : this.entrada.teclado(this.mapa) | this.entrada.controle(0, this.mapaPadAtual);
-      this.sess.tick(inp);
+      if (this.sess.tick(inp)) this.andouEm = agora;
       this.hub();
       const s = this.sess.s;
       if (s[G.PHASE] === PH.END && this.fimQuadro == null) this.fimQuadro = this.sess.atual;
@@ -336,6 +338,24 @@ export class LutaView {
       const st = this.sess.stats;
       this.pedir({ tipo: 'fim', quadro: this.fimQuadro, rhFinal: rf, metricas: { ...st, maxMs: Math.round(st.maxMs * 100) / 100, dessinc: this.sess.dessincronias, atraso: this.sess.atraso, rtt: this.rtt ?? null, ice: this.canal?.ice ?? null, pacote: this.canal?.maiorPacote ?? null, epoch: this.canal?.epoch ?? null } });
     }
+  }
+
+  // A fighter stuck for 2 s in the middle of a fight (13/10: "congelava no começo da luta" with one friend,
+  // no logs to tell why): one call report per fight with the session and the channel as they were.
+  vigiarTrava(agora) {
+    const sess = this.sess;
+    if (this.tb?.luta?.etapa !== 'luta' || this.pausa) { this.andouEm = agora; return; }
+    this.andouEm ??= agora;
+    if (agora - this.andouEm < 2000 || this.travaAvisada === this.matchId) return;
+    this.travaAvisada = this.matchId;
+    const pc = this.canal?.pc, dc = this.canal?.dc, st = sess.stats || {};
+    const relogio = Math.floor(((this.o.now() - this.inicio) * 60) / 1000);
+    this.o.relatar?.({
+      eu: sess.eu, atual: sess.atual, relogio, ultimoRemoto: sess.ultimoRemoto, ultimoLocal: sess.ultimoLocal, ackDeles: sess.ackDeles,
+      eco: !!sess.esperandoEco, atraso: sess.atraso, rtt: this.rtt ?? null, esperas: st.esperas, pulos: st.pulos, rollbacks: st.rollbacks, maxMs: Math.round((st.maxMs || 0) * 10) / 10,
+      canal: { aberto: !!this.canal?.aberto, epoch: this.canal?.epoch ?? null, ice: this.canal?.ice ?? null, pc: pc?.connectionState ?? null, iceSt: pc?.iceConnectionState ?? null, dc: dc?.readyState ?? null, buf: dc?.bufferedAmount ?? null },
+      atrasadoNoInicio: this.entrouAtrasado ?? null, msParado: Math.round(agora - this.andouEm),
+    });
   }
 
   loop() {

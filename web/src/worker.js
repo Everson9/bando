@@ -40,7 +40,7 @@ const MIN_PASSWORD = 8;
 const REPORT_TTL = 30 * 86400000;
 const REPORT_MAX = 16 * 1024;
 const REPORT_DAY = 20;
-const REPORT_TRIGGERS = ['manual', 'unheard', 'live-freeze', 'sfu-fallback', 'link-fail', 'mic-dead', 'voice-bad', 'asked'];
+const REPORT_TRIGGERS = ['manual', 'unheard', 'live-freeze', 'sfu-fallback', 'link-fail', 'mic-dead', 'voice-bad', 'asked', 'luta-trava'];
 // IP addresses never belong in a report: stripIps (privacy.js) is the server's own pass.
 const MIME = {
   png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',

@@ -2927,6 +2927,7 @@ async function sendCallReport(trigger, info = {}) {
     const why = {};
     for (const [k, v] of Object.entries(info || {})) if (['uid', 'via', 'state', 'reason', 'rebuild'].includes(k) && v != null) why[k] = typeof v === 'string' ? v.slice(0, 60) : v;
     data.why = why;
+    if (info?.luta && typeof info.luta === 'object') data.luta = info.luta;
     const r = await net.request('call:report', { trigger, data: trimReport(data) });
     if (r?.ok) { b.n++; LS.set('reports', b); }
     return r || { ok: false };
@@ -3888,6 +3889,7 @@ function renderLutaTile(body, tb) {
         nameOf: (u) => user(u).name, volume: gameVolume,
         base: LS.get('lutaAssets', null) || `${S.server}/luta`,
         ice: () => engine.iceServersAtuais(),
+        relatar: (luta) => sendCallReport('luta-trava', { reason: 'luta parada 2 s', luta }),
         onFocar: () => { game.minimizado = false; S.focusKey = 'game'; mark('stage'); },
         onMinimizar: () => gameAction('ghide'),
         onSair: () => gameAction('gleave'),
