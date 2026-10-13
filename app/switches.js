@@ -16,12 +16,18 @@ function apply(app) {
   // and let screen share try the hardware encoder instead of Chromium's forced software path.
   app.commandLine.appendSwitch('enable-features', [
     'WebRtcHideLocalIpsWithMdns', 'PlatformH264CbpEncoding', 'MediaFoundationVideoEncodeAccelerator',
+    // The mic chain (RNNoise worklet) runs on the AudioWorklet thread: real-time priority keeps it on
+    // the fast cores of hybrid CPUs while a game holds the foreground (13/10: WDOBLIZ, i5-12450H laptop,
+    // his voice left the PC at 0.65 s per second mid-game with the processor at 17%).
+    'AudioWorkletThreadRealtimePriority',
   ].join(','));
   // RestrictOwnAudioAddChromiumBack: the live's no-echo PC sound (restrictOwnAudio, app/capture.js)
   // removes every Bando process from the capture at the OS level, and this feature then mixes back
   // the sound of every Bando window/frame except the capturing document. Off, so nothing Bando plays
   // (call voices, radio iframe, other windows) goes back into the live (test/live-audio-echo.js).
-  app.commandLine.appendSwitch('disable-features', 'HardwareMediaKeyHandling,MediaSessionService,SpareRendererForSitePerProcess,WebRtcScreenshareSwEncoding,CalculateNativeWinOcclusion,RestrictOwnAudioAddChromiumBack');
+  app.commandLine.appendSwitch('disable-features', 'HardwareMediaKeyHandling,MediaSessionService,SpareRendererForSitePerProcess,WebRtcScreenshareSwEncoding,CalculateNativeWinOcclusion,RestrictOwnAudioAddChromiumBack,UseEcoQoSForBackgroundProcess');
+  // UseEcoQoSForBackgroundProcess off: no Bando process goes to Windows 11's efficiency mode (EcoQoS =
+  // slow cores, low clock) for being in the background behind a game; the voice is made there.
   // A game covering the window must not throttle capture/encode of the live.
   app.commandLine.appendSwitch('disable-renderer-backgrounding');
   app.commandLine.appendSwitch('disable-background-timer-throttling');

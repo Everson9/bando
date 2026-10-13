@@ -2921,6 +2921,8 @@ async function sendCallReport(trigger, info = {}) {
     data.os = window.bando.platform;
     // The PC's load at report time (whole processor, the game included, and the app's own share).
     try { const m = await window.bando.metrics(); data.pc = { cpu: m.sysCpu, app: m.cpu, cores: m.cores, model: m.cpuModel, memFreeMB: m.memFreeMB, memMB: m.memMB }; } catch {}
+    // Was Bando in front or behind a game (Windows may slow down a window in the background).
+    data.front = { focus: document.hasFocus(), hidden: document.hidden };
     // "Assistir junto": sync health only (no title, no link).
     if (watch.stats.iframes) data.watch = { ...watch.stats, on: !!watch.state?.current, left: !!watch.leftKey, live: !!watch.state?.current?.live };
     data.voiceLog = voiceLogReport();
