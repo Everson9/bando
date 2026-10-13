@@ -1,6 +1,6 @@
 # STATE
 
-## 13/10 ~01h: 0.2.49 PUBLICADA (Windows; Mac pelo Codemagic: Bitrise sem créditos) — dono dormindo, /loop
+## 13/10 ~02h30: 0.2.49 PUBLICADA (Windows e Mac; Mac pelo Codemagic: Bitrise sem créditos) — dono dormindo, /loop
 - **Bug real achado pela vigia:** 1ª queda "pull live" (23h50, WDOVLADMIR): com a voz direta, a ligação de envio ao SFU muitas vezes só tem a live; quando a live desce (15 s sem ninguém), a m-line do BUNDLE fica `inactive` e o Chromium recusa a próxima oferta nesse pc (`RTP extension ID reassignment not supported`). Re-assistir (ou o mic da reserva) falhava 2x = call INTEIRA pro P2P. Reproduzido no `test/voz-direta.js` (parte nova 1b: live, assiste, para, assiste de novo).
 - **Correções (8bb380b, 1 achado do Codex corrigido: limpar sfuFailErr na call nova; tag v0.2.49 = a1916de):** `sfu.js #ensure` abre sessão nova quando todas as transceivers estão inativas; quem faz a live só anuncia depois do pc conectar (até 5 s); live que não carrega tenta de novo 2/5/15/45 s antes de virar falha do SFU; worklet RNNoise com `port.start()` (destroy nunca chegava: cada troca de mic vazava um wasm rodando) e `fail` no wasm que não carrega (cai pro filtro do navegador); relatório traz `sfuFailErr`, `vozFlags` por amigo (d/s/c/r) e `gate` no mic-dead.
 - **Testes verdes:** voz-direta (real, inteiro), sfu-3mais (real), voz-red, e2e 36/36 contra produção, unitários (sfu-mode, clock, vad-gate, recebe-mal, freio). wrangler dev local não sobe (binário velho pra compat date 2026-09-01): e2e foi contra produção.
