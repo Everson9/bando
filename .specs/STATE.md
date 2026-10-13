@@ -1,6 +1,12 @@
 # STATE
 
-## 13/10 noite: 0.2.51 PRONTA (tag v0.2.51 = 2901aa3), publicando quando a call esvaziar (dono ausente)
+## 13/10 ~18h56: 0.2.52 PUBLICADA (Windows e Mac pelo Codemagic; tag v0.2.52 = 1858285; servidor 18f1eff9)
+- A tag v0.2.51 (2901aa3) nunca foi publicada: a 0.2.52 leva tudo dela mais o que vem aqui embaixo. Codex aprovou v0.2.50..v0.2.51 (o alerta de loop do `game:rank` foi desmentido por teste) e v0.2.51..HEAD.
+- **Novos na 0.2.52:** mudo por ausência (sem teclado/mouse 5 min + sem fala 5 min, `powerMonitor.getSystemIdleTime` via `app:idle`; nunca desmuta sozinho); Sensibilidade religada uma vez quando o mic vaza > 10% de 3 min com ela desligada (`gateAutoDone`); Galera com o jogo/música numa linha própria embaixo da sala; grade do soundboard `minmax(0,1fr)` + nomes em 2 linhas. Tudo coberto em `test/relatorio-pc.mjs` (call real, SHOTS=).
+- Deploy com 4 em call, com o ok do dono: ninguém caiu.
+- Vento na call de 13/10: WDOBLIZ (mic vazando 10-18%, Sensibilidade desligada, longe do PC). WDOVLADMIR também vaza muito (15-38%).
+
+## (antes) 0.2.51 montada (tag v0.2.51 = 2901aa3)
 - **Sinuca:** um arrasto faz uma coisa só (os primeiros 10 px decidem: pro lado = mira, nunca taca; pra baixo = puxa); Esc/botão direito cancelam o puxão. `test/sim-jogos.js` 45 PASS.
 - **Perfil:** joguinhos do bando no card (vitórias/partidas/%/posição, `game:rank` em cache de 60 s; op de teste `rank:set` com TEST_HOOKS). Codex desconfiou de loop de `game:rank`: provado que não (0 pedidos em 5 s com o card redesenhando, teste no `perfil-tela.mjs`).
 - **Luta, plateia:** atraso adaptativo (`rollback.js Espectador`: cresce até onde a plateia caiu + 0,4 s, máx 5 s, devolve 1 tick a cada 5 s). `test/luta-plateia.js`: congelamentos 22 -> 1, quadros a 2x 577 -> 10. Zero requisição a mais.
