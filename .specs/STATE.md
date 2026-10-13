@@ -1,5 +1,11 @@
 # STATE
 
+## 12/10 ~22h: VOZ DIRETA LIGADA no servidor (deploy 1c371c19)
+- Cota do DO voltou às 21h42 (reset é 00:00 UTC, mas levou ~40 min pra valer).
+- Testes reais verdes: `test/voz-direta.js` 14/14 e `test/sfu-3mais.js` inteiro. O único FAIL da 1ª rodada era o teste: as stats do Chromium dão o Opus de dentro do RED; agora ele lê o codec da resposta SDP (de55c76). RED confirmado nas 6 ligações.
+- Deploy com o ok do dono, com 2 pessoas em call (bando, 2 = p2p, seguiram em call): só as 2 `--var` de sempre (`SFU_TESTERS:zzsfu_*`, `SFU_ENABLED:1`), sem `VOZ_DIRETA:0`. Vale na próxima entrada em call de 3-8.
+- **Próximo:** ouvir a turma numa call de 3+ (relatórios `voice-bad`, aviso de quem recebe mal); se der ruim, deploy com `--var VOZ_DIRETA:0` desliga sem versão nova.
+
 ## 12/10 ~19h50: 0.2.48 PUBLICADA com a voz direta DESLIGADA no servidor
 - Dono: "pode lançar". Saiu a 0.2.48 (tag v0.2.48 = cc589e0, Windows e depois Mac, `latest.json` conferido) com o servidor b0bc514e em `VOZ_DIRETA=0`: a turma fica com a voz como antes + o aviso de quem recebe mal.
 - **Próximo (às 21h, quando a cota voltar):** `node scripts/admin.js calls`; `env -u ELECTRON_RUN_AS_NODE npx electron test/voz-direta.js` (pra testar a voz direta, o teste precisa do servidor com a chave ligada: deploy sem `VOZ_DIRETA:0`, ou o teste força `vozDiretaOk`); se verde, deploy com as 2 `--var` de sempre (sem `VOZ_DIRETA:0`) = voz direta ligada pra todos na próxima entrada na call. Também `test/sfu-3mais.js`.
