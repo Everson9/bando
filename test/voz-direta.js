@@ -5,11 +5,14 @@
 //      combined links retire, nobody's mic goes up to the SFU, only the direct voice plays.
 //   2. Ana's link to Beto dies: that pair's voice comes from the SFU (reserve), Caio's stays direct; after
 //      the retry time the pair goes back to direct.
+//   1b. A live inside the call with direct voice on (no mic on the SFU: the live's push opens the pc
+//      from scratch): Beto watches it through the SFU, stops, watches again after it came down, and
+//      the call never leaves the SFU (13/10: one live failing to load dropped everyone to P2P).
 //   3. Caio leaves: back to the plain P2P link. 4. Direct voice off (settings): the voice goes through
 //      the SFU as before.
 // Run (alone): env -u ELECTRON_RUN_AS_NODE npx electron test/voz-direta.js       HARD=seconds (default 300)
-const { app, BrowserWindow, session, ipcMain } = require('electron');
-const { quiet, quietShow } = require('./_quiet');
+const { app, BrowserWindow, session, desktopCapturer, ipcMain } = require('electron');
+const { quiet, quietShow, pickScreen, screensFirst } = require('./_quiet');
 const path = require('path');
 app.commandLine.appendSwitch('use-fake-device-for-media-stream');
 app.commandLine.appendSwitch('use-fake-ui-for-media-stream');
@@ -18,6 +21,9 @@ app.commandLine.appendSwitch('mute-audio');
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-background-timer-throttling');
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+ipcMain.handle('screen:sources', async () => screensFirst(await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 160, height: 90 } })).map((s) => ({ id: s.id, name: s.name, kind: 'screen', thumb: s.thumbnail.toDataURL(), icon: null })));
+let pending = null;
+ipcMain.handle('screen:select', (_, sel) => { pending = sel; });
 for (const ch of ['update:state', 'update:check']) ipcMain.handle(ch, () => ({ status: 'manual' }));
 ipcMain.handle('audio:excludable', () => false);
 ipcMain.handle('audio:native:supported', () => false);
@@ -38,6 +44,7 @@ let W = [];
 function mk(name, x) {
   const ses = session.fromPartition('vozd-' + name + Date.now());
   ses.setPermissionRequestHandler((_, __, cb) => cb(true));
+  ses.setDisplayMediaRequestHandler(async (_, cb) => { const s = await desktopCapturer.getSources({ types: ['screen'] }); cb({ video: s.find((x) => x.id === pending?.id) || pickScreen(s) }); });
   const w = quietShow(new BrowserWindow(quiet({ x, y: 20, width: 760, height: 560, show: true, backgroundColor: '#0E0F12',
     webPreferences: { session: ses, preload: path.join(__dirname, '..', 'app', 'preload.js'), contextIsolation: true, sandbox: true, backgroundThrottling: false, additionalArguments: ['--versao=' + require('../package.json').version] } })));
   w.webContents.on('console-message', (e) => { const level = { debug: 0, info: 1, warning: 2, error: 3 }[e.level] ?? 0, msg = e.message; if (level >= 2 && /voz|sfu|SFU|signal/.test(msg)) console.log(`  [${name}]`, msg.slice(0, 300)); });
@@ -176,6 +183,34 @@ app.whenReady().then(async () => {
     ok(await waitAll([0, 1, 2], 'const e = window.__bando.engine; return [...e.sfuPeers.values()].every((p) => e.meters.has(p.sid))', 3000), 'medidor de fala de cada amigo na voz direta');
     const sig = await Promise.all(W.map((w) => js(w, 'return window.__sig')));
     ok(sig.reduce((a, b) => a + b, 0) < 120, `sinalização da entrada no SFU: ${sig.reduce((a, b) => a + b, 0)} mensagens ao servidor (3 pessoas)`, JSON.stringify(sig));
+
+    // 1b. Live with direct voice on: watch, stop, watch again after it came down; the call stays SFU.
+    if (!process.env.SEM_LIVE) {
+      const LIVE = `const e = window.__bando.engine; return { mode: e.mode, failed: !!e.sfuFailed, scr: !!e.sfuMine?.scr, mic: !!e.sfuMine?.mic, live: !!e.screen };`;
+      const VIEW = `const e = window.__bando.engine; const v = [...document.querySelectorAll('.tile video')].find((x) => [...e.sfuStreams.values()].some((s) => s.stream === x.srcObject)); const q = v?.getVideoPlaybackQuality?.(); return { via: e.watchState.via, sfu: e.sfuStreams.size, frames: q?.totalVideoFrames || 0, mode: e.mode };`;
+      await js(W[0], `document.querySelector('[data-screen]').click(); return 1`);
+      await wait(1500);
+      await js(W[0], `document.querySelector('[data-go]').click(); return 1`);
+      await wait(4000);
+      const la = await js(W[0], LIVE);
+      ok(la.live && !la.scr && !la.mic && la.mode === 'sfu', 'live com voz direta: nada no servidor antes de alguém assistir (nem o mic)', JSON.stringify(la));
+      const watch = async (label) => {
+        await js(W[1], `document.querySelector('[data-act="watch"]').click(); return 1`);
+        const got = await waitAll([1], `const r = await (async () => { ${VIEW} })(); return r.via === 'sfu' && r.sfu === 1 && r.frames > 30`, 25000);
+        const bv = await js(W[1], VIEW);
+        ok(got, label, JSON.stringify(bv));
+      };
+      await watch('Beto assiste a live pelo servidor (push abriu do zero)');
+      await js(W[1], `document.querySelector('.tile [data-act="unwatch"]')?.click(); return 1`);
+      ok(await waitAll([0], 'return !window.__bando.engine.sfuMine?.scr', 30000), 'ninguém assistindo: a live desce do servidor');
+      await watch('Beto assiste de novo depois que a live desceu');
+      const all = Object.fromEntries(await Promise.all([0, 1, 2].map(async (i) => [NAMES[i], await js(W[i], STATE)])));
+      ok(Object.values(all).every((s) => s.mode === 'sfu') && !(await js(W[0], LIVE)).failed, 'a call nunca saiu do servidor por causa da live', JSON.stringify(all));
+      await hearAll([0, 1, 2], 'voz', 'com a live: as 6 direções seguem na voz direta');
+      await js(W[1], `document.querySelector('.tile [data-act="unwatch"]')?.click(); return 1`);
+      await js(W[0], 'window.__bando.engine.stopScreen(); return 1');
+      await wait(1500);
+    }
 
     // 2. Ana's link to Beto dies: that pair goes through the SFU, Caio stays direct.
     const ids = await Promise.all(W.map((w) => js(w, 'return window.__bando.S.me.id')));

@@ -2896,7 +2896,7 @@ engine.addEventListener('linkfail', () => {
 // The engine says it once per call: a report that can't go right now (another one going out, the
 // 2 min gap) is retried a few times instead of lost.
 engine.addEventListener('micdead', (e) => {
-  const d = e.detail || {}, info = { reason: `raw ${d.rawDb} dB, ${d.denoiser || '?'}, ctx ${d.ctx || '?'}` };
+  const d = e.detail || {}, info = { reason: `raw ${d.rawDb} dB, ${d.denoiser || '?'}, ctx ${d.ctx || '?'}, gate ${d.gate ?? '?'}${d.vad ? ' vad' : ''}` };
   const room = engine.roomId;
   const attempt = async (left) => {
     if (engine.roomId !== room) return;
@@ -3033,9 +3033,12 @@ setInterval(async () => {
   }
 }, 4000);
 
-// Inside an SFU call there is no direct link to fall back to: retry once, and if the sharer still
-// advertises the live after that, it counts as an SFU failure (the call goes back to P2P).
-function pullSfu(sharer, streamId, retried = false) {
+// Inside an SFU call there is no direct link to fall back to: retry with growing waits (only this
+// live: the camera works the same way), and only if the sharer still advertises it after all of them
+// does it count as an SFU failure (the whole call back to P2P). Two quick failures used to drop
+// everyone's call to P2P over one live (13/10).
+const SFU_LIVE_RETRY_S = [2, 5, 15, 45];
+function pullSfu(sharer, streamId, tries = 0) {
   const info = { session: sharer.rtc.s, video: sharer.rtc.scr, audio: sharer.rtc.scra };
   S.sfuPulling.add(streamId);
   engine.watchSfu(streamId, sharer.userId, info).then(() => {
@@ -3049,9 +3052,9 @@ function pullSfu(sharer, streamId, retried = false) {
       return S.watching.has(streamId) && S.watchVia.get(streamId) === 'sfu' && engine.mode === 'sfu' && now?.rtc?.scr ? now : null;
     };
     if (!again()) return S.sfuPulling.delete(streamId);
-    if (retried) { S.sfuPulling.delete(streamId); return engine.sfuLiveFailed(); }
-    toast('Live não chegou pelo servidor, tentando de novo', true);
-    setTimeout(() => { const s = again(); if (s && !engine.sfuStreams.has(streamId)) pullSfu(s, streamId, true); else S.sfuPulling.delete(streamId); }, 2000);
+    if (tries >= SFU_LIVE_RETRY_S.length) { S.sfuPulling.delete(streamId); return engine.sfuLiveFailed(e); }
+    if (!tries) toast('Live não chegou pelo servidor, tentando de novo', true);
+    setTimeout(() => { const s = again(); if (s && !engine.sfuStreams.has(streamId)) pullSfu(s, streamId, tries + 1); else S.sfuPulling.delete(streamId); }, SFU_LIVE_RETRY_S[tries] * 1000);
   });
 }
 

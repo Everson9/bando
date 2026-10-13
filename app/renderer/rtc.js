@@ -670,7 +670,22 @@ export class VoiceEngine extends EventTarget {
       const ctx = await this.#procContext();
       const src = ctx.createMediaStreamSource(raw);
       const nodes = [src];
-      if (s.noise === 'ai') nodes.push(new RnnoiseWorkletNode(ctx, { maxChannels: 1, wasmBinary: this.rnnoiseWasm }));
+      if (s.noise === 'ai') {
+        if (this.rnnoiseBroken) throw new Error('rnnoise failed earlier in this session');
+        const rn = new RnnoiseWorkletNode(ctx, { maxChannels: 1, wasmBinary: this.rnnoiseWasm });
+        // A worklet that dies after the chain is built passes silence: friends stop hearing me with
+        // the mic "on". Rebuild once with the browser's suppression (the catch below) for the session.
+        const broken = () => {
+          if (this.rnnoiseBroken) return;
+          this.rnnoiseBroken = true;
+          console.warn('rnnoise died, browser noise suppression from now on');
+          if (this.roomId) this.reloadMic().catch(() => {});
+        };
+        rn.onprocessorerror = broken;
+        rn.port.addEventListener('message', (e) => { if (e.data === 'fail') broken(); });
+        rn.port.start();
+        nodes.push(rn);
+      }
       if (s.gate) {
         // With RNNoise on: the gate opens on a voice (RNNoise's own detector) above the user's
         // sensitivity, with soft ramps. Keyboard clicks in the pauses: -24.0 -> -28.8 dB under the
@@ -1096,6 +1111,10 @@ export class VoiceEngine extends EventTarget {
       if (a) items.push({ track: a, name: `scr-${i}-a`, stream, tune: (s) => tuneAudioSender(s, 160_000) });
       const pub = this.#getPub(); // the close below must hit THIS client, never a newer one
       const r = await pub.push(items);
+      // With direct voice the mic may not be on the SFU, so this push can open the pc from scratch
+      // and returns before ICE/DTLS finish: announcing now made viewers pull too early and miss the
+      // 8 s frame deadline twice (first 'pull live' fallback, 13/10). Wait (up to 5 s) for it.
+      for (let t = 0; t < 25 && pub.pc && pub.pc.connectionState !== 'connected' && pub.pc.connectionState !== 'failed'; t++) await new Promise((res) => setTimeout(res, 200));
       if (this.screen !== stream || gen !== this.callGen || this.sfuPub !== pub || this.mode !== 'sfu') return pub.close(r.mids); // stopped meanwhile
       const m = (this.sfuMine ||= {});
       // A source switch while the push was in flight found no SFU sender to move: move it now.
@@ -2483,6 +2502,7 @@ export class VoiceEngine extends EventTarget {
     this.sfuBackoffUntil = Date.now() + ms;
     this.sfuFailed = true;
     this.sfuFailReason = reason;
+    this.sfuFailErr = String(err?.message || '').slice(0, 120) || undefined; // the report says why
     clearTimeout(this.sfuFailTimer);
     this.sfuFailTimer = setTimeout(() => { this.sfuFailed = false; if (this.roomId) { this.#pushState(); this.#decideMode(); } }, ms + 50);
     this.#leaveSfu({ fail: true, self: true });
@@ -2930,12 +2950,15 @@ export class VoiceEngine extends EventTarget {
     const room = this.roomId ? this.#roomNow() : [];
     return clean({
       v: 1, mode: this.mode, phase: this.sfuPhase, n: room.length, relay: !!this.relay, sfu: !!this.sfuAvailable, brake: this.sfuBrake,
-      sfuFail: this.sfuFailReason, muted: !!this.muted, mic: !!this.mic, cam: !!this.cam,
+      sfuFail: this.sfuFailReason, sfuFailErr: this.sfuFailErr, muted: !!this.muted, mic: !!this.mic, cam: !!this.cam,
       live: this.screen ? clean({ codec: this.screenCodec, auto: !!this.liveAuto, rung: this.liveAuto ? LIVE_LADDER[this.liveRung] : this.screenPreset?.key, viewers: this.screenAudience || 0 }) : undefined,
       watching: this.watchSet.size, denoiser: this.denoiserKind,
       // the voice's path per friend and the direct voice's reserves this session (plan voz-direta.md)
       vozVia: this.sfuPeers.size ? Object.fromEntries([...this.sfuPeers.values()].map((e) => [String(e.userId).slice(0, 40), e.active || 'p2p'])) : undefined,
       voz: this.vozes.size || this.vozStats.reservas || this.vozStats.restarts ? { ok: this.#vozLigada(), links: this.vozes.size, ...this.vozStats } : undefined,
+      // what each friend announces (d = direct voice, s = SFU session, c = capable, r = has me on
+      // reserve): a friend with no voice link and no 'd' is an old app or one that joined with the key off
+      vozFlags: this.mode === 'sfu' ? Object.fromEntries(room.filter((x) => x.socketId !== this.socket.id).map((x) => [String(x.userId).slice(0, 40), (x.rtc?.d ? 'd' : '') + (x.rtc?.sfu ? 's' : '') + (x.rtc?.cap ? 'c' : '') + (this.#reserva(x) ? 'r' : '')])) : undefined,
       heard: this.#heardLevels(),
       leak: this.#leakLevels(),
       voiceBuf: this.voiceBuf?.size ? Object.fromEntries([...this.voiceBuf].map(([k, v]) => [String(k).slice(0, 40), v])) : undefined,
@@ -3160,7 +3183,7 @@ export class VoiceEngine extends EventTarget {
     if (rms > 0.05) w.voiceMs += 90;
     if (w.voiceMs >= 4000) {
       this.micDeadSent = this.callGen;
-      this.#emit('micdead', { rawDb: Math.round(20 * Math.log10(rms)), denoiser: this.denoiserKind, ctx: this.procCtx?.state });
+      this.#emit('micdead', { rawDb: Math.round(20 * Math.log10(rms)), denoiser: this.denoiserKind, ctx: this.procCtx?.state, gate: this.settings.gate ? this.settings.gateDb : 'off', vad: !!this.vadGate });
     }
   }
 

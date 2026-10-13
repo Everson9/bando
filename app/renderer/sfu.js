@@ -65,7 +65,12 @@ export class SfuClient {
   async #ensure() {
     if (this.dead) throw new Error('SFU encerrado'); // an op queued before destroy() must not open a new session
     // A pc without a session (the 'new' call failed) is not ready: rebuild both, or SFU never recovers.
-    if (this.pc && this.sessionId && this.pc.connectionState !== 'closed' && this.pc.connectionState !== 'failed') return;
+    // A pc whose tracks were all closed keeps the BUNDLE-tag m-line as 'inactive' (see close()), and
+    // Chromium refuses the next offer on it ("RTP extension ID reassignment not supported"): with
+    // direct voice the live was often the only thing on it, so the next watch (or the mic for a
+    // reserve) failed and the whole call went P2P (13/10, test/voz-direta.js). Start a fresh session.
+    const empty = this.pc && !this.waiting.size && this.pc.getTransceivers().length && this.pc.getTransceivers().every((t) => t.stopped || t.direction === 'inactive' || t.direction === 'stopped');
+    if (this.pc && this.sessionId && !empty && this.pc.connectionState !== 'closed' && this.pc.connectionState !== 'failed') return;
     this.pc?.close();
     this.sessionId = null; // a new pc needs a new Cloudflare session
     this.opusByMid.clear(); // mids belong to the old pc
