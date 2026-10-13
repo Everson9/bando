@@ -27,6 +27,8 @@ const activity = require('./activity');
 ipcMain.handle('activity:scan', (_, opts) => activity.scan(opts || {}));
 ipcMain.handle('activity:windows', () => activity.windows());
 ipcMain.handle('activity:covers', () => activity.covers());
+// Seconds since the last keyboard/mouse input on this PC (the call's "away from the PC" mute).
+ipcMain.handle('app:idle', () => powerMonitor.getSystemIdleTime());
 // Where Chromium can't exclude Bando (Windows 10), our own process-loopback capture does: app/native-audio.js.
 const nativeAudio = require('./native-audio');
 nativeAudio.registerNativeAudioIpc(ipcMain);

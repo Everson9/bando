@@ -57,7 +57,7 @@ async function openApp(tag) {
     t('[name=name]', ${JSON.stringify(tag)}); t('[name=username]', ${JSON.stringify('zzrp_' + tag)}); t('[name=password]', 'senha-de-teste-123');
     document.querySelector('[name=terms]').checked = true; document.querySelector('#auth-form').requestSubmit(); return 1`);
   if (!(await until(() => run(`return !!window.__bando?.S?.me`), 15000))) throw new Error('conta de ' + tag);
-  return { run };
+  return { run, send };
 }
 
 try {
@@ -101,8 +101,38 @@ try {
   await wait(4000);
   const n = (await admin({ op: 'reports', trigger: 'asked' })).reports?.length;
   ok(n === 1, 'segundo pedido em menos de 3 min não repete', String(n));
+  // Screens: the soundboard with many long names scrolls down only; Galera shows room + game.
+  const snap = async (X, name) => { if (!process.env.SHOTS) return; fs.mkdirSync(process.env.SHOTS, { recursive: true }); const r = await X.send('Page.captureScreenshot', { format: 'png' }); fs.writeFileSync(path.join(process.env.SHOTS, name + '.png'), Buffer.from(r.result.data, 'base64')); };
+  await A.run(`const g = window.__bando.S.guilds.get(${JSON.stringify(g.id)}); g.media = { ...(g.media || {}), sound: ['Povo vai comer abóbora melancia', 'voto em ladrão não', 'BOSTA', 'local bars hate this one trick', 'TU GOSTA DE QUE MEU PARCEIRO', 'ai', 'risada do faustão bem longa mesmo', 'uepa', 'tchau'].map((n, i) => ({ id: 's' + i, name: n, url: '/f/x.ogg', emoji: '🔊' })) }; return 1`);
+  await A.run(`document.querySelector('[data-a="board"]').click(); return 1`);
+  await wait(500);
+  const grade = await A.run(`const el = document.querySelector('.board-grid'); return el && { sw: el.scrollWidth, cw: el.clientWidth, n: el.children.length }`);
+  ok(grade && grade.n === 9 && grade.sw <= grade.cw + 1, 'sons do bando: nomes longos não fazem rolar pro lado', JSON.stringify(grade));
+  await snap(A, 'soundboard');
+  await A.run(`document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); return 1`);
+  const bId = await B.run(`return window.__bando.S.me.id`);
+  await B.run(`return (await window.__bandoNet.request('activity:set', { game: { id: 's:730', name: 'Counter-Strike 2', since: Date.now() }, music: null })).ok`);
+  const linha = await until(() => A.run(`const w = document.querySelector('#members [data-m="${bId}"] .where'), a = document.querySelector('#members [data-m="${bId}"] .act-line'); return w && a && /na Resenha/.test(w.textContent) && /jogando Counter-Strike 2/.test(a.textContent) && a.scrollWidth <= a.clientWidth + 1`), 15000, 500);
+  ok(!!linha, 'Galera: sala e, embaixo, o jogo inteiro');
+  await snap(A, 'galera');
   // The app adds data.pc in sendCallReport: the manual "reportar problema" path.
   await wait(11000); // the server takes one report per account every 10 s
+  // Away from the PC: no input for the (shortened) time and no speech -> muted with a toast; back -> told,
+  // still muted (never unmutes by itself).
+  await A.run(`const a = window.__bandoAuto.AFK; a.idleS = 1; a.quietMs = 0; a.idle = () => 999; window.__bando.engine.setMuted(false); return 1`);
+  ok(await until(() => A.run(`return window.__bando.engine.muted === true`), 25000, 500), 'ausente do PC: muta sozinho');
+  ok(await A.run(`return [...document.querySelectorAll('.toast')].some((t) => /longe do PC/.test(t.textContent))`), 'avisa que mutou por ausência');
+  await A.run(`window.__bandoAuto.AFK.idle = () => 0; return 1`);
+  ok(await until(() => A.run(`return [...document.querySelectorAll('.toast')].some((t) => /Você voltou/.test(t.textContent))`), 25000, 500), 'ao voltar, avisa que está mutado');
+  ok(await A.run(`return window.__bando.engine.muted === true`), 'não desmuta sozinho');
+  await A.run(`const a = window.__bandoAuto.AFK; a.idle = null; a.idleS = 300; a.quietMs = 300000; window.__bando.engine.setMuted(false); return 1`);
+  // Mic leaking with the voice gate off: over 10% of the (shortened) window -> the gate back on, once.
+  await A.run(`const e = window.__bando.engine; e.settings.gate = false; e.settings.noise = 'ai'; localStorage.removeItem('bando.gateAutoDone'); window.__bandoAuto.GATE_AUTO.windowMs = 20000;
+    window.__vaza = setInterval(() => { const m = e.meters.get('me'); if (m) m.leakTicks = (m.leakTicks || 0) + 5; }, 1000); return 1`);
+  const ligou = await until(() => A.run(`return window.__bando.engine.settings.gate === true`), 70000, 1000);
+  await A.run(`clearInterval(window.__vaza); return 1`);
+  ok(ligou, 'mic vazando com a Sensibilidade desligada: religa sozinho');
+  ok(await A.run(`return [...document.querySelectorAll('.toast')].some((t) => /liguei a Sensibilidade/.test(t.textContent)) && localStorage.getItem('bando.gateAutoDone') === 'true'`), 'avisa e só faz uma vez');
   // My PC too busy to make my voice: the real reading is ~1.0; then the reading is faked at 0.6 and the
   // app must switch to the light filter (browser's own), say so, report it, and the voice keep flowing.
   // (the app reads it every 5 s too: a read right after the app's own comes back null, so read again)

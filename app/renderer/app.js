@@ -3094,6 +3094,45 @@ setInterval(async () => {
     attempt(4);
   }
 }, 5000);
+// Away from the PC (owner, 13/10: a friend left the PC with the mic on and everyone heard wind for an
+// hour): no keyboard/mouse for 5 min and no speech for 5 min -> muted, with a toast. Coming back only
+// says so (never unmutes by itself: nobody gets heard without knowing).
+const AFK = { idleS: 300, quietMs: 300_000, idle: null }; // idle: tests replace the reading
+const afk = { spokeAt: Date.now(), auto: false };
+setInterval(() => { if (!engine.roomId || engine.speaking.has('me')) afk.spokeAt = Date.now(); }, 1000);
+setInterval(async () => {
+  const readIdle = AFK.idle || window.bando.idle;
+  if (!engine.roomId || !readIdle) { afk.auto = false; return; }
+  const idle = await Promise.resolve(readIdle()).catch(() => 0);
+  if (afk.auto) {
+    if (idle < 10) { afk.auto = false; if (engine.muted) toast('Você voltou: tá mutado desde que saiu do PC. Clica no mic pra falar.', false, 7000); }
+    return;
+  }
+  if (engine.muted || S.serverMuted || !engine.mic || idle < AFK.idleS || Date.now() - afk.spokeAt < AFK.quietMs) return;
+  toggleMute();
+  afk.auto = true;
+  toast('Você ficou 5 min longe do PC: te mutei pra não passar barulho pra galera.', false, 9000);
+}, 15000);
+
+// Mic leaking background noise with the voice gate ("Sensibilidade do mic") off (owner, 13/10: wind
+// through WDOBLIZ's mic all call long): over 10% of 3 min leaking -> the gate goes back on, once ever
+// (turned off again by hand, it stays off), with a toast.
+const GATE_AUTO = { windowMs: 180_000, pct: 0.10 };
+const leakHist = [];
+setInterval(() => {
+  const m = engine.meters.get('me');
+  if (!engine.roomId || !m || engine.settings.gate || engine.settings.noise !== 'ai' || LS.get('gateAutoDone', false)) { leakHist.length = 0; return; }
+  leakHist.push({ t: Date.now(), ticks: m.ticks || 0, leak: m.leakTicks || 0 });
+  while (leakHist.length > 2 && Date.now() - leakHist[1].t >= GATE_AUTO.windowMs) leakHist.shift();
+  const a = leakHist[0], b = leakHist[leakHist.length - 1];
+  if (b.t - a.t < GATE_AUTO.windowMs || b.ticks <= a.ticks) return;
+  if ((b.leak - a.leak) / (b.ticks - a.ticks) <= GATE_AUTO.pct) return;
+  LS.set('gateAutoDone', true);
+  engine.settings.gate = true; saveVoiceSettings();
+  engine.reloadMic().catch(() => {});
+  leakHist.length = 0;
+  toast('Seu mic tava passando barulho de fundo pra galera: liguei a Sensibilidade do mic. Dá pra desligar em Voz e vídeo.', false, 10000);
+}, 15000);
 // The other side of it: losing everyone's voice on the way in (recebe-mal.js, plan voz-direta.md).
 const avisoRecebe = criarAvisoRecebe();
 
@@ -4270,14 +4309,15 @@ const agoMin = (since) => {
   return m < 1 ? 'agora' : m < 60 ? `há ${m} min` : `há ${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`;
 };
 const hoursText = (min) => (min < 60 ? `${min} min` : `${Math.round(min / 6) / 10} h`.replace('.', ','));
-// One line for lists: "jogando X" / "ouvindo Y".
-function activityLine(userId) {
+// "jogando X" / "ouvindo Música · Artista" for the Galera line (inline: inside the room line).
+function activityHTML(userId) {
   const a = S.activity.get(userId);
   if (!a || !S.online.has(userId)) return '';
-  if (a.game) return `<small class="act">${icon('pad')}jogando ${esc(a.game.name)}</small>`;
-  if (a.music) return `<small class="act">${brand('spotify', 'Spotify')}ouvindo ${esc(a.music.title)}</small>`;
+  if (a.game) return `<span class="act">${icon('pad')}jogando ${esc(a.game.name)}</span>`;
+  if (a.music) return `<span class="act">${brand('spotify', 'Spotify')}ouvindo ${esc(a.music.title)} · ${esc(a.music.artist)}</span>`;
   return '';
 }
+const activityLine = (userId) => { const h = activityHTML(userId); return h ? `<small class="act-line">${h}</small>` : ''; };
 function coverHTML(id, name) {
   const url = steamCover(id);
   return url ? `<img class="pc-cover" src="${esc(url)}" alt="" loading="lazy">` : `<span class="pc-cover none">${icon('pad')}</span>`;
@@ -4481,10 +4521,11 @@ function actStart() {
 // Closing the app ends the session being played: queued now, sent on the next start.
 window.addEventListener('beforeunload', () => { if (act.game) gameEnded(act.game); });
 
-function whereIs(g, userId) {
+// The room someone is in; `extra` (what they're playing/listening to) goes on its own line under it.
+function whereIs(g, userId, extra = '') {
   for (const c of g.channels) {
     const p = (S.voice[c.id] || []).find((x) => x.userId === userId);
-    if (p) return `<small class="where ${p.screen ? 'live' : ''}">${p.screen ? 'ao vivo' : icon('volume')} na ${esc(c.name)}</small>`;
+    if (p) return `<small class="where ${p.screen ? 'live' : ''}">${p.screen ? 'ao vivo' : icon('volume')} na ${esc(c.name)}</small>${extra ? `<small class="act-line">${extra}</small>` : ''}`;
   }
   return '';
 }
@@ -4498,7 +4539,7 @@ function renderMembers() {
   const on = members.filter((u) => S.online.has(u.id));
   const off = members.filter((u) => !S.online.has(u.id));
   const row = (u) => `<button class="member ${S.online.has(u.id) ? '' : 'off'}" data-m="${u.id}">${avatar(u, { dot: true })}
-    <span class="who"><b>${esc(u.name)}${ROLE[rank(g, u.id)] ? `<span class="role-badge ${ROLE[rank(g, u.id)].cls}" title="${ROLE[rank(g, u.id)].name}">${icon(ROLE[rank(g, u.id)].icon)}</span>` : ''}</b>${whereIs(g, u.id) || (u.id === S.me.id && meInvisible() ? '<small class="inv-tag">Invisível</small>' : activityLine(u.id) || (u.status ? `<small>${esc(u.status)}</small>` : g.voiceBans?.[u.id] ? '<small>banido das calls</small>' : ''))}</span></button>`;
+    <span class="who"><b>${esc(u.name)}${ROLE[rank(g, u.id)] ? `<span class="role-badge ${ROLE[rank(g, u.id)].cls}" title="${ROLE[rank(g, u.id)].name}">${icon(ROLE[rank(g, u.id)].icon)}</span>` : ''}</b>${whereIs(g, u.id, activityHTML(u.id)) || (u.id === S.me.id && meInvisible() ? '<small class="inv-tag">Invisível</small>' : activityLine(u.id) || (u.status ? `<small>${esc(u.status)}</small>` : g.voiceBans?.[u.id] ? '<small>banido das calls</small>' : ''))}</span></button>`;
   el.innerHTML = `<span class="label">Galera on · ${on.length}</span>${on.map(row).join('')}${off.length ? `<span class="label">Fora · ${off.length}</span>${off.map(row).join('')}` : ''}`;
   $$('[data-m]', el).forEach((b) => {
     b.onclick = () => openProfile(b.dataset.m, b);
@@ -5538,6 +5579,7 @@ function tabPerf(body) {
 
 window.__bando = { engine, S, get music() { return music; }, get watch() { return watch; }, get game() { return game; }, get sealedObs() { return sealedObs; }, voiceLog: () => voiceLogReport() };
 window.__bandoNet = net;
+window.__bandoAuto = { AFK, GATE_AUTO }; // tests: shorter times, a fake idle reading
 window.__bandoUpload = uploadFile; // tests
 window.__bandoMediaForm = openMediaForm; // tests: the emote/sticker/sound form with a given File
 window.__bandoShrink = shrinkImage; // tests

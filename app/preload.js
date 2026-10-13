@@ -17,6 +17,7 @@ contextBridge.exposeInMainWorld('bando', {
   screenSources: () => ipcRenderer.invoke('screen:sources'),
   selectScreen: (sel) => ipcRenderer.invoke('screen:select', sel),
   metrics: () => ipcRenderer.invoke('app:metrics'),
+  idle: () => ipcRenderer.invoke('app:idle'),
   readAsset: (name) => ipcRenderer.invoke('asset:read', name),
   copy: (text) => ipcRenderer.invoke('clip:write', text),
   boost: (on) => ipcRenderer.send('perf:boost', !!on),

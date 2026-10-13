@@ -644,12 +644,14 @@ svg.i { width: 20px; height: 20px; flex: none; stroke: currentColor; fill: none;
 .trim-play svg.i path, .trim-play svg.i rect { fill: currentColor; }
 .trim-time { font-size: 16px; font-variant-numeric: tabular-nums; color: var(--text); }
 .picker.board { width: 400px; }
-.board-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; max-height: 260px; overflow-y: auto; }
-.board-btn { height: 64px; border-radius: var(--r-sm); background: var(--raised); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 4px; transition: background-color 120ms var(--ease), transform 120ms var(--ease); }
+/* minmax(0, 1fr): a long sound name used to widen its column past the popover (sideways scroll, 13/10);
+   names now wrap to two lines and many sounds scroll down only. */
+.board-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; max-height: 300px; overflow-y: auto; overflow-x: hidden; padding-right: 2px; }
+.board-btn { min-height: 64px; min-width: 0; border-radius: var(--r-sm); background: var(--raised); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 4px; transition: background-color 120ms var(--ease), transform 120ms var(--ease); }
 .board-btn:hover { background: var(--hover); }
 .board-btn:active, .board-btn.hit { transform: scale(0.94); background: var(--accent); color: var(--accent-ink); }
 .board-btn span { font-size: 22px; line-height: 1; }
-.board-btn b { font-size: 13px; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.board-btn b { font-size: 13px; line-height: 1.25; max-width: 100%; text-align: center; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .sound-bubble { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); background: var(--accent); color: var(--accent-ink); font-weight: 800; padding: 4px 12px; border-radius: 14px; font-size: 15px; white-space: nowrap; z-index: 2; animation: bubble 2.2s var(--ease) forwards; pointer-events: none; }
 @keyframes bubble { 0% { opacity: 0; transform: translate(-50%, 6px) scale(0.95); } 12% { opacity: 1; transform: translate(-50%, 0) scale(1); } 80% { opacity: 1; } 100% { opacity: 0; transform: translate(-50%, -6px); } }
 
@@ -904,8 +906,11 @@ button.glob-seat.vago:hover { border-color: var(--accent); color: var(--text); }
 .pc-actions { display: flex; gap: 8px; }
 .pc-actions .btn { flex: 1; }
 /* Galera: "jogando X" under the name */
-.member .who small.act { display: flex; align-items: center; gap: 4px; }
-.member .who small.act svg { width: 13px; height: 13px; flex: none; }
+.member:has(.act-line + .act-line, .where + .act-line) { height: auto; min-height: 46px; padding-top: 4px; padding-bottom: 4px; }
+.member .who small.act-line { display: block; min-width: 0; }
+/* what they're playing/listening to: --muted so the green room stays the first thing read; cut with … */
+.member .who .act { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.member .who .act svg { width: 13px; height: 13px; vertical-align: -2px; margin-right: 3px; }
 /* Minha conta: form + live preview side by side */
 .acct { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 22px; align-items: start; }
 .acct-form { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
@@ -932,3 +937,5 @@ button.glob-seat.vago:hover { border-color: var(--accent); color: var(--text); }
 .pc-stat i.top { color: var(--accent); }
 .pc-link { align-self: flex-start; color: var(--accent); font-size: 13px; font-weight: 700; padding: 2px 0; }
 .pc-link:hover { text-decoration: underline; }
+.picker.board { width: min(400px, calc(100vw - 16px)); }
+.picker.board .board-grid { flex: 1 1 auto; min-height: 0; }
