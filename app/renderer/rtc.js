@@ -2884,6 +2884,7 @@ export class VoiceEngine extends EventTarget {
     this.sfuMine = null;
     this.mode = 'p2p'; this.sfuPhase = null; this.room = [];
     this.toSfuAt = this.toP2pAt = 0; this.resumeHoldUntil = 0; this.livePushFails = 0; this.sfuPcBad = 0;
+    this.sfuFailReason = this.sfuFailErr = undefined; // a new call's reports must not carry the last one's failure
     this.sfuFails = 0; this.sfuBackoffUntil = 0; this.sfuFailed = false; this.sfuFlapUntil = 0; this.modeLog = [];
   }
 
