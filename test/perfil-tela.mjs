@@ -129,6 +129,11 @@ try {
     ok(await run(`return /\.gif$/.test(document.querySelector('.profile-card .pc-av img')?.getAttribute('src') || '')`), 'foto GIF anima no card');
   }
   await snap('perfil-card');
+  // The card's minigame numbers ask the server once a minute at most, never in a loop (Codex 13/10).
+  const contar = run(`const n = window.__bandoNet, orig = n.request.bind(n); let c = 0; n.request = (t, d) => { if (t === 'game:rank') c++; return orig(t, d); }; await new Promise((r) => setTimeout(r, 5000)); n.request = orig; return c`);
+  for (let i = 0; i < 5; i++) { await wait(800); await B.request('profile:update', { status: 'status ' + i }); } // each one redraws the open card
+  const ranks = await contar;
+  ok(ranks <= 1, 'card aberto não fica pedindo o ranking (≤ 1 em 5 s)', String(ranks));
   // Live change: Beto stops the music, the open card follows.
   await B.request('activity:set', { game: { id: 's:730', name: 'Counter-Strike 2', since: t0 }, music: null });
   ok(await until(() => run(`return !/Ouvindo agora/.test(document.querySelector('.profile-card')?.innerText || 'Ouvindo agora')`)), 'card aberto acompanha a mudança');
