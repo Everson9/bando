@@ -4,6 +4,7 @@
 - Cota do DO voltou às 21h42 (reset é 00:00 UTC, mas levou ~40 min pra valer).
 - Testes reais verdes: `test/voz-direta.js` 14/14 e `test/sfu-3mais.js` inteiro. O único FAIL da 1ª rodada era o teste: as stats do Chromium dão o Opus de dentro do RED; agora ele lê o codec da resposta SDP (de55c76). RED confirmado nas 6 ligações.
 - Deploy com o ok do dono, com 2 pessoas em call (bando, 2 = p2p, seguiram em call): só as 2 `--var` de sempre (`SFU_TESTERS:zzsfu_*`, `SFU_ENABLED:1`), sem `VOZ_DIRETA:0`. Vale na próxima entrada em call de 3-8.
+- **Freio de cota do DO: descartado pelo dono (12/10).** 6 usuários, uso normal 2-13 mil linhas/dia; o estouro foi só o bug da luta (já corrigido). Não repropor.
 - **Próximo:** ouvir a turma numa call de 3+ (relatórios `voice-bad`, aviso de quem recebe mal); se der ruim, deploy com `--var VOZ_DIRETA:0` desliga sem versão nova.
 
 ## 12/10 ~19h50: 0.2.48 PUBLICADA com a voz direta DESLIGADA no servidor
