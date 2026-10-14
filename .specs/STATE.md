@@ -1,5 +1,9 @@
 # STATE
 
+## 14/10: Apoio configurado (c3fe149), entra no ar no deploy da 0.2.53
+- Dono escolheu chave de celular (avisado que fica visível no QR): `+5581986650773`, `EVERSON JOSE`, `RECIFE`. Anúncio descartado de vez pelo dono (fica só o apoiador).
+- Vars agora em `web/wrangler.jsonc` (`vars`): SFU_TESTERS, SFU_ENABLED, APP_OWNER, PIX_*. **Deploy é só `npx wrangler deploy`, sem `--var`.** Dry-run conferido.
+
 ## 13/10 noite (encerramento): main tem 3 commits NÃO publicados depois da 0.2.52
 - **Som só do jogo na live** (5c358a2, plano `.specs/planos/qualidade-1-3.md`): janela compartilhada + som = só o processo daquela janela e filhos (loopback include do addon; PID pela janela via PowerShell no main, `audio:pidOf`); seletor "Só do jogo / PC inteiro" no Transmitir (`LS liveAudioScope`); sem PID cai no modo de hoje com toast. `test/som-do-jogo.js` verde (jogo entra, outro programa -72 dB). **Falta:** `test/live-audio-echo.js` com o dono FORA (toca som; 24/27 com volume baixo foi inconclusivo por causa do som do PC dele).
 - **Aviso de internet oscilando** (2+ amigos com folga >= 300 ms por 60 s, só pra pessoa) e **medidas** (`gapMs`/`gaps` por voz, `freezeMs` por vídeo, `pc.av1`, `live.audio`) no mesmo commit.
