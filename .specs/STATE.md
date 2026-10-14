@@ -1,8 +1,14 @@
 # STATE
 
-## 14/10: Apoio configurado (c3fe149), entra no ar no deploy da 0.2.53
+## 14/10 ~17h25: 0.2.53 PUBLICADA (servidor faf0a330; Windows local; Mac pelo Codemagic build 15; tag v0.2.53 = 15a2f45)
+- Leva: som "Só do jogo", aviso de internet oscilando, medidas gapMs/freezeMs/pc.av1, Apoiar o Bando (Pix ligado), câmera com voz direta, correções do Codex. Deploy com 4 em call (ok do dono): ninguém caiu.
+- Testes com o dono fora: som-do-jogo verde; voz-direta TUDO OK (passo da câmera passa); live-audio-echo 23/27 inconclusivo (tons baixos, leituras instáveis; caminho exclude sem mudança desde 0.2.52).
+- Bitrise sem créditos (de novo) e GitHub Actions sem cobrança: Mac pelo Codemagic via API, Windows `npm run instalador` local (memória `mac-bitrise`).
+- **Próximo:** ver na próxima call de 3+ se a câmera aparece pra todos; WDOBLIZ ligar "Quando eu falo"; ler `gapMs`/`pc.av1`/`luta-trava` nos relatórios da 0.2.53; ping em luta real.
+
+## 14/10: Apoio configurado (c3fe149)
 - Dono escolheu chave de celular (avisado que fica visível no QR): `+5581986650773`, `EVERSON JOSE`, `RECIFE`. Anúncio descartado de vez pelo dono (fica só o apoiador).
-- **Câmera sumida (1181e88):** em call de 3-8 com voz direta, `remoteStream` só usava a câmera do SFU com `active === 'sfu'`; com `'voz'` voltava null (ícone sim, vídeo não). Corrigido + slot `inactive` de live não assistida volta a `recvonly` em `forgetStream`. Passo 1c novo em `test/voz-direta.js` — **ainda não rodado** (3 electrons; rodar com o dono fora, junto dos de som).
+- **Câmera sumida (1181e88):** em call de 3-8 com voz direta, `remoteStream` só usava a câmera do SFU com `active === 'sfu'`; com `'voz'` voltava null (ícone sim, vídeo não). Corrigido + slot `inactive` de live não assistida volta a `recvonly` em `forgetStream`. Passo 1c novo em `test/voz-direta.js` (passou 14/10).
 - Codex revisou v0.2.52..HEAD: 3 achados corrigidos no mesmo commit (troca de janela em "Só do jogo" segue o PID novo, `gapMs` consistente, aviso de oscilação só com buraco no último minuto). Codex não roda o segundo motor (Acesso negado), sem efeito.
 - Relatórios 14/10: WDOBLIZ com mic vazando 79-92% (0.2.50/0.2.52); WDOGP é o amigo que mais some (`unheard`/`disconnected`) pros outros.
 - Vars agora em `web/wrangler.jsonc` (`vars`): SFU_TESTERS, SFU_ENABLED, APP_OWNER, PIX_*. **Deploy é só `npx wrangler deploy`, sem `--var`.** Dry-run conferido.
