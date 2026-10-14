@@ -413,7 +413,9 @@ export function statsSummary(c, a, b, label = new Map()) {
           // Average hole the decoder filled (ms) and how many (plan qualidade-1-3: decides double RED,
           // which only covers ~40 ms holes).
           gaps: typeof s.concealmentEvents === 'number' ? s.concealmentEvents : undefined,
-          gapMs: s.concealmentEvents ? Math.round(((s.concealedSamples || 0) - (s.silentConcealedSamples || 0)) / s.concealmentEvents / 48) : undefined,
+          // Events aren't split by silence, so neither are the samples here (Codex: speech-only samples
+          // over all events read ~4 ms for real 40 ms holes).
+          gapMs: s.concealmentEvents ? Math.round((s.concealedSamples || 0) / s.concealmentEvents / 48) : undefined,
         } : {}),
         // Watched live/camera: total time frozen (ms) besides how many freezes.
         freezeMs: s.kind === 'video' && typeof s.totalFreezesDuration === 'number' ? Math.round(s.totalFreezesDuration * 1000) : undefined,
@@ -1307,6 +1309,8 @@ export class VoiceEngine extends EventTarget {
       const el = p.audioEls.get(streamId);
       if (el) { this.#level(el, null, 0); el.srcObject = null; p.audioEls.delete(streamId); }
       p.streams.delete(streamId);
+      // The sender reuses this slot for its next camera/live: left 'inactive', that one never arrives.
+      for (const tr of p.recvByStream.get(streamId) || []) if (tr.direction === 'inactive' && tr.currentDirection !== 'stopped') tr.direction = 'recvonly';
       p.recvByStream.delete(streamId);
     }
     this.#emit('change');
@@ -1519,11 +1523,19 @@ export class VoiceEngine extends EventTarget {
     // source) keeps running across the switch: the new capture is video only and keepA below
     // keeps the live's audio track.
     const hasA = !!withAudio && live.getAudioTracks().length > 0;
-    // "Só do jogo" keeps its capture too (switching windows mid-live keeps the first game's sound).
-    const keepNative = hasA && (this.screenAudioMode === 'native' || this.screenAudioMode === 'game');
-    const { stream: fresh } = await captureScreen({
-      sourceId, audio: !!withAudio && !keepNative, excludable: await this.#audioExcludable(), native: await this.#nativeAudio(),
-      forceMode: hasA && !keepNative && this.screenAudioMode !== 'none' ? this.screenAudioMode : undefined,
+    const keepNative = hasA && this.screenAudioMode === 'native';
+    // "Só do jogo" follows the new window's process; a screen or a window without one gets the whole PC
+    // (Codex: keeping the first game's capture played game A over game B's picture).
+    const wasGame = hasA && this.screenAudioMode === 'game';
+    let game = null;
+    if (wasGame && String(sourceId).startsWith('window:')) {
+      const pid = await window.bando.nativeAudio?.pidOf?.(sourceId).catch(() => null);
+      if (pid) game = preloadNativeOpener(5000, { pid });
+    }
+    const { stream: fresh, audioMode: freshMode } = await captureScreen({
+      // A game capture that fails falls to the whole PC (native, then loopback), never the echo-prone 'exclude' order.
+      sourceId, audio: !!withAudio && !keepNative, excludable: game ? false : await this.#audioExcludable(), native: await this.#nativeAudio(), game,
+      forceMode: wasGame ? (game ? undefined : 'native') : hasA && !keepNative && this.screenAudioMode !== 'none' ? this.screenAudioMode : undefined,
       select: (sel) => window.bando.selectScreen(sel),
       video: { width: { ideal: preset.width, max: preset.width }, height: { ideal: preset.height, max: preset.height }, frameRate: { ideal: preset.fps, max: preset.fps } },
     });
@@ -1558,6 +1570,11 @@ export class VoiceEngine extends EventTarget {
     live.source?.getTracks().forEach((t) => t !== nv && t !== na && !(keepA && t === oldA) && t.stop());
     live.source = fresh;
     this.screenSourceId = sourceId;
+    if (wasGame && na) {
+      this.screenAudioMode = freshMode;
+      this.screenAudioScope = freshMode === 'game' ? 'game' : 'pc';
+      if (freshMode !== 'game') this.#emit('livegamefallback');
+    }
     this.#emit('change');
     return { audioDropped: !!na && !oldA }; // adding PC audio mid-live needs a restart
   }
@@ -1866,8 +1883,11 @@ export class VoiceEngine extends EventTarget {
     const sl = this.sfuStreams.get(streamId);
     if (sl?.stream && !sl.pending) return sl.stream; // still checking for a decoded frame: keep the direct one
     const e = this.sfuPeers.get(this.sidUser?.get(socketId));
-    if (e?.active === 'sfu' && e.cam && e.cam.name === 'cam-' + id8(streamId)) return e.cam.stream;
-    return this.peers.get(socketId)?.streams.get(streamId) || null;
+    const direct = this.peers.get(socketId)?.streams.get(streamId) || null;
+    // The direct voice link ('voz') carries audio only: its friend's camera still comes from the SFU
+    // (14/10: icon on, no video for the others in every 3-8 call). Before the switch, the direct copy wins.
+    if (e?.cam && e.cam.name === 'cam-' + id8(streamId) && (e.active === 'sfu' || e.active === 'voz' || !direct)) return e.cam.stream;
+    return direct;
   }
 
   // ---------- surviving a server reconnect ----------

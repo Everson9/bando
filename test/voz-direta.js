@@ -212,6 +212,22 @@ app.whenReady().then(async () => {
       await wait(1500);
     }
 
+    // 1c. Camera with direct voice on: it comes from the SFU and shows on the tile (14/10: the icon showed,
+    // the video never did, because the tile only took the SFU camera while the voice was on the SFU too).
+    if (!process.env.SEM_CAM) {
+      await js(W[1], 'await window.__bando.engine.startCamera(); return 1');
+      const CAMV = `const e = window.__bando.engine, S = window.__bando.S; const b = (S.voice[e.roomId] || []).find((p) => S.users.get(p.userId)?.name === 'Beto'); if (!b?.video) return { none: true };
+        const sp = e.sfuPeers.get(b.userId); const st = e.remoteStream(b.socketId, b.video);
+        const v = [...document.querySelectorAll('.tile video')].find((x) => st && x.srcObject === st); const q = v?.getVideoPlaybackQuality?.();
+        return { active: sp?.active, pulled: !!sp?.cam, shown: !!st, tile: !!v, frames: q?.totalVideoFrames || 0 };`;
+      const seen = await waitAll([0, 2], `const r = await (async () => { ${CAMV} })(); return r.tile && r.frames > 30`, 25000);
+      const cv = await Promise.all([0, 2].map((i) => js(W[i], CAMV)));
+      ok(seen, 'câmera do Beto aparece pra Ana e Caio com voz direta ligada', JSON.stringify(cv));
+      await hearAll([0, 1, 2], 'voz', 'com a câmera: as 6 direções seguem na voz direta');
+      await js(W[1], 'window.__bando.engine.stopCamera(); return 1');
+      await wait(1500);
+    }
+
     // 2. Ana's link to Beto dies: that pair goes through the SFU, Caio stays direct.
     const ids = await Promise.all(W.map((w) => js(w, 'return window.__bando.S.me.id')));
     ok(await js(W[0], `return window.__bando.engine.vozDerrubar(${JSON.stringify(ids[1])})`), 'derruba a ligação de voz Ana-Beto');

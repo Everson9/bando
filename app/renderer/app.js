@@ -3029,6 +3029,7 @@ function tuneVoiceBuffer(u, x, now) {
   u.bufPrev = { c: x.conceal, n: x.total, via: x.via };
   if (!prev || prev.via !== x.via || x.total == null || x.total <= prev.n || x.conceal < prev.c) { engine.setVoiceBuffer(x.userId, u.buf || 0); return; }
   const pct = ((x.conceal - prev.c) * 100) / (x.total - prev.n);
+  if (pct >= 0.5) u.holeAt = now; // calmAt also moves on a step down: avisoOscila needs real holes
   if (pct > 3) { u.buf = Math.min(VOICE_BUF_MAX, (u.buf || 0) + ((u.buf || 0) >= 250 ? 100 : 50)); u.calmAt = now; }
   else if (pct >= 0.5) u.calmAt = now;
   else if (u.buf && now - (u.calmAt || now) >= 60_000) { u.buf = Math.max(0, u.buf - 50); u.calmAt = now; }
@@ -3103,7 +3104,9 @@ const OSCILA = { bufMs: 300, friends: 2, holdMs: 60_000, gapMs: 600_000, warmMs:
 const oscila = { since: 0, said: 0, callAt: 0, room: null };
 function avisoOscila(now) {
   if (oscila.room !== engine.roomId) { oscila.room = engine.roomId; oscila.callAt = now; oscila.since = 0; }
-  const altos = [...heardBy.values()].filter((u) => (u.buf || 0) >= OSCILA.bufMs).length;
+  // u.buf only steps down 50 ms a minute: count it only while that friend still has holes (holeAt:
+  // concealment >= 0.5% in a recent reading), or a past hiccup warns about a calm connection (Codex).
+  const altos = [...heardBy.values()].filter((u) => (u.buf || 0) >= OSCILA.bufMs && now - (u.holeAt || 0) < 60_000).length;
   if (altos < OSCILA.friends) { oscila.since = 0; return false; }
   oscila.since ||= now;
   if (now - oscila.since < OSCILA.holdMs || now - oscila.callAt < OSCILA.warmMs || now - oscila.said < OSCILA.gapMs) return false;
