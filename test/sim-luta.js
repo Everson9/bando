@@ -196,6 +196,25 @@ async function main() {
   await js(ana, `document.querySelector('.modal [data-x]')?.click(); return 1`);
   const prox = await poll(ana, (s) => s?.etapa === 'boneco' && s.matchId !== mid, 15000);
   ok(prox?.etapa === 'boneco' && prox.seats.includes(ids[0]) && prox.seats.includes(ids[2]), 'rei da mesa: Ana fica, Caio entra e a próxima luta começa sozinha');
+  // The second fight in a row (15/10, "congela no começo"): Ana still held the last fight's session, which kept
+  // ticking and acked the old fight over the new channel; the new sessions then believed the other side held
+  // their tick 0 and never sent it, both stuck at tick 8.
+  await wait(600);
+  await clicar(ana, '[data-boneco="joao-gomes"]');
+  await clicar(caio, '[data-boneco="chico-science"]');
+  a = await poll(ana, (s) => s?.etapa === 'mapa');
+  await wait(600);
+  await clicar(ana, '[data-mapa="academia"]');
+  await clicar(caio, '[data-mapa="academia"]');
+  a = await poll(ana, (s) => s?.etapa === 'luta' && s.matchId === prox.matchId, 30000);
+  ok(a?.etapa === 'luta', 'segunda luta seguida (Ana x Caio) começou');
+  await wait(3500);
+  const amostra = () => Promise.all([ana, caio].map((w) => js(w, `const v = window.__bando.game.golf, s = v?.sess; return s ? { mid: v.matchId, atual: s.atual, ultimoRemoto: s.ultimoRemoto, ackDeles: s.ackDeles } : null`)));
+  const seg0 = await amostra();
+  await wait(1000);
+  const seg = await amostra();
+  console.log('   segunda luta:', JSON.stringify(seg0), '->', JSON.stringify(seg));
+  ok(seg.every((x, i) => x && x.mid === prox.matchId && x.atual - seg0[i].atual > 40 && x.ultimoRemoto > 30), 'segunda luta anda nos dois (nenhum preso no quadro 8 esperando o quadro 0 do outro)', JSON.stringify(seg));
 }
 
 app.whenReady().then(async () => {

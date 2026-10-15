@@ -143,6 +143,10 @@ export class LutaView {
     }
     if (et === 'mapa' && antes?.luta?.etapa !== 'mapa') this.cursorMapa = MAPAS.length;
     if ((et === 'carregando' || et === 'conectando' || et === 'luta' || et === 'finalizando' || et === 'apurando') && this.carregou !== tb.matchId && this.carregando !== tb.matchId) this.carregar(tb);
+    // A new match while the last fight's session is still here (phase 'open' keeps it for the result): drop it
+    // now. Left alive it kept ticking and acked the old fight over the new channel, so the opponent's new
+    // session thought I held its first inputs and never sent them (15/10: both stuck at tick 8).
+    if (tb.phase === 'playing' && this.matchId && this.matchId !== tb.matchId) { this.matchId = null; this.sess = null; this.esp = null; }
     if (et === 'luta' && this.carregou === tb.matchId && this.matchId !== tb.matchId) this.montarLuta(tb);
     if (tb.phase === 'open' && this.matchId && tb.result?.matchId === this.matchId) this.resultado = tb.result;
     if (tb.phase === 'open' && !tb.result) { this.matchId = null; this.sess = null; this.esp = null; }
@@ -189,7 +193,9 @@ export class LutaView {
     if (this.canal && d.matchId === this.canalMid) this.canal.sinal(d.epoch, d.data);
   }
   pacote(m) {
-    const sess = this.sess;
+    // an older app's last fight still ticking can send its inputs over this channel: those carry another match
+    if (m.mid != null && m.mid !== this.canalMid) return;
+    const sess = this.matchId === this.canalMid ? this.sess : null;
     if (m.t === 'in') {
       if (sess) sess.receber(m);
       else { this.pendP2p.push(m); if (this.pendP2p.length > 300) this.pendP2p.shift(); }
@@ -250,7 +256,7 @@ export class LutaView {
     const evento = (ev) => this.tela?.eventos(ev, this.sons.evento);
     if (eu >= 0) {
       const sess = new SessaoRollback({ ctx, estado: inicial, eu, atraso: this.atrasoPorPing(),
-        onEnviar: (lote) => this.canal?.enviar({ t: 'in', ...lote }),
+        onEnviar: (lote) => { if (this.sess === sess && this.canalMid === mid) this.canal?.enviar({ t: 'in', mid, ...lote }); },
         onEvento: evento });
       this.sess = sess;
       this.esp = null;
