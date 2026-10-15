@@ -1,5 +1,10 @@
 # STATE
 
+## 15/10 tarde (/loop, dono fora): luta que congela no começo CORRIGIDA (135ef84, não publicada)
+- Causa: na luta seguinte a sessão da luta anterior seguia viva (fase open guarda pro resultado), tickava e mandava ack da luta velha pelo canal novo; a sessão nova do outro achava que eu tinha o quadro 0 dele e nunca mandava. Os dois param no quadro 8 (luta-trava 16:43, WDOTEEMO x WDOBLIZ: ultimoRemoto -1, ackDeles 0). Também explica o "congela no começo" do W do GP.
+- Correção em mesa.js: sessão velha cai quando começa partida nova; pacotes levam mid e só vão pra sessão daquela partida. test/sim-luta.js agora joga 2ª luta seguida (falhava antes, verde depois); luta-rollback verde. Precisa os dois lutadores na versão nova pra valer inteiro.
+- Call 16:37: todos perderam o windows1064bit (TU NAO E DE NADA, CPU 51%); 16:39 o app dele caiu pro P2P por silence (backoff 30 s derruba a call toda pra P2P via cap). Não mexido: proposta pro dono (falha de 1 não derrubar todos). WDANAMI já está na 0.2.53. Dono (WDOTEEMO) em TURN depois de reiniciar o PC.
+
 ## 14/10 noite (encerramento): monitoramento das calls da 0.2.53
 - Achados completos em `.specs/monitor/2026-10-14.md`; vigia de relatórios agora em `scripts/vigia.js` (só leitura, guarda os vistos no temp). `wrangler tail` fecha sozinho em ~1 h: não serve pra vigiar.
 - **Picote de hoje:** call de 5 ficou P2P (malha) — toda call com o WDANAMI fica P2P (suspeita: app velho sem SFU). Na malha cada um sobe a voz 4x e o upload fraco do WDOBLIZ engarrafou (RTT do áudio de saída 2-4 s, gapMs 144 ms vs 11-15 dos outros).
