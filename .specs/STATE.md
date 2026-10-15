@@ -1,5 +1,11 @@
 # STATE
 
+## 14/10 noite (encerramento): monitoramento das calls da 0.2.53
+- Achados completos em `.specs/monitor/2026-10-14.md`; vigia de relatórios agora em `scripts/vigia.js` (só leitura, guarda os vistos no temp). `wrangler tail` fecha sozinho em ~1 h: não serve pra vigiar.
+- **Picote de hoje:** call de 5 ficou P2P (malha) — toda call com o WDANAMI fica P2P (suspeita: app velho sem SFU). Na malha cada um sobe a voz 4x e o upload fraco do WDOBLIZ engarrafou (RTT do áudio de saída 2-4 s, gapMs 144 ms vs 11-15 dos outros).
+- Servidor d7961637: op admin `users` traz `ver` (versão do app de cada socket). Phaçanha na 0.2.45. WDANAMI não estava online pra conferir.
+- **Próximo:** (1) conferir versão do WDANAMI quando entrar; (2) decidir com o dono as 3 melhorias: aviso de app velho na call, freio de upload na voz direta, gapMs sem o tempo de link caído; (3) câmera em call 3+ ainda não vista na 0.2.53.
+
 ## 14/10 ~17h25: 0.2.53 PUBLICADA (servidor faf0a330; Windows local; Mac pelo Codemagic build 15; tag v0.2.53 = 15a2f45)
 - Leva: som "Só do jogo", aviso de internet oscilando, medidas gapMs/freezeMs/pc.av1, Apoiar o Bando (Pix ligado), câmera com voz direta, correções do Codex. Deploy com 4 em call (ok do dono): ninguém caiu.
 - Testes com o dono fora: som-do-jogo verde; voz-direta TUDO OK (passo da câmera passa); live-audio-echo 23/27 inconclusivo (tons baixos, leituras instáveis; caminho exclude sem mudança desde 0.2.52).
