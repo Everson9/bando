@@ -610,6 +610,8 @@ export class Hub extends DurableObject {
         bandos: Object.values(this.guilds).filter((g) => g.members.includes(u.id)).length,
         dms: Object.values(this.dms).filter((x) => x.members.includes(u.id)).length,
         online: this.isOnline(u.id),
+        // App versions of their open sockets (14/10: a friend on an old app kept every call of 5 in P2P).
+        ver: [...new Set(this.sockets().filter((s) => s.att.userId === u.id).map((s) => s.att.ver || '?'))],
       })) });
     }
     // Owner panel (web/public/painel.html): Bando's own numbers + the last Cloudflare usage reading.
