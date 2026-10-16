@@ -2890,6 +2890,28 @@ setInterval(async () => {
     }
   }
 }, 2000);
+// The <video> itself can stay black with frames arriving (15/10: "a live fica preta, a pessoa clica em mim e
+// funciona"): its stream got the track back after it attached empty, and moving the element (the click
+// re-renders the stage) is what woke it. A live/camera element with a live, unmuted video track and no
+// picture for 3 s gets its stream attached again, at most 3 times per stream; the first time sends a
+// report (live-freeze, via 'elemento') so the cause shows in the panel.
+const blackSince = new WeakMap();
+setInterval(() => {
+  if (!engine.roomId) return;
+  for (const v of $$('#stage video')) {
+    const s = v.srcObject, tr = s?.getVideoTracks?.()[0];
+    if (!tr || tr.readyState !== 'live' || tr.muted || v.videoWidth > 0) { blackSince.delete(v); continue; }
+    const now = Date.now(), b = blackSince.get(v);
+    if (!b || b.s !== s) { blackSince.set(v, { s, since: now, tries: 0 }); continue; }
+    if (now - b.since < 3000 || b.tries >= 3) continue;
+    b.since = now;
+    if (!b.tries++) {
+      const tile = v.closest('[data-stats]')?.dataset.stats || '';
+      sendCallReport('live-freeze', { via: 'elemento', tile: tile.split('|')[1] || tile, rs: v.readyState, paused: v.paused });
+    }
+    v.srcObject = null; v.srcObject = s; v.play().catch(() => {});
+  }
+}, 1000);
 // ---------- call report ("Reportar problema" + automatic when something breaks) ----------
 // The call's technical numbers (engine.callReport: per connection its state, ICE pair TYPE and RTT,
 // and per stream codec, bitrate, loss, jitter, fps, frames, limitation; never audio, images, text or
