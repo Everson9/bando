@@ -1,5 +1,9 @@
 # STATE
 
+## 19/10: Sensibilidade do mic não mudava o vazamento (71fdf00, não publicada)
+- Causa: o portão de voz fechado só abaixava 30 dB (piso pras pausas entre palavras); barulho alto passava atenuado e contava como vazamento, e o slider só mexe no limiar de abrir. Agora, 1 s fechado, desce até -70 dB; pausa curta mantém -30. test/vad-gate-unit.js verde (2 casos novos).
+- Fila pra próxima versão (nada publicado desde a 0.2.53): luta 2ª seguida (135ef84), live preta (195d9cd, falta rodar test/voz-direta.js com o dono fora do jogo), mic (71fdf00). Codex antes de publicar.
+
 ## 15/10 tarde (/loop, dono fora): luta que congela no começo CORRIGIDA (135ef84, não publicada)
 - Causa: na luta seguinte a sessão da luta anterior seguia viva (fase open guarda pro resultado), tickava e mandava ack da luta velha pelo canal novo; a sessão nova do outro achava que eu tinha o quadro 0 dele e nunca mandava. Os dois param no quadro 8 (luta-trava 16:43, WDOTEEMO x WDOBLIZ: ultimoRemoto -1, ackDeles 0). Também explica o "congela no começo" do W do GP.
 - Correção em mesa.js: sessão velha cai quando começa partida nova; pacotes levam mid e só vão pra sessão daquela partida. test/sim-luta.js agora joga 2ª luta seguida (falhava antes, verde depois); luta-rollback verde. Precisa os dois lutadores na versão nova pra valer inteiro.
