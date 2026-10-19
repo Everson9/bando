@@ -1054,7 +1054,13 @@ export class VoiceEngine extends EventTarget {
       const c = (this.sfu = new SfuClient(this.sfuApi, this.iceServers));
       c.onClosed = (why) => {
         if (this.sfu !== c) return;
-        if (this.mode === 'sfu') return this.#sfuFail('pc ' + why);
+        // Every friend's voice on its direct link and no live pulled from it: that pc carried nothing I
+        // hear, so its drop is no reason to take the whole call to P2P (15/10 18:45: WDANAMI's pull pc
+        // went 'disconnected' with the three direct voices up, and five people fell to the mesh). Drop it
+        // like below; the next pull opens a fresh session.
+        const quiet = this.mode === 'sfu' && !this.sfuStreams.size && [...this.sfuPeers.values()].every((e) => e.active !== 'sfu');
+        if (this.mode === 'sfu' && !quiet) return this.#sfuFail('pc ' + why);
+        if (quiet) console.warn('sfu pull pc', why, '- voices are direct, reopening it alone');
         // Back in P2P, kept only for make-before-break: nothing comes through it any more. Give every
         // friend back to the direct link and drop it, so a quick return to the SFU starts clean.
         for (const e of this.sfuPeers.values()) { if (e.active === 'sfu') this.#setActive(e, null); this.#dropPulls(e); e.session = null; }

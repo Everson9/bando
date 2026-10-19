@@ -224,6 +224,13 @@ app.whenReady().then(async () => {
       const cv = await Promise.all([0, 2].map((i) => js(W[i], CAMV)));
       ok(seen, 'câmera do Beto aparece pra Ana e Caio com voz direta ligada', JSON.stringify(cv));
       await hearAll([0, 1, 2], 'voz', 'com a câmera: as 6 direções seguem na voz direta');
+      // 1d. Ana's pull pc drops (15/10 18:45, WDANAMI) while every voice is direct: only that pc reopens,
+      // nobody leaves the SFU, and Beto's camera comes back on a fresh pull.
+      ok(await js(W[0], `const c = window.__bando.engine.sfu; if (!c?.onClosed) return false; c.onClosed('disconnected'); return true`), 'a ligação de receber da Ana cai');
+      const volta = await waitAll([0], `const r = await (async () => { ${CAMV} })(); return !!(r.tile && r.frames > 30 && window.__bando.engine.sfu)`, 25000);
+      const st1d = Object.fromEntries(await Promise.all([0, 1, 2].map(async (i) => [NAMES[i], await js(W[i], STATE)])));
+      ok(Object.values(st1d).every((s) => s.mode === 'sfu') && volta, 'só aquela ligação reabre: a call fica no servidor e a câmera do Beto volta pra Ana', JSON.stringify(st1d));
+      await hearAll([0, 1, 2], 'voz', 'depois da queda: as 6 direções seguem na voz direta');
       await js(W[1], 'window.__bando.engine.stopCamera(); return 1');
       await wait(1500);
     }
