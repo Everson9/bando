@@ -2262,7 +2262,36 @@ export class VoiceEngine extends EventTarget {
   }
   // The server's key; settings.vozDireta overrides it on this app only: false = the SFU voice path (its
   // test), true = direct voice even with the key off (test/voz-direta.js before turning it on for all).
-  #vozLigada() { return this.settings.vozDireta === true || (this.vozDiretaOk && this.settings.vozDireta !== false); }
+  #vozLigada() { return !(this.vozFreio > Date.now()) && (this.settings.vozDireta === true || (this.vozDiretaOk && this.settings.vozDireta !== false)); }
+  // Upload brake (owner, 14/10: a weak upload choked sending its voice to every friend, audio RTT 2-4 s).
+  // Every 5 s: my direct voice links' round trip (receiver reports) and loss. Most of them (2+) slow
+  // (> 600 ms) or losing > 10% for 3 reads in a row: my voice goes up once, to the SFU, for 10 minutes
+  // ('d' leaves my state, so friends pull it from there and the direct pairs close by the usual path).
+  // Test hook: the brake on (ms) or off (0) without a slow link.
+  vozFrear(ms) { this.vozFreio = ms ? Date.now() + ms : 0; this.#pushState(); }
+  async #vozFreioCheck(now) {
+    if (now - (this.freioLido || 0) < 5000) return;
+    this.freioLido = now;
+    if (this.vozFreio && this.vozFreio <= now) { this.vozFreio = 0; this.#pushState(); }   // 10 min over: direct again
+    if (this.vozFreio > now || this.mode !== 'sfu' || this.vozes.size < 2) { this.freioRuim = 0; return; }
+    let ruins = 0, n = 0;
+    for (const v of [...this.vozes.values()]) {
+      const st = await v.pc.getStats().catch(() => null);
+      if (!st) continue;
+      st.forEach((r) => {
+        if (r.type !== 'remote-inbound-rtp' || r.kind !== 'audio' || typeof r.roundTripTime !== 'number') return;
+        n++;
+        if (r.roundTripTime > 0.6 || (r.fractionLost || 0) > 0.1) ruins++;
+      });
+    }
+    this.freioRuim = n >= 2 && ruins * 2 > n ? (this.freioRuim || 0) + 1 : 0;
+    if (this.freioRuim < 3) return;
+    this.freioRuim = 0;
+    this.vozFreio = now + 600000;
+    this.vozStats.freios = (this.vozStats.freios || 0) + 1;
+    console.warn('voz freio: upload lento, voz pelo SFU por 10 min', ruins, '/', n);
+    this.#pushState();
+  }
   // Test hook: kills the direct voice link with this friend without telling anyone (a dead route).
   vozDerrubar(uid) { const v = this.vozes.get(uid); try { v?.pc.close(); } catch {} return !!v; }
   #reserva(x) {
@@ -2829,6 +2858,7 @@ export class VoiceEngine extends EventTarget {
     }
     if (this.mode !== 'sfu') await this.#duckSfuLives(now);
     const room = this.#roomNow().filter((x) => x.socketId !== this.socket.id);
+    await this.#vozFreioCheck(now);
     this.mode === 'sfu' ? this.#healthSfu(room, now) : this.#healthP2p(room, now);
     // The hear list also changes without an event (a live hold ending): resend when it did.
     if (this.roomId && this.sfuAvailable && JSON.stringify(this.#rtcWire()) !== this.lastWire) this.#pushState();
@@ -2890,7 +2920,9 @@ export class VoiceEngine extends EventTarget {
       // voice flows on the direct link always plays from there: its SFU copy is about to close, and
       // waiting for it to go quiet first leaves the friend unheard for ~2 s.
       if (!x.rtc.sfu && p2pFlow) { if (e.active) this.#setActive(e, null); }
-      else if (vozOk) { if (e.active !== 'voz') this.#setActive(e, 'voz'); }
+      // a direct link that still flows but is no longer wanted (the upload brake, 'd' gone) gives way once
+      // the SFU copy flows, so the pair can close
+      else if (vozOk && (quer || !sfuOk)) { if (e.active !== 'voz') this.#setActive(e, 'voz'); }
       // the SFU plays it: their copy flows, or they have no mic and no voice link is coming
       else if (e.active !== 'sfu' && (sfuOk || (ready && !v))) this.#setActive(e, 'sfu');
       if (e.active === 'sfu' || e.active === 'voz') {

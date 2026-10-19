@@ -250,6 +250,21 @@ app.whenReady().then(async () => {
       await hearAll([0, 1, 2], 'voz', 'depois da reserva: as 6 direções direto de novo');
     }
 
+    // 3b. Upload brake (19/10): Ana's upload is slow, her voice goes up once, to the SFU; Beto and Caio stay
+    // direct between them. Brake off: everyone direct again.
+    await js(W[0], 'window.__bando.engine.vozFrear(120000); return 1');
+    const freou = await waitAll([1, 2], `const e = window.__bando.engine; return e.sfuPeers.get(${JSON.stringify(ids[0])})?.active === 'sfu'`, 30000, 'freio: Beto e Caio passam a ouvir a Ana pelo SFU');
+    if (freou) {
+      await wait(2500);
+      const viaFreio = (i, j) => (i === 0 || j === 0 ? 'sfu' : 'voz');
+      await hearAll([0, 1, 2], viaFreio, 'freio: a voz da Ana sobe uma vez (SFU), Beto-Caio seguem direto');
+      ok((await js(W[0], 'return window.__bando.engine.vozes.size')) === 0, 'freio: a Ana não manda mais cópia direta pra ninguém');
+      await js(W[0], 'window.__bando.engine.vozFrear(0); return 1');
+      await waitAll([0, 1, 2], 'const e = window.__bando.engine; return [...e.sfuPeers.values()].every((p) => p.active === "voz")', 60000, 'freio desligado: todo mundo direto de novo');
+      await wait(1500);
+      await hearAll([0, 1, 2], 'voz', 'depois do freio: as 6 direções direto de novo');
+    }
+
     // 4. Caio leaves: back to the plain direct link.
     await leave(2);
     await waitAll([0, 1], 'const e = window.__bando.engine; return e.mode === "p2p" && e.peers.size === 1 && e.vozes.size === 0 && !e.sfu', 30000, 'Caio saiu: Ana e Beto no direto de sempre, ligações de voz fechadas');
