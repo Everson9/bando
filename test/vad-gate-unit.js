@@ -55,6 +55,15 @@ run(g, 0.5, -30, 0.9);
 const during = run(g, 0.2, -30, 0.05), after = run(g, 2.0, -30, 0.05);
 ok(Math.abs(during - -30) < 1, 'acabou a fala: segura aberto 300 ms (fim de palavra não corta)', during.toFixed(1));
 ok(after < -58, 'depois do hold: desce até o piso', after.toFixed(1));
+// 19/10: a loud background (no voice) must not keep leaking at -30 dB below: after 1 s closed the gate
+// goes down to -70, whatever the sensitivity. A short pause between words keeps the -30 floor.
+g = mk();
+const fundo = run(g, 3, -20, 0.05);
+ok(fundo < -85, 'barulho alto sem voz por 3 s: desce até -70 dB abaixo (não vaza mais)', fundo.toFixed(1) + ' dBFS');
+g = mk();
+run(g, 0.5, -30, 0.9);
+const pausa = run(g, 1.2, -20, 0.05);
+ok(pausa > -55 && pausa < -44, 'pausa curta entre palavras: fica no piso de -30 (sem cortar seco)', pausa.toFixed(1) + ' dBFS');
 // Never a hard jump: per-sample gain change is small (soft ramps, no clicks).
 g = mk();
 let maxStep = 0, prev = null;
