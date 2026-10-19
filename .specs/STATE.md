@@ -1,5 +1,10 @@
 # STATE
 
+## 19/10 noite: 0.2.54 PUBLICADA no Windows (tag v0.2.54 = 05f8ef4); Mac no Codemagic build 6ad698755a7ff10614b77ff9
+- Leva: luta 2ª seguida (135ef84), live preta (195d9cd), Sensibilidade do mic com piso -70 dB depois de 1 s (71fdf00), correções da revisão (6fb712d: pacote de luta sem mid de app 0.2.53 com tick muito à frente é descartado; vigia do vídeo preto parada com app minimizado e relatório com uid).
+- Codex sem créditos (dono não pagou): revisão por subagente Claude em contexto limpo, 5 achados, 4 corrigidos; o 5º (início da primeira palavra depois de silêncio longo pode perder ~10-20 ms) fica de olho.
+- Sem deploy do servidor (worker igual ao d7961637). Testes: voz-direta TUDO OK, sim-luta TUDO OK, luta-rollback, vad-gate-unit.
+
 ## 19/10: Sensibilidade do mic não mudava o vazamento (71fdf00, não publicada)
 - Causa: o portão de voz fechado só abaixava 30 dB (piso pras pausas entre palavras); barulho alto passava atenuado e contava como vazamento, e o slider só mexe no limiar de abrir. Agora, 1 s fechado, desce até -70 dB; pausa curta mantém -30. test/vad-gate-unit.js verde (2 casos novos).
 - Fila pra próxima versão (nada publicado desde a 0.2.53): luta 2ª seguida (135ef84), live preta (195d9cd, falta rodar test/voz-direta.js com o dono fora do jogo), mic (71fdf00). Codex antes de publicar.
