@@ -263,6 +263,8 @@ app.whenReady().then(async () => {
       await waitAll([0, 1, 2], 'const e = window.__bando.engine; return [...e.sfuPeers.values()].every((p) => p.active === "voz")', 60000, 'freio desligado: todo mundo direto de novo');
       await wait(1500);
       await hearAll([0, 1, 2], 'voz', 'depois do freio: as 6 direções direto de novo');
+      ok(await waitAll([0], 'return !window.__bando.engine.sfuMine?.mic', 30000), 'depois do freio: a cópia da Ana no servidor fecha (upload volta ao de antes)');
+      await hearAll([0, 1, 2], 'voz', 'com a cópia do servidor fechada: as 6 direções seguem direto');
     }
 
     // 4. Caio leaves: back to the plain direct link.
