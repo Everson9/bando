@@ -2897,17 +2897,20 @@ setInterval(async () => {
 // report (live-freeze, via 'elemento') so the cause shows in the panel.
 const blackSince = new WeakMap();
 setInterval(() => {
-  if (!engine.roomId) return;
-  for (const v of $$('#stage video')) {
+  // minimized (friends play with the app hidden): Chromium may decode no frame then, not a black live
+  if (!engine.roomId || document.hidden) return;
+  for (const v of $('#stage video')) {
     const s = v.srcObject, tr = s?.getVideoTracks?.()[0];
-    if (!tr || tr.readyState !== 'live' || tr.muted || v.videoWidth > 0) { blackSince.delete(v); continue; }
+    if (!tr || v.videoWidth > 0) { blackSince.delete(v); continue; }
+    if (tr.readyState !== 'live' || tr.muted) continue;   // nothing arriving: not this case (keeps the tries)
     const now = Date.now(), b = blackSince.get(v);
     if (!b || b.s !== s) { blackSince.set(v, { s, since: now, tries: 0 }); continue; }
     if (now - b.since < 3000 || b.tries >= 3) continue;
     b.since = now;
     if (!b.tries++) {
-      const tile = v.closest('[data-stats]')?.dataset.stats || '';
-      sendCallReport('live-freeze', { via: 'elemento', tile: tile.split('|')[1] || tile, rs: v.readyState, paused: v.paused });
+      const sid = (v.closest('[data-stats]')?.dataset.stats || '').split('|')[0];
+      const p = (S.voice[engine.roomId] || []).find((x) => x.socketId === sid);
+      sendCallReport('live-freeze', { uid: p?.userId, via: 'elemento', reason: `video preto rs${v.readyState}${v.paused ? ' pausado' : ''}` });
     }
     v.srcObject = null; v.srcObject = s; v.play().catch(() => {});
   }

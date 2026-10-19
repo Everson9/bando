@@ -193,8 +193,12 @@ export class LutaView {
     if (this.canal && d.matchId === this.canalMid) this.canal.sinal(d.epoch, d.data);
   }
   pacote(m) {
-    // an older app's last fight still ticking can send its inputs over this channel: those carry another match
+    // The last fight's session, still ticking, can send over this channel: those carry another match. An
+    // opponent on 0.2.53 sends no mid; its old fight shows as a tick far beyond this fight's clock (its ack
+    // would make the new session skip its first inputs and freeze at tick 8).
     if (m.mid != null && m.mid !== this.canalMid) return;
+    const L = this.tb?.matchId === this.canalMid ? this.tb.luta : null;
+    if (m.mid == null && m.t === 'in' && L?.inicio && Number(m.atual) > Math.max(0, (this.o.now() - L.inicio) * 0.06) + 120) return;
     const sess = this.matchId === this.canalMid ? this.sess : null;
     if (m.t === 'in') {
       if (sess) sess.receber(m);
