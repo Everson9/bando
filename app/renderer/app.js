@@ -2340,23 +2340,74 @@ function mediaMenu(g, kind, item, e) {
 // Upload flow for emotes, stickers and sounds: pick file → validate → name it → upload.
 // Pictures are converted to WebP first (shrinkImage); sounds are always re-encoded to a <= 10 s
 // Opus clip (media.js), and longer ones open the trim editor to choose which 10 s.
+// A sound starts with a choice (plan som-por-link.md): paste a link (Myinstants page or direct audio
+// link, fetched by the main process: app/sound-link.js) or pick a file. Emotes/stickers pick a file.
+const pickFile = (accept) => new Promise((res) => { const i = document.createElement('input'); i.type = 'file'; i.accept = accept; i.onchange = () => res(i.files[0] || null); i.click(); });
+const SOUND_ACCEPT = 'audio/*,.mp3,.ogg,.wav,.m4a';
 async function addMediaFlow(g, kind) {
-  const accept = kind === 'sound' ? 'audio/*,.mp3,.ogg,.wav,.m4a' : 'image/png,image/jpeg,image/webp,image/gif';
-  const file = await new Promise((res) => { const i = document.createElement('input'); i.type = 'file'; i.accept = accept; i.onchange = () => res(i.files[0] || null); i.click(); });
+  if (kind === 'sound') return soundSourceForm(g);
+  const file = await pickFile('image/png,image/jpeg,image/webp,image/gif');
   if (file) return openMediaForm(g, kind, file);
+}
+function soundSourceForm(g) {
+  let closed = false;
+  const m = modal(`
+    <form class="sound-src">
+      <div class="modal-head"><h2>Novo som</h2><p>Cola o link de um som ou escolhe um arquivo do PC.</p></div>
+      <div class="modal-body">
+        <div class="field">
+          <span id="sound-link-label">Link do som</span>
+          <div class="link-row">
+            <input name="link" type="text" inputmode="url" spellcheck="false" autocomplete="off" maxlength="500" aria-labelledby="sound-link-label" placeholder="myinstants.com/pt/instant/…">
+            <button class="btn primary" data-fetch>Buscar som</button>
+          </div>
+          <small class="link-hint">Página de som do Myinstants ou link direto de áudio (.mp3, .ogg…)</small>
+        </div>
+        <p class="form-error" role="alert"></p>
+        <div class="or-line" aria-hidden="true">ou</div>
+        <button type="button" class="btn" data-file>${icon('clip')}Escolher arquivo do PC</button>
+      </div>
+      <div class="modal-foot"><button type="button" class="btn ghost" data-x>Cancelar</button></div>
+    </form>`, { onClose: () => { closed = true; } });
+  const input = $('[name=link]', m.el), btn = $('[data-fetch]', m.el), err = $('.form-error', m.el);
+  window.bando?.soundClipLink?.().then((link) => { if (link && !input.value && !closed) { input.value = link; input.select(); } }).catch(() => {});
+  $('[data-x]', m.el).onclick = () => m.close();
+  $('[data-file]', m.el).onclick = () => {
+    m.close();
+    pickFile(SOUND_ACCEPT).then((file) => file && openMediaForm(g, 'sound', file));
+  };
+  $('form', m.el).onsubmit = async (e) => {
+    e.preventDefault();
+    const url = input.value.trim();
+    if (!url) { err.textContent = 'Cola um link primeiro'; return input.focus(); }
+    err.textContent = '';
+    btn.disabled = input.disabled = true; btn.textContent = 'Buscando…';
+    let r;
+    try { r = await window.bando.soundFromLink(url); } catch { r = { ok: false, error: 'Não achei som nesse link' }; }
+    if (closed) return;
+    const again = (msg) => { btn.disabled = input.disabled = false; btn.textContent = 'Buscar som'; err.textContent = msg; input.focus(); };
+    if (!r?.ok) return again(r?.error || 'Não achei som nesse link');
+    // This step stays open (link kept) until the audio decodes: a bad file shows its error here.
+    btn.textContent = 'Abrindo…';
+    const opened = await openMediaForm(g, 'sound', new File([r.bytes], `${r.name || 'som'}.${r.ext}`), { onError: (msg) => !closed && again(msg) });
+    if (opened) m.close();
+  };
 }
 const MEDIA_MAX = { emote: 512 * 1024, sticker: 2 * 1024 * 1024 };
 const fmtSec = (s) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0').replace('.', ',')}`;
-async function openMediaForm(g, kind, file) {
+// Resolves the modal once the form is on screen, false when the file was refused (toast, or opts.onError
+// when the caller shows the message itself: the sound-by-link step).
+async function openMediaForm(g, kind, file, opts = {}) {
   const max = MEDIA_MAX[kind];
   const sizeLabel = (n) => (n >= 1048576 ? n / 1048576 + ' MB' : n / 1024 + ' KB');
+  const refuse = (msg) => { if (opts.onError) opts.onError(msg); else toast(msg, true); return false; };
   // A still picture may shrink under the limit once converted: checked again after shrinkImage.
-  if (kind !== 'sound' && file.size > max && !shrinkable(file)) return toast(`Arquivo grande demais (máx. ${sizeLabel(max)})`, true);
+  if (kind !== 'sound' && file.size > max && !shrinkable(file)) return refuse(`Arquivo grande demais (máx. ${sizeLabel(max)})`);
   let buf = null;
   if (kind === 'sound') {
-    if (file.size > 40 * 1024 * 1024) return toast('Áudio grande demais (máx. 40 MB)', true);
-    try { buf = await audioOut().decodeAudioData(await file.arrayBuffer()); } catch { return toast('Não consegui ler esse áudio', true); }
-    if (buf.duration > 15 * 60) return toast('Áudio longo demais (máx. 15 min). Corta um pedaço antes.', true);
+    if (file.size > 40 * 1024 * 1024) return refuse('Áudio grande demais (máx. 40 MB)');
+    try { buf = await audioOut().decodeAudioData(await file.arrayBuffer()); } catch { return refuse('Não consegui ler esse áudio'); }
+    if (buf.duration > 15 * 60) return refuse('Áudio longo demais (máx. 15 min). Corta um pedaço antes.');
   }
   const long = !!buf && buf.duration > SOUND_MAX + 0.05;
   const preview = kind === 'sound' ? null : URL.createObjectURL(file);

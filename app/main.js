@@ -202,6 +202,16 @@ ipcMain.handle('asset:read', async (_, name) => {
   return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
 });
 
+// Soundboard sound from a link (Myinstants page or a direct audio link): app/sound-link.js.
+// Node's http/https (pinnedFetch), not net.fetch: each redirect hop comes back to be checked by hand,
+// and the socket only connects to an address already checked (same path test/sound-link-real.js runs).
+const soundLink = require('./sound-link');
+const soundLookup = (host, opts) => require('dns').promises.lookup(host, opts);
+const soundFetch = soundLink.pinnedFetch(soundLookup);
+ipcMain.handle('sound:fromLink', (_, url) => soundLink.fetchSoundFromLink(String(url ?? '').slice(0, 1000), { fetchImpl: soundFetch, lookup: soundLookup }));
+// Electron 44: clipboard.readText returns a Promise (awaiting also covers the older sync form).
+ipcMain.handle('sound:clipLink', async () => soundLink.linkFromClipboard(await clipboard.readText()));
+
 // YouTube answers Cloudflare's servers with a bot wall for playlists; asked from the user's own
 // connection it doesn't. The radio reads the list here and hands it to the server.
 ipcMain.handle('yt:playlist', async (_, listId) => {
