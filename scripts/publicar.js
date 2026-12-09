@@ -3,6 +3,7 @@
 // Mac build from GitHub Actions dropped into dist/).
 //   node scripts/publicar.js            -> publishes whatever exists in dist/, then deletes old
 //                                          installers from the bucket (scripts/limpar-instaladores.js)
+//   node scripts/publicar.js --dist=D:/x  -> same, from installers in another folder
 //   node scripts/publicar.js --dry      -> publishes nothing, only lists which installers would go
 const { execFileSync } = require('child_process');
 const limpeza = require('./limpar-instaladores');
@@ -20,6 +21,8 @@ const web = path.join(root, 'web');
 const arg = (k) => (process.argv.find((a) => a.startsWith(`--${k}=`)) || '').split('=')[1];
 const version = arg('version') || require(path.join(root, 'package.json')).version;
 const only = arg('only');
+// --dist=<dir>: installers somewhere else (CI artifacts downloaded to another disk).
+const dist = arg('dist') ? path.resolve(arg('dist')) : path.join(root, 'dist');
 const files = { win: 'Bando-Setup.exe', mac: 'Bando-Mac.dmg' };
 
 // Keep what's already published for platforms we're not uploading now.
@@ -33,8 +36,8 @@ const put = (key, file, type) => execFileSync('npx', ['wrangler', 'r2', 'object'
 
 // A stale Windows build left in dist/ must never go out under the new version's label: the
 // installer's own latest.yml says which version it is.
-if (only !== 'mac' && fs.existsSync(path.join(root, 'dist', files.win))) {
-  const yml = path.join(root, 'dist', 'latest.yml');
+if (only !== 'mac' && fs.existsSync(path.join(dist, files.win))) {
+  const yml = path.join(dist, 'latest.yml');
   const built = fs.existsSync(yml) && (/^version:\s*(\S+)/m.exec(fs.readFileSync(yml, 'utf8')) || [])[1];
   if (built !== version) { console.error(`dist/latest.yml é da versão ${built || '?'}, não ${version}: instalador do Windows velho em dist/. Nada publicado.`); process.exit(1); }
 }
@@ -42,13 +45,13 @@ if (only !== 'mac' && fs.existsSync(path.join(root, 'dist', files.win))) {
 let any = false;
 for (const [platform, name] of Object.entries(files)) {
   if (only && platform !== only) continue;
-  const file = path.join(root, 'dist', name);
+  const file = path.join(dist, name);
   if (!fs.existsSync(file)) continue;
   any = true;
   put('release/' + name, file, 'application/octet-stream');
   meta[platform] = { version, size: fs.statSync(file).size };
   // Mac self-update (app/main.js update:macInstall) downloads the zip and checks its size + sha256.
-  const zip = platform === 'mac' && path.join(root, 'dist', 'Bando-Mac.zip');
+  const zip = platform === 'mac' && path.join(dist, 'Bando-Mac.zip');
   if (zip && fs.existsSync(zip) && fs.statSync(zip).mtimeMs + 3600e3 < fs.statSync(file).mtimeMs) {
     console.error('dist/Bando-Mac.zip é mais velho que o dmg: zip de outro build. Nada publicado.'); process.exit(1);
   }
@@ -62,11 +65,11 @@ for (const [platform, name] of Object.entries(files)) {
 if (!any) { console.error('Nada em dist/ — rode npm run instalador'); process.exit(1); }
 // Windows auto-update feed (electron-updater): latest.yml points at Bando-Setup.exe.
 for (const [name, type] of only === 'mac' ? [] : [['Bando-Setup.exe.blockmap', 'application/octet-stream'], ['latest.yml', 'text/yaml']]) {
-  const file = path.join(root, 'dist', name);
+  const file = path.join(dist, name);
   if (fs.existsSync(file)) put('update/' + name, file, type);
 }
 meta.version = [meta.win?.version, meta.mac?.version].filter(Boolean).sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))[0] || version;
-const metaFile = path.join(root, 'dist', 'latest.json');
+const metaFile = path.join(dist, 'latest.json');
 fs.writeFileSync(metaFile, JSON.stringify(meta));
 put('release/latest.json', metaFile, 'application/json');
 console.log('Publicado:', JSON.stringify(meta));
