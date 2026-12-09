@@ -667,7 +667,8 @@ export class VoiceEngine extends EventTarget {
     if (s.noise === true || s.noise === 'rnnoise' || s.noise === 'browser') s.noise = 'ai';
     if (s.noise === false) s.noise = 'off';
     // macOS: ask the system once; denied = no getUserMedia at all (each one would prompt again).
-    if (window.bando?.micAccess && !(await window.bando.micAccess())) {
+    // No answer (a test main without the handler, an old main): go on to getUserMedia as before.
+    if (window.bando?.micAccess && !(await window.bando.micAccess().catch(() => true))) {
       throw Object.assign(new Error('mic access denied'), { denied: true });
     }
     const constraints = (deviceId) => ({
@@ -952,7 +953,7 @@ export class VoiceEngine extends EventTarget {
     } catch (e) {
       this.mic = null;
       this.#emit('error', 'Sem acesso ao microfone — entrou só ouvindo.');
-      if (e?.denied && !this.micSettingsShown) { this.micSettingsShown = true; window.bando?.micSettings?.(); }
+      if (e?.denied && !this.micSettingsShown) { this.micSettingsShown = true; window.bando?.micSettings?.()?.catch?.(() => {}); }
     }
     this.micRetries = 0;
     if (this.mic) this.mic.getAudioTracks().forEach((t) => (t.enabled = this.#micOpen()));

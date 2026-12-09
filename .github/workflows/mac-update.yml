@@ -1,0 +1,102 @@
+name: Mac update + mic
+
+# Two macOS regressions checked on real Macs (and the mic one on Windows too):
+# - mic-flood: a mic that dies right after opening must not be reopened forever (each reopen was a
+#   permission prompt on Mac). Control run against main's rtc.js must FAIL, proving the test bites.
+# - self-update: an old Bando.app in /Applications updates itself from the zip a local server offers.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'app/**'
+      - 'web/src/**'
+      - 'scripts/publicar.js'
+      - 'test/mic-flood.js'
+      - 'test/mac-update.mjs'
+      - '.github/workflows/mac-update.yml'
+  push:
+    tags: ['v*']
+
+concurrency:
+  group: mac-update-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mic-flood:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      npm_config_yes: 'true'
+      WRANGLER_SEND_METRICS: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Mic that keeps dying is reopened at most a few times, and comes back
+        shell: bash
+        run: npx electron test/mic-flood.js
+      - name: Control - main's rtc.js (before the fix) must fail this test
+        if: github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          git show origin/main:app/renderer/rtc.js > app/renderer/rtc.js
+          if grep -q micRetries app/renderer/rtc.js; then echo "main already has the fix: control skipped"; exit 0; fi
+          if PORT=8872 npx electron test/mic-flood.js; then echo "::error::the test passed on the old code: it does not catch the bug"; exit 1; fi
+          echo "control ok: the old code fails the test"
+
+  self-update:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    env:
+      npm_config_yes: 'true'
+      WRANGLER_SEND_METRICS: 'false'
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Old app (0.0.1) installed in /Applications
+        run: |
+          npx electron-builder --mac dir --arm64 --publish never -c.extraMetadata.version=0.0.1 -c.directories.output=dist-old
+          rm -rf /Applications/Bando.app
+          ditto dist-old/mac-arm64/Bando.app /Applications/Bando.app
+          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" /Applications/Bando.app/Contents/Info.plist
+      - name: New version zip (what the CI publishes)
+        run: |
+          npx electron-builder --mac zip --arm64 --publish never
+          ls -la dist
+          unzip -l dist/Bando-Mac.zip | head -5
+      - name: Local server offering the new zip
+        run: |
+          V=$(node -p "require('./package.json').version")
+          SIZE=$(stat -f%z dist/Bando-Mac.zip)
+          SHA=$(shasum -a 256 dist/Bando-Mac.zip | cut -d' ' -f1)
+          echo "{\"version\":\"$V\",\"mac\":{\"version\":\"$V\",\"size\":1,\"zip\":{\"size\":$SIZE,\"sha256\":\"$SHA\"}}}" > /tmp/release.json
+          cat /tmp/release.json
+          cd web
+          npx wrangler@4.103.0 r2 object put bando-files/release/latest.json --local --persist-to /tmp/bando-up --file /tmp/release.json --content-type application/json
+          npx wrangler@4.103.0 r2 object put bando-files/release/Bando-Mac.zip --local --persist-to /tmp/bando-up --file ../dist/Bando-Mac.zip --content-type application/zip
+          nohup npx wrangler@4.103.0 dev --port 8799 --compatibility-date 2026-06-24 --persist-to /tmp/bando-up > /tmp/wrangler.log 2>&1 &
+          for i in $(seq 1 90); do curl -sf http://localhost:8799/ > /dev/null && break; sleep 2; done
+          curl -s http://localhost:8799/download/info; echo
+          curl -sI http://localhost:8799/download/mac-zip | head -5
+      - name: Old app updates itself in place
+        run: |
+          EXPECT_VERSION=$(node -p "require('./package.json').version") SERVER=http://localhost:8799 node test/mac-update.mjs /Applications/Bando.app
+      - if: failure()
+        run: |
+          cat /tmp/wrangler.log | tail -50 || true
+          ls -la /Applications | grep -i bando || true
+          ls -la ~/Library/Application\ Support/Bando 2>/dev/null || true
