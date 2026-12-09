@@ -36,7 +36,7 @@ const ok = (c, label, extra = '') => { console.log((c ? 'PASS ' : 'FAIL ') + lab
 let server = null;
 async function startServer() {
   server = spawn('npx', ['wrangler', 'dev', '--port', String(PORT), '--compatibility-date', '2026-06-24', '--persist-to', PERSIST], { cwd: path.join(__dirname, '..', 'web'), shell: true, stdio: 'ignore', detached: !WIN, env: { ...process.env, ELECTRON_RUN_AS_NODE: '' } });
-  for (let i = 0; i < 90; i++) { await wait(1000); try { if ((await fetch(SERVER + '/')).ok) return; } catch {} }
+  for (let i = 0; i < 180; i++) { await wait(1000); try { if ((await fetch(SERVER + '/')).ok) return; } catch {} }
   throw new Error('server did not start');
 }
 function stopServer() {
