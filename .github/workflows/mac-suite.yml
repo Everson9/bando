@@ -14,7 +14,7 @@ name: Mac suite
 #   native-audio-unit (Windows native capture module), sfu-3mais, sfu-live, sfu-p2p-safe (production
 #   SFU with the shared zzsfu_* accounts; only one such test may run at a time, voz-direta is it),
 #   sound-link-real (third-party site), e2e.js (Windows workflow e2e-windows.yml), golf-fotos (photos
-#   for the owner, no checks), smoke-app / mac-update (mac-tests.yml, mac-update.yml).
+#   for the owner, no checks), smoke-app / mac-update / mic-flood (mac-tests.yml, mac-update.yml).
 on:
   workflow_dispatch:
     inputs:
