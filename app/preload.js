@@ -39,6 +39,8 @@ contextBridge.exposeInMainWorld('bando', {
     pidOf: (sourceId) => ipcRenderer.invoke('audio:pidOf', String(sourceId || '')),
   },
   ytPlaylist: (listId) => ipcRenderer.invoke('yt:playlist', listId),
+  soundFromLink: (url) => ipcRenderer.invoke('sound:fromLink', String(url ?? '')),
+  soundClipLink: () => ipcRenderer.invoke('sound:clipLink'),
   activity: {
     scan: (opts) => ipcRenderer.invoke('activity:scan', opts),
     windows: () => ipcRenderer.invoke('activity:windows'),

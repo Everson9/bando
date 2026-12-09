@@ -79,6 +79,16 @@ svg.i { width: 20px; height: 20px; flex: none; stroke: currentColor; fill: none;
 }
 .field input:focus, .input:focus, .field select:focus { border-color: var(--accent); }
 .form-error { min-height: 20px; margin: 0; color: var(--danger); font-size: 15px; }
+/* Novo som: link or file (plan som-por-link.md) */
+.sound-src .link-row { display: flex; gap: 8px; }
+.sound-src .link-row input { flex: 1; min-width: 0; }
+.sound-src .link-row .btn { height: 42px; }
+.sound-src .link-hint { font-size: 13px; font-weight: 600; color: var(--muted); }
+/* empty error collapses (cancels the body's 14px gap) but stays in the tree: role=alert is still announced */
+.sound-src .form-error { min-height: 0; }
+.sound-src .form-error:empty { margin-top: -14px; }
+.or-line { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 13px; font-weight: 600; }
+.or-line::before, .or-line::after { content: ''; flex: 1; height: 1px; background: var(--line); }
 
 /* ---------- auth ---------- */
 .auth { height: calc(100% - 34px); display: grid; grid-template-columns: 1.1fr 1fr; align-items: center; padding: 0 6vw; gap: 6vw; }
