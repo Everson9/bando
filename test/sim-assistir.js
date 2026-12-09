@@ -133,6 +133,7 @@ async function main() {
   // What YouTube shows when it doesn't play (a CI machine's IP can get the bot check): the player's text too.
   if (a.yt !== 1 || b.yt !== 1) {
     const f = ana.webContents.mainFrame.framesInSubtree.find((x) => /youtube/.test(x.url));
+    console.log('  watch.stats:', JSON.stringify(await js(ana, 'return window.__bando.watch.stats')), 'toasts:', JSON.stringify(await js(ana, `return [...document.querySelectorAll('.toast')].map((t) => t.textContent)`)));
     console.log('  player:', f ? JSON.stringify((await f.executeJavaScript('document.body.innerText').catch((e) => String(e))).slice(0, 300)) : 'sem iframe do YouTube');
     if (process.env.SHOTS) { fs.mkdirSync(process.env.SHOTS, { recursive: true }); fs.writeFileSync(path.join(process.env.SHOTS, 'assistir-nao-tocou.png'), (await ana.webContents.capturePage()).toPNG()); }
   }
