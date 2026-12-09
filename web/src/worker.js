@@ -115,6 +115,8 @@ const BROWSER = {
   cookie: 'CONSENT=YES+1; SOCS=CAI',
 };
 const MUSIC_QUEUE = 100;
+const MUSIC_CATALOG = 300; // songs kept per bando in the Rádio catalog (plan radio-catalogo.md)
+const MUSIC_RECENT = 50; // history entries per bando
 const WATCH_QUEUE = 30; // "Assistir junto" (plan youtube-junto.md): videos waiting in a room
 // Token cost of the events that write to storage (see the write brake in webSocketMessage).
 const WRITE_COST = { 'game:leave': 1, 'game:ready': 1, 'game:open': 2, 'game:sit': 1, 'game:stand': 1, 'game:start': 1, 'game:move': 1, 'game:resign': 1, 'game:draw': 1, 'game:wo': 1, 'game:close': 1, 'msg:send': 1, 'msg:edit': 1, 'msg:react': 1, 'guild:create': 5, 'channel:create': 2, 'channel:rename': 1, 'profile:update': 1, 'games:add': 1, 'guild:nick': 1, 'apoio:marcar': 1, 'apoio:tirar': 1 };
@@ -481,6 +483,7 @@ export class Hub extends DurableObject {
     this.toUsers(g.members, 'guild:delete', { guildId: g.id });
     delete this.guilds[g.id]; this.unstore('guild', g.id);
     this.sql.exec('DELETE FROM kv WHERE k = ?', 'rank:' + g.id);
+    this.sql.exec('DELETE FROM kv WHERE k = ?', 'musiccat:' + g.id);
     for (const ch of g.channels) await this.deleteChannelMessages(ch.id);
     const items = Object.values(g.media || {}).flat();
     for (const it of items) await this.dropFiles([it.url], it.by);
@@ -946,6 +949,34 @@ export class Hub extends DurableObject {
     }
     st.current = next ? { ...next, startedAt: Date.now() + 1500, pausedAt: null } : null;
     this.musicSet(roomId, st);
+    if (next) try { this.musicCatalogAdd(roomId, next); } catch {}
+  }
+  // Bando's catalog (plan radio-catalogo.md): most played + recent history, one kv row per bando
+  // (1 row written per song started). The same song within 10 min doesn't count again (loop).
+  musicCatalogGet(guildId) {
+    const row = [...this.sql.exec('SELECT v FROM kv WHERE k = ?', 'musiccat:' + guildId)][0];
+    return row ? JSON.parse(row.v) : { songs: {}, recent: [] };
+  }
+  musicCatalogAdd(roomId, song) {
+    const g = Object.values(this.guilds).find((x) => x.channels.some((c) => c.id === roomId));
+    if (!g) return;
+    const sk = song.id || ('q:' + `${song.title}|${song.author || ''}`.toLowerCase().slice(0, 140));
+    const cat = this.musicCatalogGet(g.id);
+    const now = Date.now();
+    const s = cat.songs[sk];
+    if (s && now - s.last < 10 * 60 * 1000) return;
+    cat.songs[sk] = { id: song.id || null, title: song.title, author: song.author || '', src: song.src || null, plays: (s?.plays || 0) + 1, last: now, by: song.by || '' };
+    cat.recent.unshift({ sk, at: now, by: song.by || '' });
+    cat.recent = cat.recent.slice(0, MUSIC_RECENT);
+    const keys = Object.keys(cat.songs);
+    if (keys.length > MUSIC_CATALOG) {
+      const keep = new Set(cat.recent.map((r) => r.sk));
+      keys.filter((k) => !keep.has(k))
+        .sort((a, b) => cat.songs[a].plays - cat.songs[b].plays || cat.songs[a].last - cat.songs[b].last)
+        .slice(0, keys.length - MUSIC_CATALOG)
+        .forEach((k) => delete cat.songs[k]);
+    }
+    this.sql.exec('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', 'musiccat:' + g.id, JSON.stringify(cat));
   }
   // Music events of a room run one at a time: a YouTube lookup in the middle must not let a second
   // "ended"/"skip" read the same state and skip twice.
@@ -2231,6 +2262,17 @@ export class Hub extends DurableObject {
       'music:get': H(function ({ me, d }) {
         if (!this.access(me.id, d.roomId)) return { ok: false };
         return { ok: true, state: this.musicGet(d.roomId), now: Date.now() };
+      }),
+
+      // Catalog of the bando (plan radio-catalogo.md): top songs by plays and the last ones played.
+      'music:catalog': H(function ({ me, d }) {
+        const g = Object.hasOwn(this.guilds, String(d.guildId)) ? this.guilds[d.guildId] : null;
+        if (!g || !g.members.includes(me.id)) return { ok: false };
+        const cat = this.musicCatalogGet(g.id);
+        const pub = (sk) => { const s = cat.songs[sk]; return s && { sk, id: s.id, title: s.title, author: s.author, src: s.src, plays: s.plays, last: s.last }; };
+        const top = Object.keys(cat.songs).sort((a, b) => cat.songs[b].plays - cat.songs[a].plays || cat.songs[b].last - cat.songs[a].last).slice(0, 50).map(pub);
+        const recent = cat.recent.map((r) => { const s = pub(r.sk); return s && { ...s, at: r.at, by: r.by }; }).filter(Boolean);
+        return { ok: true, top, recent, now: Date.now() };
       }),
 
       'music:add': H(async function ({ ws, att, me, d }) {

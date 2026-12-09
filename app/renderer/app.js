@@ -308,12 +308,27 @@ function alertUser(title, body) {
 function copyText(text) {
   return (window.bando.copy ? window.bando.copy(text) : navigator.clipboard.writeText(text)).catch(() => navigator.clipboard?.writeText(text));
 }
+// At most TOAST_MAX on screen (the oldest leaves), and the same text again bumps a "×N" on the one
+// already showing instead of stacking: a soundboard spammed with the stage hidden piled a toast per
+// sound up the whole window (09/12).
+const TOAST_MAX = 3;
 function toast(text, bad, ms = 3200) {
+  const box = $('#toasts');
+  const same = [...box.children].find((t) => t.dataset.text === text && t.classList.contains('bad') === !!bad);
+  if (same) {
+    same.dataset.n = +(same.dataset.n || 1) + 1;
+    same.textContent = `${text} ×${same.dataset.n}`;
+    clearTimeout(same.timer);
+    same.timer = setTimeout(() => same.remove(), ms);
+    return;
+  }
   const el = document.createElement('div');
   el.className = 'toast' + (bad ? ' bad' : '');
   el.textContent = text;
-  $('#toasts').append(el);
-  setTimeout(() => el.remove(), ms);
+  el.dataset.text = text;
+  box.append(el);
+  while (box.children.length > TOAST_MAX) box.firstElementChild.remove();
+  el.timer = setTimeout(() => el.remove(), ms);
 }
 
 let modalStack = [];
@@ -2630,6 +2645,7 @@ function soundBubble(userId, text) {
   const p = (S.voice[engine.roomId] || []).find((x) => x.userId === userId);
   const tile = p && (tileEls.get('av:' + p.socketId) || tileEls.get('cam:' + p.socketId));
   if (!tile) return toast(`${user(userId).name}: ${text}`);
+  $('.sound-bubble', tile)?.remove(); // one bubble per tile: the newest sound wins
   const b = document.createElement('div');
   b.className = 'sound-bubble';
   b.textContent = text;
@@ -4342,7 +4358,12 @@ function renderMusicPanel(stage) {
   const cur = st.current;
   const paused = cur?.pausedAt != null;
   const loop = st.loop || 'off';
-  const sig = JSON.stringify([cur?.key, paused, loop, st.queue.map((q) => q.key), music.busy, music.flash?.text]);
+  const g = guildOfChannel(engine.roomId);
+  const tab = g ? S.musicTab || 'queue' : 'queue'; // a call outside a bando has no catalog
+  const cat = g && music.catalog?.guildId === g.id ? music.catalog : null;
+  // The catalog is asked for when its tab is showing: on open, then again after each new song.
+  if (g && tab !== 'queue' && (!cat || (!cat.loading && ((cur && cat.curKey !== cur.key) || (cat.failed && Date.now() - cat.at > 10000))))) loadMusicCatalog(g.id, cur?.key);
+  const sig = JSON.stringify([cur?.key, paused, loop, st.queue.map((q) => q.key), music.busy, music.flash?.text, tab, cat?.at, cat?.loading]);
   if (panel.dataset.sig === sig) return;
   panel.dataset.sig = sig;
   const draft = $('[data-url]', panel)?.value || '';
@@ -4365,7 +4386,12 @@ function renderMusicPanel(stage) {
     <form class="row" data-madd><input class="input" data-url placeholder="Nome da música ou link" style="flex:1;min-width:0" ${music.busy ? 'disabled' : ''}><button class="btn primary" ${music.busy ? 'disabled' : ''}>${music.busy ? '<i class="spin"></i>Buscando…' : 'Pôr'}</button></form>
     ${music.flash ? `<div class="music-flash ${music.flash.bad ? 'bad' : ''}">${music.flash.bad ? icon('x') : '<svg class="i check" viewBox="0 0 24 24"><path d="M5 12.5 10 17 19 7"/></svg>'}<span>${esc(music.flash.text)}</span></div>` : ''}
     <label class="field"><span>Volume da música (só pra você)</span><input type="range" min="0" max="100" value="${LS.get('musicVolume', 40)}" data-mvol style="accent-color:var(--accent)"></label>
-    <div class="row between"><span class="label">${st.queue.length ? `A seguir — ${st.queue.length}` : 'Fila vazia'}</span>${st.queue.length > 1 ? `<div class="row" style="gap:4px"><button class="btn ghost small-btn" data-mshuffle>Embaralhar</button><button class="btn ghost small-btn" data-mclear>Limpar fila</button></div>` : ''}</div>
+    <div class="pk-tabs music-tabs" role="tablist">
+      ${[['queue', `Fila${st.queue.length ? ` · ${st.queue.length}` : ''}`], ...(g ? [['top', 'Mais tocadas'], ['recent', 'Histórico']] : [])].map(([k, l]) => `<button role="tab" aria-selected="${tab === k}" class="${tab === k ? 'on' : ''}" data-mtab="${k}">${l}</button>`).join('')}
+    </div>
+    <div class="music-scroll">
+    ${tab !== 'queue' ? musicCatalogHTML(tab, cat) : `
+    ${st.queue.length > 1 ? `<div class="row" style="gap:4px;justify-content:flex-end"><button class="btn ghost small-btn" data-mshuffle>Embaralhar</button><button class="btn ghost small-btn" data-mclear>Limpar fila</button></div>` : ''}
     ${st.queue.length ? `<div class="music-queue">${st.queue.map((q, i) => `
       <div class="music-q ${music.seen.has(q.key) ? '' : 'fresh'}">
         <span class="music-n">${i + 1}</span>
@@ -4377,7 +4403,8 @@ function renderMusicPanel(stage) {
           <button class="icon-btn" data-mdown="${esc(q.key)}" title="Descer" ${i === st.queue.length - 1 ? 'disabled' : ''}>${icon('down')}</button>
           <button class="icon-btn" data-mrm="${esc(q.key)}" title="Tirar da fila">${icon('x')}</button>
         </div>
-      </div>`).join('')}</div>` : '<p class="muted small" style="margin:0">Pôr outra música com algo tocando manda ela pra cá.</p>'}`;
+      </div>`).join('')}</div>` : '<p class="muted small" style="margin:0">Pôr outra música com algo tocando manda ela pra cá.</p>'}`}
+    </div>`;
   $('[data-url]', panel).value = draft;
   st.queue.forEach((q) => music.seen.add(q.key));
   if (cur) music.shownNow = cur.key;
@@ -4412,7 +4439,52 @@ function renderMusicPanel(stage) {
   $$('[data-mjump]', panel).forEach((x) => (x.onclick = () => req('music:jump', { key: x.dataset.mjump })));
   $$('[data-mup]', panel).forEach((x) => (x.onclick = () => req('music:move', { key: x.dataset.mup, dir: -1 })));
   $$('[data-mdown]', panel).forEach((x) => (x.onclick = () => req('music:move', { key: x.dataset.mdown, dir: 1 })));
+  $$('[data-mtab]', panel).forEach((x) => (x.onclick = () => { S.musicTab = x.dataset.mtab; renderMusicPanel(stage); }));
+  // Catalog row: back into the queue (same path as typing it: YouTube id, or the name for Spotify).
+  $$('[data-mreplay]', panel).forEach((x) => (x.onclick = async () => {
+    const s = (cat?.[tab] || [])[+x.dataset.mreplay];
+    if (!s || music.busy) return;
+    const wasPlaying = !!music.state?.current;
+    music.busy = true; renderMusicPanel(stage);
+    const r = await addMusic(room, s.id ? `https://youtu.be/${s.id}` : `${s.title} ${s.author || ''}`.trim());
+    music.busy = false;
+    musicFlash(r.ok ? `${wasPlaying ? 'Na fila' : 'Tocando'}: ${s.title}` : (r.error || 'Não deu'), !r.ok);
+    if (r.ok) sound.otherJoin();
+    renderMusicPanel(stage);
+  }));
   updateMusicProgress();
+}
+
+// ---------- Rádio: catalog of the bando (plan .specs/planos/radio-catalogo.md) ----------
+async function loadMusicCatalog(guildId, curKey) {
+  const token = (loadMusicCatalog.n = (loadMusicCatalog.n || 0) + 1);
+  const prev = music.catalog?.guildId === guildId ? music.catalog : null;
+  music.catalog = { ...(prev || { top: [], recent: [] }), guildId, curKey, loading: true };
+  // The server counts the new song when it starts: ask a moment later so it's already in.
+  if (prev && curKey) await new Promise((r) => setTimeout(r, 1800));
+  const r = await net.request('music:catalog', { guildId }).catch(() => null);
+  if (token !== loadMusicCatalog.n || music.catalog?.guildId !== guildId) return; // a newer ask wins
+  music.catalog = { guildId, curKey, at: Date.now(), loading: false, top: r?.ok ? r.top : prev?.top || [], recent: r?.ok ? r.recent : prev?.recent || [], failed: !r?.ok };
+  const st = $('#stage');
+  if (st) renderMusicPanel(st);
+}
+function musicCatalogHTML(tab, cat) {
+  const list = cat?.[tab] || [];
+  if (!list.length) {
+    if (!cat || cat.loading) return '<div class="row muted small"><i class="spin"></i>Carregando…</div>';
+    if (cat.failed) return `<div class="music-empty">${icon('x')}<b>Não deu pra carregar</b><span>Tenta de novo daqui a pouco.</span></div>`;
+    return `<div class="music-empty">${icon('music')}<b>${tab === 'top' ? 'Ranking vazio' : 'Nada tocou ainda'}</b><span>O que tocar na Rádio deste bando aparece aqui${tab === 'top' ? ', das mais pedidas pras menos' : ', da mais recente pra trás'}.</span></div>`;
+  }
+  const max = Math.max(...list.map((s) => s.plays || 1));
+  return `<div class="music-queue">${list.map((s, i) => `
+    <div class="music-q cat ${tab === 'top' && i < 3 ? 'podium' : ''}" ${tab === 'top' ? `style="--share:${Math.max(4, Math.round(((s.plays || 1) / max) * 100))}%"` : ''}>
+      ${tab === 'top' ? `<span class="cat-rank">${i + 1}</span>` : ''}
+      ${musicThumb(s, 'default')}
+      <div class="music-q-txt"><b title="${esc(s.title)}">${esc(s.title)}</b>
+        <small>${srcIcon(s)}${tab === 'top' ? esc(s.author || '') : `pedido por ${esc(s.by || '?')} · ${agoMin(s.at)}`}</small></div>
+      ${tab === 'top' ? `<span class="cat-plays" title="Tocou ${s.plays} ${s.plays === 1 ? 'vez' : 'vezes'}">${s.plays}×</span>` : ''}
+      <div class="music-q-acts"><button class="icon-btn" data-mreplay="${i}" title="Pôr na fila">${icon('play')}</button></div>
+    </div>`).join('')}</div>`;
 }
 
 // ---------- members ----------

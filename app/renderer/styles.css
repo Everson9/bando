@@ -599,6 +599,23 @@ svg.i { width: 20px; height: 20px; flex: none; stroke: currentColor; fill: none;
 .music-q-acts .icon-btn { width: 28px; height: 28px; }
 .music-q-acts .icon-btn svg.i { width: 16px; height: 16px; }
 .music-q-acts .icon-btn:disabled { opacity: 0.3; cursor: default; }
+/* Rádio: tabs + only the list scrolls (plan radio-catalogo.md); the top stays put. A short window
+   (list under 140px) scrolls the whole panel instead. */
+.music-panel > * { flex-shrink: 0; }
+.music-panel > .music-scroll { flex: 1 1 auto; min-height: 140px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; margin-right: -6px; padding-right: 6px; }
+.music-tabs button { font-size: 15px; }
+.music-q.cat { overflow: hidden; }
+.music-q.cat:hover .music-q-txt { max-width: none; }
+/* plays bar: share of the most played song, along the bottom of the row */
+.music-q.cat[style]::after { content: ''; position: absolute; left: 0; bottom: 0; height: 2px; width: var(--share); background: var(--accent); opacity: 0.55; }
+.cat-rank { width: 22px; flex: none; text-align: center; font-size: 15px; font-weight: 800; color: var(--muted); font-variant-numeric: tabular-nums; }
+.music-q.podium .cat-rank { font-size: 22px; color: var(--accent); }
+.music-q.podium:first-child { background: linear-gradient(90deg, rgba(200, 242, 90, 0.1), var(--raised) 70%); }
+.cat-plays { flex: none; font-size: 14px; font-weight: 800; color: var(--text); font-variant-numeric: tabular-nums; padding: 0 4px; }
+.music-q.cat:hover .cat-plays, .music-q.cat:focus-within .cat-plays { display: none; }
+.music-empty { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 6px; padding: 28px 12px; color: var(--muted); font-size: 15px; line-height: 1.4; }
+.music-empty svg.i { width: 32px; height: 32px; color: var(--accent); opacity: 0.8; }
+.music-empty b { color: var(--text); font-size: 16px; }
 .ctl.playing { color: var(--accent); }
 .vp-music { display: flex; align-items: center; gap: 6px; margin-top: 6px; color: var(--accent); font-size: 13px; }
 .vp-music svg.i { width: 14px; height: 14px; }
