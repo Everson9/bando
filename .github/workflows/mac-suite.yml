@@ -8,7 +8,8 @@ name: Mac suite
 # Left out on purpose (need real hardware, a real screen capture of a real game, loud real audio,
 # production SFU accounts shared between tests, or are Windows-only):
 #   live-audio-echo, som-do-jogo (play real sound through the system), encoder-limit, live-bench,
-#   probe (GPU encoder probes, not pass/fail), hotkey-real, hotkey-call (real OS key presses need the
+#   probe (GPU encoder probes, not pass/fail), luta-preview (interactive preview: no checks, never exits,
+#   not muted), hotkey-real, hotkey-call (real OS key presses need the
 #   Accessibility permission), vadgate-electron (needs a recording made by tools/voice-bench),
 #   native-audio-unit (Windows native capture module), sfu-3mais, sfu-live, sfu-p2p-safe (production
 #   SFU with the shared zzsfu_* accounts; only one such test may run at a time, voz-direta is it),
@@ -58,7 +59,6 @@ jobs:
             {"id": "perfil-tela",      "run": "node test/perfil-tela.mjs"},
             {"id": "relatorio-pc",     "run": "node test/relatorio-pc.mjs"},
             {"id": "luta-servidor",    "run": "node test/luta-servidor.js"},
-            {"id": "luta-preview",     "luta": true, "run": "npx electron test/luta-preview.js"},
             {"id": "freio-relatorio",  "run": "node test/freio-relatorio.js"},
             {"id": "voz-direta",       "run": "npx electron test/voz-direta.js"},
             {"id": "call-restart-quick", "run": "QUICK=1 VERBOSE=1 npx electron test/call-restart.js"},
