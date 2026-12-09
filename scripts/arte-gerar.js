@@ -7,8 +7,8 @@ const { spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
-const REPO = 'C:/Users/Mauro Aguiar/Desktop/meuapppfoda';
-const CODEX_JS = 'C:/Users/Mauro Aguiar/AppData/Roaming/npm/node_modules/@openai/codex/bin/codex.js';
+const REPO = require('path').resolve(__dirname, '..');
+const CODEX_JS = process.env.CODEX_JS || require('path').join(process.env.APPDATA || '', 'npm/node_modules/@openai/codex/bin/codex.js');
 const LOGS = path.join(REPO, 'assets/jogo-luta/_logs');
 const WAIT_MIN = 5;
 const MAX_TRIES = 4;

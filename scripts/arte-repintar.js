@@ -8,8 +8,8 @@ const { spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
-const REPO = 'C:/Users/Mauro Aguiar/Desktop/meuapppfoda';
-const CODEX_JS = 'C:/Users/Mauro Aguiar/AppData/Roaming/npm/node_modules/@openai/codex/bin/codex.js';
+const REPO = require('path').resolve(__dirname, '..');
+const CODEX_JS = process.env.CODEX_JS || require('path').join(process.env.APPDATA || '', 'npm/node_modules/@openai/codex/bin/codex.js');
 
 const [slug, acao] = process.argv.slice(2);
 if (!slug || !acao) { console.log('uso: node scripts/arte-repintar.js <slug> <acao>'); process.exit(1); }

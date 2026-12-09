@@ -5,7 +5,7 @@ Abrir um chat NOVO no Codex por leva (ele para sozinho a cada ~22 imagens, uns 2
 ```
 Continue gerando as folhas de animação do jogo de luta.
 
-Leia C:\Users\Mauro Aguiar\Desktop\meuapppfoda\.specs\arte\prompts-animacao.md e siga as instruções do topo.
+Leia .specs\arte\prompts-animacao.md e siga as instruções do topo.
 Vá na ordem do arquivo, personagem por personagem, folha por folha.
 Antes de cada folha, confira se o arquivo do "Salvar em" já existe em assets\personagens\<slug>\folhas\. Se existir, pule. Gere só o que falta.
 Ignore o Bob Esponja (cortado do elenco).

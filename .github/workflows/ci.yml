@@ -1,0 +1,47 @@
+name: CI
+
+# Fast checks on every PR and on main: unit tests (no Electron window) and a secret scan.
+# Heavier suites (Mac app, e2e on Windows, voice bench) stay on workflow_dispatch.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Syntax
+        run: for f in app/*.js app/renderer/*.js web/src/*.js; do node --check "$f" || exit 1; done
+      - name: Unit tests
+        run: |
+          set -e
+          # native-audio-unit needs the Windows native capture module: runs only on Windows.
+          for f in test/*-unit.js test/*-unit.mjs; do
+            [ "$f" = test/native-audio-unit.js ] && continue
+            echo "::group::$f"; node "$f"; echo "::endgroup::"
+          done
+
+  secrets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
