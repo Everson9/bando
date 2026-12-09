@@ -2,14 +2,12 @@
 
 Sessões encerradas e seções antigas: texto integral em `.specs/HISTORICO.md`.
 
-## 09/12 (corrida autônoma, dono fora): fila
-- [x] PR #1 (Arthur, som por link do Myinstants/.mp3) revisado: SSRF bem fechado, nome escapado, 77 unit OK. Branch `som-por-link` com commit 4b20da3: tira o STATE.md do PR e corrige `$('#stage video')` → `$$` (vigia de live preta lançava TypeError a cada 2 s). Falta: merge.
-- [x] Histórico (471 commits) varrido por segredo: nenhum arquivo nem padrão de token.
-- [ ] Mac: atualização fica na versão antiga / baixa arquivo em vez de atualizar.
-- [ ] Mac: ao entrar na call, pedido de permissão de mic repetido ~200x.
-- [ ] Limpeza do repo + Everson9/bando público (dono autorizou 09/12) + CI/CD com runner grátis de repo público. AGENTS.md atual copiado pra AGENTS.local.md (gitignored); falta escrever AGENTS.md público + README.
-- [ ] Feature (pedido 09/12): Rádio com catálogo por bando (mais tocadas) + histórico, visual caprichado. Plano em .specs/planos/radio-catalogo.md.
-- [ ] Responsivo: soundboard com muitos sons cresce a tela sem fim; tela de pôr música idem.
+## 09/12 (corrida autônoma, dono fora)
+- **Repo Everson9/bando PÚBLICO** (dono autorizou). Histórico de 471 commits varrido por segredo antes: limpo. AGENTS.md público só com regras do projeto; rotina do ecossistema em AGENTS.local.md + CLAUDE.local.md (fora do git). README novo. Bando marcado como dupla (Arthur). CI novo (ci.yml: sintaxe + unit + gitleaks) em PR e main.
+- **Mergeados:** #2 (limpeza/público) e #1 (Arthur: som do soundboard por link do Myinstants/.mp3 + fix do seletor da vigia de live preta: `$` trocado por `$$`).
+- **PR #3 aberto** (fix/mac-mic-e-update): flood de permissão de mic no Mac (rtc.js reabria o mic a cada 700 ms sem teto; agora pergunta ao macOS 1x pelo main, negado não chama getUserMedia, teto 3 reaberturas/30 s) + Mac atualiza sozinho (CI gera Bando-Mac.zip, publicar.js sobe com sha256, worker /download/mac-zip, app baixa/confere/ditto + script sh troca o .app depois de sair, com rollback e fallback admin). Revisão em contexto limpo: 8 achados, todos corrigidos. scripts/mac-github.js: Mac pelo GitHub Actions (grátis agora).
+- **PR #4 aberto** (feat/radio-catalogo): Rádio com abas Fila · Mais tocadas · Histórico por bando (kv musiccat:<guild>, 1 linha escrita por música) e só a lista rola; toast com teto 3 e ×N (spam de soundboard com a call fora da tela empilhava toast subindo a janela). Plano .specs/planos/radio-catalogo.md.
+- **Próximo:** merge #3/#4 com CI verde → release em lote (deploy do worker junto, Codex revisa antes de publicar). A 1ª versão com o zip ainda atualiza pelo link no Mac; a seguinte troca sozinha: conferir num Mac real. Apple Developer (US$99/ano) registrado no painel como futuro.
 
 ## 19/10 noite (encerramento): 0.2.55 PUBLICADA (tag v0.2.55 = 525e5e0; Windows publicado; Mac publicado (Codemagic build 6ad6a6ccd107fa6cb21fc20e))
 - Leva: queda do pc de receber do SFU com voz direta de pé reabre só ele (máx 2/min; sem voz nele nem puxando); freio de upload da voz direta (RTT médio > 600 ms ou perda > 10% na maioria dos links por 15 s: voz sobe 1x pro SFU por 10 min, dobrando; link segura 4 s na troca; cópia do SFU fecha quando ninguém precisa). test/voz-direta.js passos 1d e 3b, TUDO OK. Revisão por subagente Claude: 5 achados, todos corrigidos (41c2c21). Sem deploy do servidor.
