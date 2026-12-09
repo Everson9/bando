@@ -2967,6 +2967,7 @@ setInterval(() => {
   // minimized (friends play with the app hidden): Chromium may decode no frame then, not a black live
   if (!engine.roomId || document.hidden) return;
   for (const v of $$('#stage video')) {
+    if (!v.offsetParent || v.paused) continue; // hidden tile or paused on purpose: not a black live
     const s = v.srcObject, tr = s?.getVideoTracks?.()[0];
     if (!tr || v.videoWidth > 0) { blackSince.delete(v); continue; }
     if (tr.readyState !== 'live' || tr.muted) continue;   // nothing arriving: not this case (keeps the tries)

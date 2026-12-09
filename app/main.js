@@ -400,6 +400,7 @@ ipcMain.handle('update:install', () => {
 // detached shell script that waits for this process to exit, replaces the .app, clears quarantine
 // and opens the new one. A file downloaded by the app itself gets no quarantine flag anyway.
 let macInstalling = false;
+const UPDATE_SERVER = 'https://bando.ej061222.workers.dev';
 // Written by the swap script when even the admin swap failed (macOS App Management can block it):
 // the next update offer on this version goes straight to the dmg link instead of looping.
 const MAC_FAIL = path.join(app.getPath('userData'), 'mac-update-failed');
@@ -415,14 +416,20 @@ if (process.platform === 'darwin') {
 ipcMain.handle('update:macFailed', () => macSwapFailed);
 ipcMain.handle('update:macInstall', async (_, server) => {
   if (process.platform !== 'darwin' || !app.isPackaged || profile) return { ok: false, error: 'Só no app instalado do Mac' };
-  if (macInstalling) return { ok: false, error: 'Já está atualizando' };
+  if (macInstalling) return { ok: false, error: 'Já está atualizando', manual: true };
   if (macSwapFailed) return { ok: false, error: 'O macOS não deixou trocar o app sozinho: baixa e arrasta pra Aplicativos' };
   const fs = require('fs'), fsp = fs.promises, crypto = require('crypto');
   const { execFile, spawn } = require('child_process');
   const run = (cmd, args) => new Promise((res, rej) => execFile(cmd, args, (e) => (e ? rej(e) : res())));
-  let base;
-  try { base = new URL(String(server || '')); } catch { return { ok: false, error: 'Servidor inválido' }; }
-  if (base.protocol !== 'https:' && !/^(localhost|127\.0\.0\.1)$/.test(base.hostname)) return { ok: false, error: 'Servidor inválido' };
+  // The update always comes from the official server, never from whatever server the renderer is
+  // logged in to (a friend's server, or a compromised page, would otherwise install any app it wants:
+  // the zip and its sha256 come from the same place). Only a local test server (http://localhost) is
+  // accepted besides it: test/mac-update.mjs.
+  let base = new URL(UPDATE_SERVER);
+  try {
+    const u = new URL(String(server || ''));
+    if (u.protocol === 'http:' && /^(localhost|127\.0\.0\.1)$/.test(u.hostname)) base = u;
+  } catch {}
   // /Applications/Bando.app from .../Bando.app/Contents/MacOS/Bando
   const bundle = path.resolve(app.getPath('exe'), '../../..');
   if (!bundle.endsWith('.app') || /\/AppTranslocation\/|^\/Volumes\//.test(bundle)) {
@@ -430,22 +437,28 @@ ipcMain.handle('update:macInstall', async (_, server) => {
   }
   macInstalling = true;
   const progress = (percent) => win?.webContents.send('update:state', { ...updateState, status: 'downloading', percent });
+  // 30 s with no new bytes = give up (a stalled stream used to keep "Já está atualizando" until restart).
+  const ctl = new AbortController();
+  let idle = setTimeout(() => ctl.abort(), 30000);
+  const alive = () => { clearTimeout(idle); idle = setTimeout(() => ctl.abort(), 30000); };
+  let dir = null, out = null;
   try {
     const net = require('electron').net;
     const info = await (await net.fetch(new URL('/download/info', base).href, { cache: 'no-store' })).json();
     const z = info?.mac?.zip;
     if (!z?.sha256 || !z.size) throw new Error('Essa versão ainda não tem atualização automática pro Mac');
-    const dir = await fsp.mkdtemp(path.join(app.getPath('temp'), 'bando-update-'));
+    dir = await fsp.mkdtemp(path.join(app.getPath('temp'), 'bando-update-'));
     const zip = path.join(dir, 'Bando-Mac.zip');
-    const r = await net.fetch(new URL('/download/mac-zip', base).href, { cache: 'no-store' });
+    const r = await net.fetch(new URL('/download/mac-zip', base).href, { cache: 'no-store', signal: ctl.signal });
     if (!r.ok || !r.body) throw new Error('Download falhou (' + r.status + ')');
     const hash = crypto.createHash('sha256');
-    const out = fs.createWriteStream(zip);
+    out = fs.createWriteStream(zip);
     let got = 0, lastPct = -1;
     const reader = r.body.getReader();
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
+      alive();
       got += value.byteLength;
       if (got > z.size) throw new Error('Download maior que o esperado');
       hash.update(value);
@@ -459,6 +472,12 @@ ipcMain.handle('update:macInstall', async (_, server) => {
     await run('/usr/bin/ditto', ['-x', '-k', zip, unpacked]);
     const newApp = path.join(unpacked, 'Bando.app');
     await fsp.access(path.join(newApp, 'Contents', 'MacOS'));
+    clearTimeout(idle);
+    // The bundle must BE the advertised version and newer than this one: a stale zip published under
+    // a new label (or an old one replayed) would otherwise "update" into a loop or a downgrade.
+    const bundleVersion = await new Promise((res) => execFile('/usr/bin/plutil', ['-extract', 'CFBundleShortVersionString', 'raw', '-o', '-', path.join(newApp, 'Contents', 'Info.plist')], (e, so) => res(e ? '' : String(so).trim())));
+    const newer = (a, b) => { const pa = String(a).split('.').map(Number), pb = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0); return false; };
+    if (bundleVersion !== String(info.mac.version) || !newer(bundleVersion, app.getVersion())) throw new Error(`Pacote de atualização errado (${bundleVersion || '?'}), tenta mais tarde`);
     const q = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
     const script = path.join(dir, 'swap.sh');
     // Waits for this pid to exit (max ~60 s), swaps the bundle, falls back to an admin prompt when
@@ -491,6 +510,9 @@ rm -rf "$DIR"
     setTimeout(() => app.exit(0), 300);
     return { ok: true };
   } catch (e) {
+    clearTimeout(idle);
+    try { out?.destroy(); } catch {}
+    if (dir) fs.promises.rm(dir, { recursive: true, force: true }).catch(() => {});
     macInstalling = false;
     sendUpdate({ status: 'manual' });
     return { ok: false, error: String(e?.message || e).slice(0, 160) };
