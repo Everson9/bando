@@ -5,10 +5,10 @@ const { spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
-const REPO = 'C:/Users/Mauro Aguiar/Desktop/meuapppfoda';
+const REPO = require('path').resolve(__dirname, '..');
 const REFS = path.join(REPO, 'assets/referencias-pessoas-personagens/png');
 const OUT = path.join(REPO, 'assets/personagens');
-const CODEX_JS = 'C:/Users/Mauro Aguiar/AppData/Roaming/npm/node_modules/@openai/codex/bin/codex.js';
+const CODEX_JS = process.env.CODEX_JS || require('path').join(process.env.APPDATA || '', 'npm/node_modules/@openai/codex/bin/codex.js');
 const PILOTO = path.join(OUT, 'bistecone/modelo.png');
 
 const STYLE = 'Style: 2D fighting game character art, bold cartoon style with a light anime influence, like a modern hand-drawn fighting game. Clean thick black outlines, flat vibrant colors with two-tone cel shading, light coming from the top-left. Slightly stylized proportions: head a bit larger than realistic, strong readable silhouette, hands and feet clearly drawn. Full body always visible from head to feet, nothing cropped. Plain flat magenta background (#FF00FF), no floor, no shadow, no scenery, no text, no logo, no watermark.';

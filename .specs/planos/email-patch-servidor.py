@@ -1,5 +1,5 @@
 import os
-os.chdir(r'C:\Users\Mauro Aguiar\Desktop\meuapppfoda')
+os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
 
 def patch(p, pairs):
     s = open(p, encoding='utf8').read()

@@ -6,9 +6,9 @@ const { spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
-const REPO = 'C:/Users/Mauro Aguiar/Desktop/meuapppfoda';
+const REPO = require('path').resolve(__dirname, '..');
 const PROMPTS = path.join(REPO, process.env.FOLHAS_MD || '.specs/arte/prompts-animacao.md');
-const CODEX_JS = 'C:/Users/Mauro Aguiar/AppData/Roaming/npm/node_modules/@openai/codex/bin/codex.js';
+const CODEX_JS = process.env.CODEX_JS || require('path').join(process.env.APPDATA || '', 'npm/node_modules/@openai/codex/bin/codex.js');
 const SKIP = new Set(['bob-esponja']);
 
 const WAIT_MIN = 5;
