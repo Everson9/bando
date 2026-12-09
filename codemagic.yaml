@@ -19,6 +19,7 @@ workflows:
       - name: Install
         script: npm ci
       - name: Build
-        script: npx electron-builder --mac dmg --universal --publish never
+        script: npx electron-builder --mac dmg zip --universal --publish never
     artifacts:
       - dist/Bando-Mac.dmg
+      - dist/Bando-Mac.zip

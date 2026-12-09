@@ -23,6 +23,6 @@ workflows:
             export CSC_IDENTITY_AUTO_DISCOVERY=false
             node --version
             npm ci
-            npx electron-builder --mac dmg --universal --publish never
-            cp dist/Bando-Mac.dmg "$BITRISE_DEPLOY_DIR/"
+            npx electron-builder --mac dmg zip --universal --publish never
+            cp dist/Bando-Mac.dmg dist/Bando-Mac.zip "$BITRISE_DEPLOY_DIR/"
     - deploy-to-bitrise-io@2: {}

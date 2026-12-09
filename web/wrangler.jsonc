@@ -13,13 +13,13 @@
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Hub"] }, { "tag": "v2", "new_sqlite_classes": ["GolfSim"] }],
   "r2_buckets": [{ "binding": "FILES", "bucket_name": "bando-files" }],
   "observability": { "enabled": true },
-  // Plain config, always deployed (no more --var to remember). Pix is what payers see, not a secret.
+  // Plain config, always deployed (no more --var to remember). PIX_KEY and PIX_NAME are Worker
+  // secrets since the repo went public (09/12/2026): payers in the app still see them, but a phone
+  // number and a full name don't belong in a public file (`wrangler secret put PIX_KEY`).
   "vars": {
     "SFU_TESTERS": "zzsfu_*",
     "SFU_ENABLED": "1",
     "APP_OWNER": "everson",
-    "PIX_KEY": "+5581986650773",
-    "PIX_NAME": "EVERSON JOSE",
     "PIX_CITY": "RECIFE"
   },
   // Hourly: reads Cloudflare usage for the owner panel (/painel) once CF_API_TOKEN + CF_ACCOUNT_ID are set.

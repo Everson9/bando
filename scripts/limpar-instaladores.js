@@ -11,7 +11,7 @@ const path = require('path');
 const BUCKET = 'bando-files';
 // What the worker serves by name (web/src/worker.js /download, /update): never deleted, even if a
 // yml forgot to mention it (the Mac build has no latest-mac.yml today).
-const FIXED = new Set(['Bando-Setup.exe', 'Bando-Setup.exe.blockmap', 'Bando-Mac.dmg']);
+const FIXED = new Set(['Bando-Setup.exe', 'Bando-Setup.exe.blockmap', 'Bando-Mac.dmg', 'Bando-Mac.zip']);
 const YML = /^latest(-mac)?\.yml$/;
 const INSTALLER = /^Bando-(Setup.*\.exe|Mac.*\.(dmg|zip))(\.blockmap)?$/;
 const base = (key) => key.split('/').pop();

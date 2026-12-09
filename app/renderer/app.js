@@ -2967,6 +2967,7 @@ setInterval(() => {
   // minimized (friends play with the app hidden): Chromium may decode no frame then, not a black live
   if (!engine.roomId || document.hidden) return;
   for (const v of $$('#stage video')) {
+    if (!v.offsetParent || v.paused) continue; // hidden tile or paused on purpose: not a black live
     const s = v.srcObject, tr = s?.getVideoTracks?.()[0];
     if (!tr || v.videoWidth > 0) { blackSince.delete(v); continue; }
     if (tr.readyState !== 'live' || tr.muted) continue;   // nothing arriving: not this case (keeps the tries)
@@ -5861,7 +5862,7 @@ function updatePrompt(force) {
         ${update.lastInstallFailed && !mac ? `<p class="muted">Da última vez a atualização não instalou (o Windows ou o antivírus pode ter bloqueado). Se repetir, <a href="${esc(S.server)}/download/win" target="_blank">baixe a versão nova</a> e instale por cima.</p>` : ''}</div>
       <div class="modal-body">${!ready && !mac ? `<div class="row"><i class="spin"></i><span class="muted" data-uprog>Baixando atualização…</span></div>` : ''}</div>
       <div class="modal-foot">${force ? '' : '<button class="btn ghost" data-later>Depois</button>'}
-        ${mac ? `<a class="btn primary" href="${esc(S.server)}/download/mac" target="_blank">Baixar versão nova</a>` : `<button class="btn primary" data-now ${ready ? '' : 'disabled'}>Atualizar agora (reinicia)</button>`}</div>
+        ${mac ? macUpdateBtn('btn primary', 'Atualizar agora (reinicia)', 'Baixar versão nova') : `<button class="btn primary" data-now ${ready ? '' : 'disabled'}>Atualizar agora (reinicia)</button>`}</div>
     </div>`, { onClose: () => { if (force) setTimeout(() => updatePrompt(true), 50); else if (Date.now() >= snoozedUntil) snoozedUntil = Date.now() + SNOOZE; } });
   $('[data-later]', m.el)?.addEventListener('click', () => { snoozedUntil = Date.now() + SNOOZE; m.close(); });
   $('[data-now]', m.el)?.addEventListener('click', () => window.bando.update.install());
@@ -5892,7 +5893,7 @@ function renderUpdateBadge() {
   } else if (update.status === 'downloading') {
     el.textContent = `Baixando atualização${update.percent ? ' · ' + update.percent + '%' : '…'}`;
   } else if (update.status === 'mac-new') {
-    el.innerHTML = `<a href="${esc(S.server)}/download/mac" target="_blank" class="update-btn">Versão ${esc(update.version)} disponível · baixar</a>`;
+    el.innerHTML = macUpdateBtn('update-btn', `Atualizar agora · v${esc(update.version)}`, `Versão ${esc(update.version)} disponível · baixar`);
   } else {
     el.textContent = '';
   }
@@ -5901,12 +5902,34 @@ function renderUpdateBadge() {
 }
 window.bando.update.on((st) => { update = st; renderUpdateBadge(); });
 window.bando.update.state().then((st) => { update = st; renderUpdateBadge(); });
+// Mac: the app updates itself from the zip (main.js update:macInstall); a version published without
+// the zip, or an app opened outside Applications, falls back to the dmg download.
+let macSwapFailed = false;
+window.bando.update.macFailed?.().then((f) => { macSwapFailed = !!f; }).catch(() => {});
+const macUpdateBtn = (cls, label, linkLabel) => update.zip && !macSwapFailed && window.bando.update.macInstall
+  ? `<button class="${cls}" data-macup>${label}</button>`
+  : `<a class="${cls}" href="${esc(S.server)}/download/mac" target="_blank">${linkLabel}</a>`;
+let macUpdating = false;
+document.addEventListener('click', async (e) => {
+  if (!e.target.closest?.('[data-macup]') || macUpdating) return;
+  macUpdating = true;
+  for (const b of document.querySelectorAll('[data-macup]')) b.disabled = true;
+  toast('Baixando a versão nova… o Bando reabre sozinho');
+  const r = await window.bando.update.macInstall(S.server).catch((err) => ({ ok: false, error: String(err?.message || err) }));
+  if (r?.ok) return;
+  macUpdating = false;
+  for (const b of document.querySelectorAll('[data-macup]')) b.disabled = false;
+  toast(r?.error || 'Não deu pra atualizar', true);
+  if (!r?.manual) window.open(S.server + '/download/mac', '_blank');
+  update = { status: 'manual' };
+  checkManualUpdate();
+});
 async function checkManualUpdate() {
   if (update.status !== 'manual' && update.status !== 'mac-new' && update.status !== 'latest-manual') return;
   try {
     const info = await (await fetch(S.server + '/download/info')).json();
     const v = info[window.bando.platform === 'darwin' ? 'mac' : 'win']?.version || info.version;
-    update = info.ok && newer(v, window.bando.version) ? { status: 'mac-new', version: v } : { status: 'latest-manual' };
+    update = info.ok && newer(v, window.bando.version) ? { status: 'mac-new', version: v, zip: window.bando.platform === 'darwin' && !!info.mac?.zip?.sha256 } : { status: 'latest-manual' };
     renderUpdateBadge();
   } catch {}
 }
@@ -5924,7 +5947,7 @@ function renderUpdatePanel(box) {
   box.innerHTML = `
     <div class="row between"><div><b>Versão ${esc(window.bando.version)}</b><br><small class="muted">${esc(line)}</small></div>
       ${st === 'ready' ? '<button class="btn primary" data-u="install">Atualizar agora</button>'
-        : st === 'mac-new' ? `<a class="btn primary" href="${esc(S.server)}/download/mac" target="_blank">Baixar</a>`
+        : st === 'mac-new' ? macUpdateBtn('btn primary', 'Atualizar agora', 'Baixar')
         : `<button class="btn" data-u="check" ${st === 'checking' || st === 'downloading' ? 'disabled' : ''}>Procurar atualização</button>`}
     </div>`;
   const b = $('[data-u]', box);
