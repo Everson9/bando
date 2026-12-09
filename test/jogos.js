@@ -434,8 +434,11 @@ const until = async (fn, ms = 8000, step = 100) => { const t0 = Date.now(); whil
   await A.net.request('voice:join', { roomId: r1, state: { muted: true } });
   r = await G(A, 'game:get');
   ok(r.ok && !r.table, 'sala esvaziou: a mesa sumiu', JSON.stringify(r.table)?.slice(0, 80));
-  const outsider = await account('zeca');
-  r = await outsider.net.request('game:rank', { guildId: g.id });
+  // The outsider is Eva after leaving the bando, not a 7th account: the server caps sign-ups at 6 per IP
+  // per day, and wrangler dev now fills cf-connecting-ip for local clients too (CI's pinned version).
+  r = await E.net.request('guild:leave', { guildId: g.id });
+  ok(r?.ok, 'Eva saiu do bando', JSON.stringify(r));
+  r = await E.net.request('game:rank', { guildId: g.id });
   ok(!r.ok, 'quem não é do bando não vê o ranking', r.error);
 
   console.log(fails ? `${fails} FALHA(S)` : 'TUDO OK');
