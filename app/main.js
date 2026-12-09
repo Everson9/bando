@@ -221,7 +221,8 @@ ipcMain.handle('mic:access', async () => {
   if (process.platform !== 'darwin') return true;
   const st = systemPreferences.getMediaAccessStatus('microphone');
   if (st === 'granted') return true;
-  if (st !== 'not-determined') return false;
+  if (st === 'denied' || st === 'restricted') return false;
+  if (st !== 'not-determined') return true; // 'unknown': let getUserMedia decide
   micAsk ||= systemPreferences.askForMediaAccess('microphone').catch(() => false).finally(() => { micAsk = null; });
   return micAsk;
 });
@@ -399,9 +400,23 @@ ipcMain.handle('update:install', () => {
 // detached shell script that waits for this process to exit, replaces the .app, clears quarantine
 // and opens the new one. A file downloaded by the app itself gets no quarantine flag anyway.
 let macInstalling = false;
+// Written by the swap script when even the admin swap failed (macOS App Management can block it):
+// the next update offer on this version goes straight to the dmg link instead of looping.
+const MAC_FAIL = path.join(app.getPath('userData'), 'mac-update-failed');
+let macSwapFailed = false;
+if (process.platform === 'darwin') {
+  try {
+    const failed = require('fs').statSync(MAC_FAIL);
+    const a = JSON.parse(require('fs').readFileSync(ATTEMPT, 'utf8'));
+    macSwapFailed = a.from === app.getVersion() && failed.mtimeMs >= a.at;
+    if (!macSwapFailed) require('fs').unlinkSync(MAC_FAIL);
+  } catch {}
+}
+ipcMain.handle('update:macFailed', () => macSwapFailed);
 ipcMain.handle('update:macInstall', async (_, server) => {
   if (process.platform !== 'darwin' || !app.isPackaged || profile) return { ok: false, error: 'Só no app instalado do Mac' };
   if (macInstalling) return { ok: false, error: 'Já está atualizando' };
+  if (macSwapFailed) return { ok: false, error: 'O macOS não deixou trocar o app sozinho: baixa e arrasta pra Aplicativos' };
   const fs = require('fs'), fsp = fs.promises, crypto = require('crypto');
   const { execFile, spawn } = require('child_process');
   const run = (cmd, args) => new Promise((res, rej) => execFile(cmd, args, (e) => (e ? rej(e) : res())));
@@ -449,12 +464,22 @@ ipcMain.handle('update:macInstall', async (_, server) => {
     // Waits for this pid to exit (max ~60 s), swaps the bundle, falls back to an admin prompt when
     // the Applications folder isn't writable, and always reopens whatever is in place.
     await fsp.writeFile(script, `#!/bin/sh
-PID=${process.pid}; APP=${q(bundle)}; NEW=${q(newApp)}; DIR=${q(dir)}
+PID=${process.pid}; APP=${q(bundle)}; NEW=${q(newApp)}; DIR=${q(dir)}; FAIL=${q(MAC_FAIL)}
 i=0; while kill -0 "$PID" 2>/dev/null && [ $i -lt 120 ]; do sleep 0.5; i=$((i+1)); done
-swap() { rm -rf "$APP.old" && mv "$APP" "$APP.old" && /usr/bin/ditto "$NEW" "$APP" && rm -rf "$APP.old"; }
+# The old bundle is only removed after the new one is fully in place; any failure puts it back.
+swap() {
+  rm -rf "$APP.old" || return 1
+  mv "$APP" "$APP.old" || return 1
+  if /usr/bin/ditto "$NEW" "$APP"; then rm -rf "$APP.old"; return 0; fi
+  rm -rf "$APP"; mv "$APP.old" "$APP"; return 1
+}
 if ! swap; then
-  [ -d "$APP" ] || mv "$APP.old" "$APP" 2>/dev/null
-  /usr/bin/osascript -e "do shell script \\"rm -rf '$APP.old'; mv '$APP' '$APP.old' && /usr/bin/ditto '$NEW' '$APP' && rm -rf '$APP.old' || mv '$APP.old' '$APP'\\" with administrator privileges" || true
+  # Applications not writable by this user: the same steps as admin (paths passed as arguments).
+  /usr/bin/osascript -e 'on run argv
+    set a to quoted form of item 1 of argv
+    set n to quoted form of item 2 of argv
+    do shell script "rm -rf " & a & ".old && mv " & a & " " & a & ".old && if /usr/bin/ditto " & n & " " & a & "; then rm -rf " & a & ".old; else rm -rf " & a & "; mv " & a & ".old " & a & "; exit 1; fi" with administrator privileges
+  end run' "$APP" "$NEW" || touch "$FAIL"
 fi
 /usr/bin/xattr -cr "$APP" 2>/dev/null
 /usr/bin/open "$APP"

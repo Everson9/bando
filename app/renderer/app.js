@@ -5903,7 +5903,9 @@ window.bando.update.on((st) => { update = st; renderUpdateBadge(); });
 window.bando.update.state().then((st) => { update = st; renderUpdateBadge(); });
 // Mac: the app updates itself from the zip (main.js update:macInstall); a version published without
 // the zip, or an app opened outside Applications, falls back to the dmg download.
-const macUpdateBtn = (cls, label, linkLabel) => update.zip && window.bando.update.macInstall
+let macSwapFailed = false;
+window.bando.update.macFailed?.().then((f) => { macSwapFailed = !!f; }).catch(() => {});
+const macUpdateBtn = (cls, label, linkLabel) => update.zip && !macSwapFailed && window.bando.update.macInstall
   ? `<button class="${cls}" data-macup>${label}</button>`
   : `<a class="${cls}" href="${esc(S.server)}/download/mac" target="_blank">${linkLabel}</a>`;
 let macUpdating = false;
@@ -5915,6 +5917,7 @@ document.addEventListener('click', async (e) => {
   const r = await window.bando.update.macInstall(S.server).catch((err) => ({ ok: false, error: String(err?.message || err) }));
   if (r?.ok) return;
   macUpdating = false;
+  for (const b of document.querySelectorAll('[data-macup]')) b.disabled = false;
   toast(r?.error || 'Não deu pra atualizar', true);
   if (!r?.manual) window.open(S.server + '/download/mac', '_blank');
   update = { status: 'manual' };

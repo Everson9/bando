@@ -53,6 +53,7 @@ contextBridge.exposeInMainWorld('bando', {
     check: () => ipcRenderer.invoke('update:check'),
     install: () => ipcRenderer.invoke('update:install'),
     macInstall: (server) => ipcRenderer.invoke('update:macInstall', String(server || '')),
+    macFailed: () => ipcRenderer.invoke('update:macFailed'),
     on: (fn) => ipcRenderer.on('update:state', (_, s) => fn(s)),
   },
   overlay: (state) => ipcRenderer.send('overlay:state', state),

@@ -49,6 +49,9 @@ for (const [platform, name] of Object.entries(files)) {
   meta[platform] = { version, size: fs.statSync(file).size };
   // Mac self-update (app/main.js update:macInstall) downloads the zip and checks its size + sha256.
   const zip = platform === 'mac' && path.join(root, 'dist', 'Bando-Mac.zip');
+  if (zip && fs.existsSync(zip) && fs.statSync(zip).mtimeMs + 3600e3 < fs.statSync(file).mtimeMs) {
+    console.error('dist/Bando-Mac.zip é mais velho que o dmg: zip de outro build. Nada publicado.'); process.exit(1);
+  }
   if (zip && fs.existsSync(zip)) {
     const buf = fs.readFileSync(zip);
     put('release/Bando-Mac.zip', zip, 'application/zip');

@@ -628,7 +628,11 @@ export class VoiceEngine extends EventTarget {
       const now = Date.now();
       this.micRetries = now - (this.micRetryAt || 0) < 30000 ? (this.micRetries || 0) + 1 : 1;
       this.micRetryAt = now;
-      if (this.micRetries > 3) return;
+      if (this.micRetries > 3) {
+        clearTimeout(this.micRetryTimer);
+        this.micRetryTimer = setTimeout(() => { this.micRetryAt = 0; this.#devicesSoon(); }, 30000);
+        return;
+      }
       await this.setInput(s.inputId && has('audioinput', s.inputId) ? s.inputId : '');
       if (this.mic) this.#emit('device', { kind: 'mic', label: this.micLabel });
       return;
