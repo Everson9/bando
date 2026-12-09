@@ -121,6 +121,8 @@ async function main() {
   const st = (w) => js(w, ST);
   const poll = async (w, f, ms = 20000) => { const t0 = Date.now(); let s; while (Date.now() - t0 < ms) { s = await st(w); if (f(s)) return s; await wait(400); } return s; };
 
+  // The YouTube player's error codes, if any (101/150 = the uploader or YouTube refuses the embed here).
+  await js(ana, `window.__ytErr = []; addEventListener('message', (e) => { if (e.data?.bandoPlayer && e.data.ev === 'error') window.__ytErr.push(e.data.code); }); return 1`);
   const r = await js(ana, `return await window.__bandoNet.request('watch:add', { roomId: ${JSON.stringify(room)}, url: 'https://youtu.be/jNQXAC9IVRw' })`);
   ok(r.ok, 'Ana pôs um vídeo', JSON.stringify(r));
   let a = await poll(ana, (s) => s.tile && s.iframe && s.ready);
@@ -133,7 +135,7 @@ async function main() {
   // What YouTube shows when it doesn't play (a CI machine's IP can get the bot check): the player's text too.
   if (a.yt !== 1 || b.yt !== 1) {
     const f = ana.webContents.mainFrame.framesInSubtree.find((x) => /youtube/.test(x.url));
-    console.log('  watch.stats:', JSON.stringify(await js(ana, 'return window.__bando.watch.stats')), 'toasts:', JSON.stringify(await js(ana, `return [...document.querySelectorAll('.toast')].map((t) => t.textContent)`)));
+    console.log('  watch.stats:', JSON.stringify(await js(ana, 'return window.__bando.watch.stats')), 'códigos do YouTube:', JSON.stringify(await js(ana, 'return window.__ytErr')), 'toasts:', JSON.stringify(await js(ana, `return [...document.querySelectorAll('.toast')].map((t) => t.textContent)`)));
     console.log('  player:', f ? JSON.stringify((await f.executeJavaScript('document.body.innerText').catch((e) => String(e))).slice(0, 300)) : 'sem iframe do YouTube');
     if (process.env.SHOTS) { fs.mkdirSync(process.env.SHOTS, { recursive: true }); fs.writeFileSync(path.join(process.env.SHOTS, 'assistir-nao-tocou.png'), (await ana.webContents.capturePage()).toPNG()); }
   }
