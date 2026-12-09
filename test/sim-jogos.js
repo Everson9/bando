@@ -165,10 +165,12 @@ async function main() {
   await shot(beto, 'jogos-damas-beto');
 
   // Vídeo e jogo juntos no palco.
-  await js(ana, `return await window.__bandoNet.request('watch:add', { roomId: ${JSON.stringify(room)}, url: 'https://youtu.be/jNQXAC9IVRw' })`);
-  await wait(2500);
-  const both = await js(ana, `return { v: !!document.querySelector('.tile[data-key="watch"]'), g: !!document.querySelector('.tile[data-key="game"]') }`);
-  ok(both.v && both.g, 'vídeo e jogo dividem o palco', JSON.stringify(both));
+  // The server asks YouTube's oEmbed for the title (up to 8 s): wait for the tile instead of a fixed 2.5 s.
+  const added = await js(ana, `return await window.__bandoNet.request('watch:add', { roomId: ${JSON.stringify(room)}, url: 'https://youtu.be/jNQXAC9IVRw' })`);
+  let both = {};
+  for (let k = 0; k < 40; k++) { both = await js(ana, `return { v: !!document.querySelector('.tile[data-key="watch"]'), g: !!document.querySelector('.tile[data-key="game"]') }`); if (both.v) break; await wait(300); }
+  await wait(500);
+  ok(both.v && both.g, 'vídeo e jogo dividem o palco', JSON.stringify({ ...both, added }));
   await shot(ana, 'jogos-com-video');
   // The board is never stretched: the board stays square.
   const sqr = await js(ana, `const r = document.querySelector('.tile[data-key="game"] .gboard').getBoundingClientRect(); return Math.abs(r.width - r.height)`);
@@ -229,8 +231,11 @@ async function main() {
   if (!aim.done) {
     await js(beto, `return await window.__bandoNet.request('game:move', { roomId: ${JSON.stringify(room)}, matchId: ${JSON.stringify(aim.matchId)}, move: { angle: ${aim.angle}, power: ${Math.min(0.9, 0.25 + aim.dist * 0.08)} } })`);
     await wait(4000);
-    const after = await js(ana, `return window.__bando.game.table.state.balls[${JSON.stringify(aim.a)}].pos`);
-    ok(Math.hypot(after[0] - aim.before[0], after[1] - aim.before[1]) > 0.05, 'a bola da Ana foi empurrada pela do Beto (nos dois PCs)', JSON.stringify([aim.before, after]));
+    // Knocked into the cup counts too: the server marks it done and leaves pos where it was (the drag
+    // power depends on the canvas size, so on a small CI screen Ana's ball can stop right in line with it).
+    const hit = await js(ana, `const b = window.__bando.game.table.state.balls[${JSON.stringify(aim.a)}]; return { pos: b.pos, done: !!b.done }`);
+    const after = hit.pos;
+    ok(hit.done || Math.hypot(after[0] - aim.before[0], after[1] - aim.before[1]) > 0.05, 'a bola da Ana foi empurrada pela do Beto (nos dois PCs)', JSON.stringify([aim.before, after, hit.done ? 'na caçapa' : '']));
   } else ok(true, 'a bola da Ana já tinha caído (sem alvo pra empurrar)');
   // Esconder: o jogo vira um cartãozinho só pra quem escondeu; "Ver o jogo" volta.
   await btn(beto, 'ghide'); await wait(600);

@@ -130,6 +130,12 @@ async function main() {
   a = await poll(ana, (s) => s.yt === 1, 25000);
   b = await poll(beto, (s) => s.yt === 1, 25000);
   ok(a.yt === 1 && b.yt === 1, 'o vídeo está tocando nos dois players', `ana ${a.yt} beto ${b.yt}`);
+  // What YouTube shows when it doesn't play (a CI machine's IP can get the bot check): the player's text too.
+  if (a.yt !== 1 || b.yt !== 1) {
+    const f = ana.webContents.mainFrame.framesInSubtree.find((x) => /youtube/.test(x.url));
+    console.log('  player:', f ? JSON.stringify((await f.executeJavaScript('document.body.innerText').catch((e) => String(e))).slice(0, 300)) : 'sem iframe do YouTube');
+    if (process.env.SHOTS) { fs.mkdirSync(process.env.SHOTS, { recursive: true }); fs.writeFileSync(path.join(process.env.SHOTS, 'assistir-nao-tocou.png'), (await ana.webContents.capturePage()).toPNG()); }
+  }
   b = await poll(beto, (s) => s.cur?.duration > 0, 10000);
   ok(b.cur?.duration > 0, 'o player mandou a duração (meta) e o servidor repassou', String(b.cur?.duration));
   ok(a.pauseBtn && !b.pauseBtn, 'só a Ana (quem pôs) tem os controles; o Beto não', JSON.stringify({ ana: a.pauseBtn, beto: b.pauseBtn }));

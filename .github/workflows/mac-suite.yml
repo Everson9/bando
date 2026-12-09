@@ -44,7 +44,7 @@ jobs:
             {"id": "sim-arquivo-link", "run": "node test/sim-arquivo-link.js"},
             {"id": "sim-assistir",     "run": "npx electron test/sim-assistir.js"},
             {"id": "sim-jogos",        "run": "npx electron test/sim-jogos.js"},
-            {"id": "sim-luta",         "run": "npx electron test/sim-luta.js"},
+            {"id": "sim-luta",         "luta": true, "run": "npx electron test/sim-luta.js"},
             {"id": "sim-mic",          "run": "npx electron test/sim-mic.js"},
             {"id": "sim-mod-mute",     "run": "npx electron test/sim-mod-mute.js"},
             {"id": "sim-live-rede",    "run": "npx electron test/sim-live-rede.js"},
@@ -58,13 +58,13 @@ jobs:
             {"id": "perfil-tela",      "run": "node test/perfil-tela.mjs"},
             {"id": "relatorio-pc",     "run": "node test/relatorio-pc.mjs"},
             {"id": "luta-servidor",    "run": "node test/luta-servidor.js"},
-            {"id": "luta-preview",     "run": "npx electron test/luta-preview.js"},
+            {"id": "luta-preview",     "luta": true, "run": "npx electron test/luta-preview.js"},
             {"id": "freio-relatorio",  "run": "node test/freio-relatorio.js"},
             {"id": "voz-direta",       "run": "npx electron test/voz-direta.js"},
             {"id": "call-restart-quick", "run": "QUICK=1 VERBOSE=1 npx electron test/call-restart.js"},
             {"id": "call-restart-cam",   "run": "CAM=1 VERBOSE=1 npx electron test/call-restart.js"},
             {"id": "call-restart",       "run": "VERBOSE=1 npx electron test/call-restart.js"},
-            {"id": "electron-small",   "run": "npx electron test/voz-red.js && npx electron test/golf-mundos.js && npx electron test/luta-treino.js --foto logs/luta.png"},
+            {"id": "electron-small",   "luta": true, "run": "npx electron test/voz-red.js && npx electron test/golf-mundos.js && npx electron test/luta-treino.js --foto logs/luta.png"},
             {"id": "unit",             "run": "for f in test/*-unit.js test/*-unit.mjs test/pool-rules.js test/pool-sim.js test/golf-sim.js test/luta-sim.js test/luta-rollback.js test/luta-plateia.js test/sfu-mode-clock.js; do [ \"$f\" = test/native-audio-unit.js ] && continue; echo \"::group::$f\"; node \"$f\" || { echo \"::error::$f failed\"; rc=1; }; echo '::endgroup::'; done; exit ${rc:-0}"}
           ]
           EOF
@@ -84,7 +84,6 @@ jobs:
     env:
       npm_config_yes: 'true'
       WRANGLER_SEND_METRICS: 'false'
-      SERVER: http://localhost:8799
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -94,6 +93,19 @@ jobs:
       - run: npm ci
       # The tests call a bare `npx wrangler`: pin the version the other workflows use.
       - run: npm i -g wrangler@4.103.0 && wrangler --version
+      # The fighting game art is not in git: fetch the published copy (cached by its manifest date).
+      - name: Fighting game art key
+        id: luta
+        if: ${{ matrix.t.luta }}
+        run: KEY_ONLY=1 node test/_luta-assets.js >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        if: ${{ matrix.t.luta }}
+        with:
+          path: assets/jogo-luta/final
+          key: luta-assets-${{ steps.luta.outputs.gerado }}
+      - name: Fighting game art
+        if: ${{ matrix.t.luta }}
+        run: node test/_luta-assets.js
       - name: Local server
         if: ${{ matrix.t.server }}
         run: |
@@ -106,6 +118,7 @@ jobs:
         timeout-minutes: 25
         env:
           RUN: ${{ matrix.t.run }}
+          SERVER: ${{ matrix.t.server && 'http://localhost:8799' || '' }}
           SHOTS: ${{ github.workspace }}/logs/shots
         run: |
           mkdir -p logs/shots
