@@ -2266,7 +2266,7 @@ export class Hub extends DurableObject {
 
       // Catalog of the bando (plan radio-catalogo.md): top songs by plays and the last ones played.
       'music:catalog': H(function ({ me, d }) {
-        const g = this.guilds[d.guildId];
+        const g = Object.hasOwn(this.guilds, String(d.guildId)) ? this.guilds[d.guildId] : null;
         if (!g || !g.members.includes(me.id)) return { ok: false };
         const cat = this.musicCatalogGet(g.id);
         const pub = (sk) => { const s = cat.songs[sk]; return s && { sk, id: s.id, title: s.title, author: s.author, src: s.src, plays: s.plays, last: s.last }; };

@@ -4307,11 +4307,11 @@ function renderMusicPanel(stage) {
   const cur = st.current;
   const paused = cur?.pausedAt != null;
   const loop = st.loop || 'off';
-  const tab = S.musicTab || 'queue';
   const g = guildOfChannel(engine.roomId);
+  const tab = g ? S.musicTab || 'queue' : 'queue'; // a call outside a bando has no catalog
   const cat = g && music.catalog?.guildId === g.id ? music.catalog : null;
   // The catalog is asked for when its tab is showing: on open, then again after each new song.
-  if (g && tab !== 'queue' && (!cat || (cur && cat.curKey !== cur.key && !cat.loading))) loadMusicCatalog(g.id, cur?.key);
+  if (g && tab !== 'queue' && (!cat || (!cat.loading && ((cur && cat.curKey !== cur.key) || (cat.failed && Date.now() - cat.at > 10000))))) loadMusicCatalog(g.id, cur?.key);
   const sig = JSON.stringify([cur?.key, paused, loop, st.queue.map((q) => q.key), music.busy, music.flash?.text, tab, cat?.at, cat?.loading]);
   if (panel.dataset.sig === sig) return;
   panel.dataset.sig = sig;
@@ -4336,7 +4336,7 @@ function renderMusicPanel(stage) {
     ${music.flash ? `<div class="music-flash ${music.flash.bad ? 'bad' : ''}">${music.flash.bad ? icon('x') : '<svg class="i check" viewBox="0 0 24 24"><path d="M5 12.5 10 17 19 7"/></svg>'}<span>${esc(music.flash.text)}</span></div>` : ''}
     <label class="field"><span>Volume da música (só pra você)</span><input type="range" min="0" max="100" value="${LS.get('musicVolume', 40)}" data-mvol style="accent-color:var(--accent)"></label>
     <div class="pk-tabs music-tabs" role="tablist">
-      ${[['queue', `Fila${st.queue.length ? ` · ${st.queue.length}` : ''}`], ['top', 'Mais tocadas'], ['recent', 'Histórico']].map(([k, l]) => `<button role="tab" aria-selected="${tab === k}" class="${tab === k ? 'on' : ''}" data-mtab="${k}">${l}</button>`).join('')}
+      ${[['queue', `Fila${st.queue.length ? ` · ${st.queue.length}` : ''}`], ...(g ? [['top', 'Mais tocadas'], ['recent', 'Histórico']] : [])].map(([k, l]) => `<button role="tab" aria-selected="${tab === k}" class="${tab === k ? 'on' : ''}" data-mtab="${k}">${l}</button>`).join('')}
     </div>
     <div class="music-scroll">
     ${tab !== 'queue' ? musicCatalogHTML(tab, cat) : `
@@ -4406,12 +4406,13 @@ function renderMusicPanel(stage) {
 
 // ---------- Rádio: catalog of the bando (plan .specs/planos/radio-catalogo.md) ----------
 async function loadMusicCatalog(guildId, curKey) {
+  const token = (loadMusicCatalog.n = (loadMusicCatalog.n || 0) + 1);
   const prev = music.catalog?.guildId === guildId ? music.catalog : null;
   music.catalog = { ...(prev || { top: [], recent: [] }), guildId, curKey, loading: true };
   // The server counts the new song when it starts: ask a moment later so it's already in.
   if (prev && curKey) await new Promise((r) => setTimeout(r, 1800));
   const r = await net.request('music:catalog', { guildId }).catch(() => null);
-  if (music.catalog?.guildId !== guildId) return;
+  if (token !== loadMusicCatalog.n || music.catalog?.guildId !== guildId) return; // a newer ask wins
   music.catalog = { guildId, curKey, at: Date.now(), loading: false, top: r?.ok ? r.top : prev?.top || [], recent: r?.ok ? r.recent : prev?.recent || [], failed: !r?.ok };
   const st = $('#stage');
   if (st) renderMusicPanel(st);
@@ -4420,6 +4421,7 @@ function musicCatalogHTML(tab, cat) {
   const list = cat?.[tab] || [];
   if (!list.length) {
     if (!cat || cat.loading) return '<div class="row muted small"><i class="spin"></i>Carregando…</div>';
+    if (cat.failed) return `<div class="music-empty">${icon('x')}<b>Não deu pra carregar</b><span>Tenta de novo daqui a pouco.</span></div>`;
     return `<div class="music-empty">${icon('music')}<b>${tab === 'top' ? 'Ranking vazio' : 'Nada tocou ainda'}</b><span>O que tocar na Rádio deste bando aparece aqui${tab === 'top' ? ', das mais pedidas pras menos' : ', da mais recente pra trás'}.</span></div>`;
   }
   const max = Math.max(...list.map((s) => s.plays || 1));

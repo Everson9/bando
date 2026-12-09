@@ -589,10 +589,10 @@ svg.i { width: 20px; height: 20px; flex: none; stroke: currentColor; fill: none;
 .music-q-acts .icon-btn { width: 28px; height: 28px; }
 .music-q-acts .icon-btn svg.i { width: 16px; height: 16px; }
 .music-q-acts .icon-btn:disabled { opacity: 0.3; cursor: default; }
-/* Rádio: tabs + only the list scrolls (plan radio-catalogo.md); the top of the panel stays put */
-.music-panel { overflow: hidden; }
+/* Rádio: tabs + only the list scrolls (plan radio-catalogo.md); the top stays put. A short window
+   (list under 140px) scrolls the whole panel instead. */
 .music-panel > * { flex-shrink: 0; }
-.music-panel > .music-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; margin-right: -6px; padding-right: 6px; }
+.music-panel > .music-scroll { flex: 1 1 auto; min-height: 140px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; margin-right: -6px; padding-right: 6px; }
 .music-tabs button { font-size: 15px; }
 .music-q.cat { overflow: hidden; }
 .music-q.cat:hover .music-q-txt { max-width: none; }
