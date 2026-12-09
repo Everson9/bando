@@ -212,6 +212,24 @@ ipcMain.handle('sound:fromLink', (_, url) => soundLink.fetchSoundFromLink(String
 // Electron 44: clipboard.readText returns a Promise (awaiting also covers the older sync form).
 ipcMain.handle('sound:clipLink', async () => soundLink.linkFromClipboard(await clipboard.readText()));
 
+// macOS mic permission, asked once before any getUserMedia. On a Mac every getUserMedia while access
+// is pending/denied shows the system prompt again; with the renderer reopening the mic when its track
+// ends, that became ~200 prompts on joining a call (09/12). 'not-determined' asks once (one shared
+// promise for concurrent callers); 'denied'/'restricted' answers false without prompting.
+let micAsk = null;
+ipcMain.handle('mic:access', async () => {
+  if (process.platform !== 'darwin') return true;
+  const st = systemPreferences.getMediaAccessStatus('microphone');
+  if (st === 'granted') return true;
+  if (st !== 'not-determined') return false;
+  micAsk ||= systemPreferences.askForMediaAccess('microphone').catch(() => false).finally(() => { micAsk = null; });
+  return micAsk;
+});
+ipcMain.handle('mic:openSettings', () => {
+  if (process.platform === 'darwin') shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone');
+  else if (process.platform === 'win32') shell.openExternal('ms-settings:privacy-microphone');
+});
+
 // YouTube answers Cloudflare's servers with a bot wall for playlists; asked from the user's own
 // connection it doesn't. The radio reads the list here and hands it to the server.
 ipcMain.handle('yt:playlist', async (_, listId) => {
@@ -372,6 +390,86 @@ ipcMain.handle('update:install', () => {
   markInstall(updateState.version);
   updateBridge.start();
   updater.quitAndInstall(true, true);
+});
+
+// ---------- macOS self-update (unsigned app) ----------
+// Squirrel.Mac needs a Developer ID signature, so it can't update Bando. Instead (09/12: Mac users
+// "updated" by downloading the dmg in the browser and kept running the old app): download the zip
+// the CI builds next to the dmg, check size + sha256, unpack it with ditto, and hand the swap to a
+// detached shell script that waits for this process to exit, replaces the .app, clears quarantine
+// and opens the new one. A file downloaded by the app itself gets no quarantine flag anyway.
+let macInstalling = false;
+ipcMain.handle('update:macInstall', async (_, server) => {
+  if (process.platform !== 'darwin' || !app.isPackaged || profile) return { ok: false, error: 'Só no app instalado do Mac' };
+  if (macInstalling) return { ok: false, error: 'Já está atualizando' };
+  const fs = require('fs'), fsp = fs.promises, crypto = require('crypto');
+  const { execFile, spawn } = require('child_process');
+  const run = (cmd, args) => new Promise((res, rej) => execFile(cmd, args, (e) => (e ? rej(e) : res())));
+  let base;
+  try { base = new URL(String(server || '')); } catch { return { ok: false, error: 'Servidor inválido' }; }
+  if (base.protocol !== 'https:' && !/^(localhost|127\.0\.0\.1)$/.test(base.hostname)) return { ok: false, error: 'Servidor inválido' };
+  // /Applications/Bando.app from .../Bando.app/Contents/MacOS/Bando
+  const bundle = path.resolve(app.getPath('exe'), '../../..');
+  if (!bundle.endsWith('.app') || /\/AppTranslocation\/|^\/Volumes\//.test(bundle)) {
+    return { ok: false, error: 'Arrasta o Bando pra pasta Aplicativos e abre de lá, depois atualiza', manual: true };
+  }
+  macInstalling = true;
+  const progress = (percent) => win?.webContents.send('update:state', { ...updateState, status: 'downloading', percent });
+  try {
+    const net = require('electron').net;
+    const info = await (await net.fetch(new URL('/download/info', base).href, { cache: 'no-store' })).json();
+    const z = info?.mac?.zip;
+    if (!z?.sha256 || !z.size) throw new Error('Essa versão ainda não tem atualização automática pro Mac');
+    const dir = await fsp.mkdtemp(path.join(app.getPath('temp'), 'bando-update-'));
+    const zip = path.join(dir, 'Bando-Mac.zip');
+    const r = await net.fetch(new URL('/download/mac-zip', base).href, { cache: 'no-store' });
+    if (!r.ok || !r.body) throw new Error('Download falhou (' + r.status + ')');
+    const hash = crypto.createHash('sha256');
+    const out = fs.createWriteStream(zip);
+    let got = 0, lastPct = -1;
+    const reader = r.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      got += value.byteLength;
+      if (got > z.size) throw new Error('Download maior que o esperado');
+      hash.update(value);
+      if (!out.write(value)) await new Promise((res) => out.once('drain', res));
+      const pct = Math.floor((got * 100) / z.size);
+      if (pct !== lastPct) { lastPct = pct; progress(pct); }
+    }
+    await new Promise((res, rej) => out.end((e) => (e ? rej(e) : res())));
+    if (got !== z.size || hash.digest('hex') !== z.sha256) throw new Error('Arquivo baixado não confere, tenta de novo');
+    const unpacked = path.join(dir, 'new');
+    await run('/usr/bin/ditto', ['-x', '-k', zip, unpacked]);
+    const newApp = path.join(unpacked, 'Bando.app');
+    await fsp.access(path.join(newApp, 'Contents', 'MacOS'));
+    const q = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
+    const script = path.join(dir, 'swap.sh');
+    // Waits for this pid to exit (max ~60 s), swaps the bundle, falls back to an admin prompt when
+    // the Applications folder isn't writable, and always reopens whatever is in place.
+    await fsp.writeFile(script, `#!/bin/sh
+PID=${process.pid}; APP=${q(bundle)}; NEW=${q(newApp)}; DIR=${q(dir)}
+i=0; while kill -0 "$PID" 2>/dev/null && [ $i -lt 120 ]; do sleep 0.5; i=$((i+1)); done
+swap() { rm -rf "$APP.old" && mv "$APP" "$APP.old" && /usr/bin/ditto "$NEW" "$APP" && rm -rf "$APP.old"; }
+if ! swap; then
+  [ -d "$APP" ] || mv "$APP.old" "$APP" 2>/dev/null
+  /usr/bin/osascript -e "do shell script \\"rm -rf '$APP.old'; mv '$APP' '$APP.old' && /usr/bin/ditto '$NEW' '$APP' && rm -rf '$APP.old' || mv '$APP.old' '$APP'\\" with administrator privileges" || true
+fi
+/usr/bin/xattr -cr "$APP" 2>/dev/null
+/usr/bin/open "$APP"
+rm -rf "$DIR"
+`, { mode: 0o755 });
+    markInstall(info.mac.version);
+    progress(100);
+    spawn('/bin/sh', [script], { detached: true, stdio: 'ignore' }).unref();
+    setTimeout(() => app.exit(0), 300);
+    return { ok: true };
+  } catch (e) {
+    macInstalling = false;
+    sendUpdate({ status: 'manual' });
+    return { ok: false, error: String(e?.message || e).slice(0, 160) };
+  }
 });
 
 app.on('browser-window-focus', () => win?.flashFrame(false));

@@ -622,6 +622,13 @@ export class VoiceEngine extends EventTarget {
     const dead = this.mic && this.mic.rawTrack?.readyState === 'ended';
     if (!this.mic || dead) {
       if (!devices.some((d) => d.kind === 'audioinput')) return;
+      // A mic that ends right after opening (macOS permission pending/denied, a device that keeps
+      // failing) would reopen every 700 ms forever, each one a system prompt on Mac (09/12: ~200
+      // prompts). At most 3 reopens per 30 s; the next join or a mic pick in Settings starts over.
+      const now = Date.now();
+      this.micRetries = now - (this.micRetryAt || 0) < 30000 ? (this.micRetries || 0) + 1 : 1;
+      this.micRetryAt = now;
+      if (this.micRetries > 3) return;
       await this.setInput(s.inputId && has('audioinput', s.inputId) ? s.inputId : '');
       if (this.mic) this.#emit('device', { kind: 'mic', label: this.micLabel });
       return;
@@ -655,6 +662,10 @@ export class VoiceEngine extends EventTarget {
     // 'rnnoise' was 0.2.27-0.2.32's name for 'ai'; 'browser' ("Leve") was removed 09/10.
     if (s.noise === true || s.noise === 'rnnoise' || s.noise === 'browser') s.noise = 'ai';
     if (s.noise === false) s.noise = 'off';
+    // macOS: ask the system once; denied = no getUserMedia at all (each one would prompt again).
+    if (window.bando?.micAccess && !(await window.bando.micAccess())) {
+      throw Object.assign(new Error('mic access denied'), { denied: true });
+    }
     const constraints = (deviceId) => ({
       audio: {
         deviceId: deviceId ? { exact: deviceId } : undefined,
@@ -937,7 +948,9 @@ export class VoiceEngine extends EventTarget {
     } catch (e) {
       this.mic = null;
       this.#emit('error', 'Sem acesso ao microfone — entrou só ouvindo.');
+      if (e?.denied && !this.micSettingsShown) { this.micSettingsShown = true; window.bando?.micSettings?.(); }
     }
+    this.micRetries = 0;
     if (this.mic) this.mic.getAudioTracks().forEach((t) => (t.enabled = this.#micOpen()));
     this.roomId = roomId;
     const res = await new Promise((r) => this.socket.emit('voice:join', { roomId, state: { muted: this.muted || !this.mic, deafened: this.deafened } }, r));

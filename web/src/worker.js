@@ -304,14 +304,16 @@ export default {
       // /download picks the visitor's OS; /download/win and /download/mac are explicit.
       let os = url.pathname.split('/')[2];
       if (!os) os = /Macintosh|Mac OS X/i.test(req.headers.get('user-agent') || '') ? 'mac' : 'win';
-      const file = { win: 'Bando-Setup.exe', mac: 'Bando-Mac.dmg' }[os];
+      // mac-zip: the Mac app's self-update (app/main.js update:macInstall), listed under meta.mac.zip.
+      const key = os === 'mac-zip' ? 'mac' : os;
+      const file = { win: 'Bando-Setup.exe', mac: 'Bando-Mac.dmg', 'mac-zip': 'Bando-Mac.zip' }[os];
       // Range support so a dropped download resumes instead of starting over.
       const range = /bytes=(\d+)-(\d*)/.exec(req.headers.get('range') || '');
-      const obj = file && meta?.[os] && (await env.FILES.get('release/' + file, range ? { range: range[2] ? { offset: +range[1], length: +range[2] - +range[1] + 1 } : { offset: +range[1] } } : {}));
+      const obj = file && meta?.[key] && (os !== 'mac-zip' || meta[key].zip) && (await env.FILES.get('release/' + file, range ? { range: range[2] ? { offset: +range[1], length: +range[2] - +range[1] + 1 } : { offset: +range[1] } } : {}));
       if (!obj) return Response.redirect(url.origin + '/?sem=' + (os || ''), 302);
-      const v = meta[os].version || meta.version;
+      const v = meta[key].version || meta.version;
       const headers = {
-        'content-type': os === 'mac' ? 'application/x-apple-diskimage' : 'application/octet-stream',
+        'content-type': os === 'mac' ? 'application/x-apple-diskimage' : os === 'mac-zip' ? 'application/zip' : 'application/octet-stream',
         'content-disposition': `attachment; filename="${file.replace(/(\.\w+)$/, `-${v}$1`)}"`,
         'cache-control': 'no-cache',
         'accept-ranges': 'bytes',

@@ -41,5 +41,15 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   if (buf.length !== art.file_size_bytes) throw new Error(`download incompleto: ${buf.length} de ${art.file_size_bytes}`);
   fs.writeFileSync(path.join(root, 'dist', 'Bando-Mac.dmg'), buf);
   console.log('baixado', (buf.length / 1e6).toFixed(1), 'MB');
+  // The zip feeds the in-app Mac update; a build without it still publishes the dmg.
+  const zart = list.find((a) => a.title === 'Bando-Mac.zip');
+  const zipPath = path.join(root, 'dist', 'Bando-Mac.zip');
+  if (fs.existsSync(zipPath)) fs.unlinkSync(zipPath);
+  if (zart) {
+    const zurl = (await (await fetch(`${API}/builds/${slug}/artifacts/${zart.slug}`, { headers: H })).json()).data.expiring_download_url;
+    const zbuf = Buffer.from(await (await fetch(zurl)).arrayBuffer());
+    if (zbuf.length !== zart.file_size_bytes) throw new Error(`zip incompleto: ${zbuf.length} de ${zart.file_size_bytes}`);
+    fs.writeFileSync(zipPath, zbuf);
+  }
   execFileSync(process.execPath, [path.join(__dirname, 'publicar.js'), '--only=mac', '--version=' + version], { stdio: 'inherit', cwd: root });
 })().catch((e) => { console.error(e.message); process.exit(1); });

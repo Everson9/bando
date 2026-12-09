@@ -47,6 +47,13 @@ for (const [platform, name] of Object.entries(files)) {
   any = true;
   put('release/' + name, file, 'application/octet-stream');
   meta[platform] = { version, size: fs.statSync(file).size };
+  // Mac self-update (app/main.js update:macInstall) downloads the zip and checks its size + sha256.
+  const zip = platform === 'mac' && path.join(root, 'dist', 'Bando-Mac.zip');
+  if (zip && fs.existsSync(zip)) {
+    const buf = fs.readFileSync(zip);
+    put('release/Bando-Mac.zip', zip, 'application/zip');
+    meta.mac.zip = { size: buf.length, sha256: require('crypto').createHash('sha256').update(buf).digest('hex') };
+  }
   console.log(`${platform}: v${version} (${(meta[platform].size / 1048576).toFixed(1)} MB)`);
 }
 if (!any) { console.error('Nada em dist/ — rode npm run instalador'); process.exit(1); }

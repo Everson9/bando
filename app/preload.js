@@ -20,6 +20,8 @@ contextBridge.exposeInMainWorld('bando', {
   metrics: () => ipcRenderer.invoke('app:metrics'),
   idle: () => ipcRenderer.invoke('app:idle'),
   readAsset: (name) => ipcRenderer.invoke('asset:read', name),
+  micAccess: () => ipcRenderer.invoke('mic:access'),
+  micSettings: () => ipcRenderer.invoke('mic:openSettings'),
   copy: (text) => ipcRenderer.invoke('clip:write', text),
   boost: (on) => ipcRenderer.send('perf:boost', !!on),
   hotkeys: {
@@ -50,6 +52,7 @@ contextBridge.exposeInMainWorld('bando', {
     state: () => ipcRenderer.invoke('update:state'),
     check: () => ipcRenderer.invoke('update:check'),
     install: () => ipcRenderer.invoke('update:install'),
+    macInstall: (server) => ipcRenderer.invoke('update:macInstall', String(server || '')),
     on: (fn) => ipcRenderer.on('update:state', (_, s) => fn(s)),
   },
   overlay: (state) => ipcRenderer.send('overlay:state', state),
