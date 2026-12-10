@@ -6,7 +6,8 @@ Sessões encerradas e seções antigas: texto integral em `.specs/HISTORICO.md`.
 - macOS 15+ no app instalado: live pela janela do próprio Mac (useSystemPicker, experimental no Electron), sem precisar de Gravação de Tela. Cancelar a janela não é erro; outra falha desliga a janela do Mac naquela sessão e volta o seletor do Bando. Testes (app não empacotado) seguem no seletor do Bando; BANDO_SYSTEM_PICKER=1 força.
 - Uma vez por versão: mic/tela 'denied' → tccutil reset só do com.bando.app (registro velho do app sem assinatura parecia ligado e não funcionava).
 - GPU travou em live pela janela do Mac: encerra e pede pra transmitir de novo (não abre a janela do Mac sozinho).
-- **NÃO testado em Mac real** (janela nativa precisa de clique). **Próximo:** Jackson atualizar, entrar em call e transmitir; confirmar que a janela do Mac aparece e que a galera vê a tela.
+- **Confirmado pelo Jackson (Mac, 0.2.58, 10/12 noite): "o Bando ficou perfeito"** — mic e live ok. Relatórios dele na 0.2.58: mic vivo (-28 dB), só 2 voice-bad de rede (~9% inventado).
+- **Próximo:** wdanami (Mac, parado na 0.2.53) baixa o dmg e arrasta uma última vez; daí atualiza sozinho.
 
 ## 10/12: 0.2.57 PUBLICADA (tag v0.2.57; Windows e Mac; sem deploy do servidor)
 - Bug do Mac (Jackson, 0.2.56): mic pedido sem parar e lista de telas vazia. Causa: o app do Mac NUNCA foi assinado (electron-builder 25 trata identity "-" como nome de certificado, não acha e pula). Sem assinatura o macOS não guarda permissão.
