@@ -169,6 +169,13 @@ ipcMain.handle('screen:sources', async () => {
     }));
 });
 
+// macOS Screen Recording: without the grant getSources comes back empty (or only the wallpaper) and
+// the picker showed "Nada aqui." with no way out (09/12). The picker asks for the status to explain.
+ipcMain.handle('screen:access', () => (process.platform === 'darwin' ? systemPreferences.getMediaAccessStatus('screen') : 'granted'));
+ipcMain.handle('screen:openSettings', () => {
+  if (process.platform === 'darwin') shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture');
+});
+
 ipcMain.handle('screen:select', (_, sel) => { pendingSource = sel; });
 
 // While live, ask Windows for a bit more CPU priority so the game doesn't starve capture/encode.

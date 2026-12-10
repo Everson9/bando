@@ -16,6 +16,8 @@ function requestNativeAudio(opts) {
 contextBridge.exposeInMainWorld('bando', {
   profile: (process.argv.find((a) => a.startsWith('--perfil=')) || '').split('=')[1] || '',
   screenSources: () => ipcRenderer.invoke('screen:sources'),
+  screenAccess: () => ipcRenderer.invoke('screen:access'),
+  screenSettings: () => ipcRenderer.invoke('screen:openSettings'),
   selectScreen: (sel) => ipcRenderer.invoke('screen:select', sel),
   metrics: () => ipcRenderer.invoke('app:metrics'),
   idle: () => ipcRenderer.invoke('app:idle'),

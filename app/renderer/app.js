@@ -4997,6 +4997,8 @@ async function openScreenPicker() {
   const live = !!engine.screen;
   let sources = [];
   try { sources = await window.bando.screenSources(); } catch { return toast('Não consegui listar as telas', true); }
+  // macOS without the Screen Recording grant lists nothing: say where to turn it on.
+  const macBlocked = window.bando.platform === 'darwin' && (await window.bando.screenAccess?.().catch(() => 'granted')) !== 'granted';
   let chosen = live && sources.some((s) => s.id === engine.screenSourceId) ? engine.screenSourceId : sources.find((s) => s.kind === 'screen')?.id;
   let kind = sources.find((s) => s.id === chosen)?.kind || 'screen';
   // Unknown / hand-edited values fall back to the defaults instead of breaking the picker.
@@ -5059,7 +5061,12 @@ async function openScreenPicker() {
     const list = sources.filter((s) => s.kind === kind);
     grid.innerHTML = list.length ? list.map((s) => `<button class="src ${s.id === chosen ? 'on' : ''}" data-s="${esc(s.id)}">
       <div class="thumb">${s.thumb ? `<img src="${s.thumb}" alt="">` : ''}</div>
-      <span class="nm">${s.icon ? `<img src="${s.icon}" alt="">` : ''}${esc(s.name)}</span></button>`).join('') : '<p class="muted">Nada aqui.</p>';
+      <span class="nm">${s.icon ? `<img src="${s.icon}" alt="">` : ''}${esc(s.name)}</span></button>`).join('')
+      : macBlocked
+        ? '<div class="picker-blocked"><p>O macOS não deixou o Bando ver a tela. Liga o Bando em <b>Gravação de Tela</b> nos Ajustes e abre o Bando de novo.</p><button class="btn" data-screen-settings>Abrir Ajustes</button></div>'
+        : '<p class="muted">Nada aqui.</p>';
+    const ss = $('[data-screen-settings]', grid);
+    if (ss) ss.onclick = () => window.bando.screenSettings?.();
     $$('[data-s]', grid).forEach((b) => (b.onclick = () => { chosen = b.dataset.s; draw(); }));
     $$('[data-q]', m.el).forEach((b) => b.classList.toggle('on', b.dataset.q === quality));
     $('[data-q-locked]', m.el).hidden = quality !== '720p60';

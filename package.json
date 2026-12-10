@@ -39,6 +39,7 @@
       "en-US"
     ],
     "compression": "maximum",
+    "afterPack": "scripts/mac-adhoc-sign.js",
     "win": {
       "target": [
         {
@@ -79,7 +80,7 @@
       "icon": "build/icon.png",
       "category": "public.app-category.social-networking",
       "artifactName": "Bando-Mac.${ext}",
-      "identity": "-",
+      "identity": null,
       "hardenedRuntime": false,
       "gatekeeperAssess": false,
       "extendInfo": {

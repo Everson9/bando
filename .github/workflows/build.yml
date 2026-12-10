@@ -18,6 +18,17 @@ jobs:
       - run: npx electron-builder --mac dmg zip --universal --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      # Without a valid signature macOS never keeps the mic / Screen Recording grant (09/12): the app
+      # inside both the zip (self-update) and the dmg must pass a strict check, or no release.
+      - name: Check the signature of what ships
+        run: |
+          set -e
+          ditto -x -k dist/Bando-Mac.zip "$RUNNER_TEMP/zip"
+          codesign --verify --deep --strict --verbose=2 "$RUNNER_TEMP/zip/Bando.app"
+          codesign -dv "$RUNNER_TEMP/zip/Bando.app" 2>&1 | grep -E 'Signature=adhoc|Identifier='
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg" dist/Bando-Mac.dmg
+          codesign --verify --deep --strict --verbose=2 "$RUNNER_TEMP/dmg/Bando.app"
+          hdiutil detach "$RUNNER_TEMP/dmg"
       - uses: actions/upload-artifact@v4
         with:
           name: mac
