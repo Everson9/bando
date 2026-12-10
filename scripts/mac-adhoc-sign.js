@@ -14,6 +14,8 @@ const UNIVERSAL = 3; // builder-util Arch.universal
 
 exports.default = async function adhocSign(context) {
   if (context.electronPlatformName !== 'darwin' || context.arch !== UNIVERSAL) return;
+  // The per-arch apps also arrive with arch universal, in dist/mac-universal-<arch>-temp.
+  if (/-temp$/.test(path.basename(context.appOutDir))) return;
   const app = path.join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`);
   execFileSync('codesign', ['--force', '--deep', '--sign', '-', '--timestamp=none', app], { stdio: 'inherit' });
   execFileSync('codesign', ['--verify', '--deep', '--strict', '--verbose=2', app], { stdio: 'inherit' });
