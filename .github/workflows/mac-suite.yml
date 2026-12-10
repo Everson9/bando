@@ -13,7 +13,8 @@ name: Mac suite
 #   Accessibility permission), vadgate-electron (needs a recording made by tools/voice-bench),
 #   native-audio-unit (Windows native capture module), sfu-3mais, sfu-live, sfu-p2p-safe (production
 #   SFU with the shared zzsfu_* accounts; only one such test may run at a time, voz-direta is it),
-#   sound-link-real (third-party site), e2e.js (Windows workflow e2e-windows.yml), golf-fotos (photos
+#   sound-link-real (third-party site), sim-assistir (YouTube refuses to play on the hosted runners'
+#   IPs: player error 150 for a public embeddable video; assistir-junto covers the server side), e2e.js (Windows workflow e2e-windows.yml), golf-fotos (photos
 #   for the owner, no checks), smoke-app / mac-update / mic-flood (mac-tests.yml, mac-update.yml).
 on:
   workflow_dispatch:
@@ -24,7 +25,6 @@ on:
         default: all
   push:
     tags: ['v*']
-    branches: [ci/mac-suite]  # TEMP: dispatch needs the file on main
 
 jobs:
   plan:
@@ -43,7 +43,6 @@ jobs:
             {"id": "som-por-link-app", "run": "npx electron test/som-por-link-app.js"},
             {"id": "sim-imagens-dm",   "run": "npx electron test/sim-imagens-dm.js"},
             {"id": "sim-arquivo-link", "run": "node test/sim-arquivo-link.js"},
-            {"id": "sim-assistir",     "run": "npx electron test/sim-assistir.js"},
             {"id": "sim-jogos",        "run": "npx electron test/sim-jogos.js"},
             {"id": "sim-luta",         "luta": true, "run": "npx electron test/sim-luta.js"},
             {"id": "sim-mic",          "run": "npx electron test/sim-mic.js"},
