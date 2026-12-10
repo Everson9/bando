@@ -140,10 +140,12 @@ app.whenReady().then(async () => {
   // getDisplayMedia() in the renderer lands here. The renderer already chose the source
   // in its own picker (thumbnails) and the PC-sound mode (app/renderer/live-audio.js), so we just
   // hand it over: app/capture.js.
-  ses.setDisplayMediaRequestHandler(makeDisplayMediaHandler({
+  displayHandler = makeDisplayMediaHandler({
     desktopCapturer, ownSourceIds,
     takePending: () => { const s = pendingSource; pendingSource = null; return s; },
-  }));
+  });
+  installDisplayHandler();
+  if (process.platform === 'darwin' && app.isPackaged && !profile) resetStaleMacGrants();
 
   if (canAutoUpdate && !lastInstallFailed) await updateBeforeStart();
   createWindow();
@@ -168,6 +170,44 @@ ipcMain.handle('screen:sources', async () => {
       icon: s.appIcon && !s.appIcon.isEmpty() ? s.appIcon.toDataURL() : null,
     }));
 });
+
+// macOS 15+: the system's own picker (ScreenCaptureKit) instead of ours. It needs no Screen Recording
+// grant, so nobody has to find the switch in System Settings (10/12). With it on, Electron skips our
+// handler and the macOS window asks what to share. Experimental in Electron: if a capture through it
+// fails, the renderer turns it off (screen:systemPicker false) and our picker takes over again.
+let displayHandler = null;
+// Only in the installed app (or BANDO_SYSTEM_PICKER=1): the tests drive lives with no one to click the Mac's window.
+let systemPicker = process.platform === 'darwin' && +String(process.getSystemVersion?.() || '0').split('.')[0] >= 15
+  && (app.isPackaged || process.env.BANDO_SYSTEM_PICKER === '1');
+function installDisplayHandler() {
+  session.defaultSession.setDisplayMediaRequestHandler(displayHandler, process.platform === 'darwin' ? { useSystemPicker: systemPicker } : undefined);
+}
+ipcMain.handle('screen:systemPicker', (_, want) => {
+  if (want === false && systemPicker) { systemPicker = false; if (displayHandler) installDisplayHandler(); }
+  return systemPicker;
+});
+
+// macOS keeps a privacy grant per code signature. Up to 0.2.56 the app was unsigned and every version
+// is now ad-hoc signed with a new signature, so an old entry can sit in System Settings looking ON
+// while it no longer matches: the capture fails and the user can't tell why. Once per version, a
+// 'denied' mic / Screen Recording is reset for our bundle id only, so macOS asks again with its
+// normal prompt (which has the button to the right switch). tccutil reset needs no admin for this.
+function resetStaleMacGrants() {
+  const fs = require('fs');
+  const mark = path.join(app.getPath('userData'), 'tcc-reset-version');
+  let last = '';
+  try { last = fs.readFileSync(mark, 'utf8').trim(); } catch {}
+  if (last === app.getVersion()) return;
+  try { fs.writeFileSync(mark, app.getVersion()); } catch {}
+  for (const [service, kind] of [['ScreenCapture', 'screen'], ['Microphone', 'microphone']]) {
+    let st = '';
+    try { st = systemPreferences.getMediaAccessStatus(kind); } catch {}
+    if (st !== 'denied') continue;
+    require('child_process').execFile('/usr/bin/tccutil', ['reset', service, 'com.bando.app'], (err) => {
+      if (err) console.warn('tccutil reset', service, err.message);
+    });
+  }
+}
 
 // macOS Screen Recording: without the grant getSources comes back empty (or only the wallpaper) and
 // the picker showed "Nada aqui." with no way out (09/12). The picker asks for the status to explain.

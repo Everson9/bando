@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.58 — 2026-12-10
+
+### Novo
+- **Mac (macOS 15 ou mais novo): transmitir pela janela do próprio Mac.** Em *Transmitir*, o Mac abre a janela dele pra escolher a tela ou janela; não precisa mais ligar o Bando em *Gravação de Tela* nos Ajustes. Durante a live, *Trocar tela ou janela* abre a janela do Mac de novo. Se ela falhar, o Bando volta pro seletor dele.
+
+### Corrigido
+- **Mac: permissão antiga travando mic ou tela.** Uma vez por versão, se o mic ou a gravação de tela estiverem negados, o Bando limpa a permissão antiga dele e o Mac pergunta de novo, com o botão que leva direto à chave certa.
+
 ## 0.2.57 — 2026-12-10
 
 ### Corrigido
