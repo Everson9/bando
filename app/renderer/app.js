@@ -1030,6 +1030,13 @@ engine.addEventListener('livegpufail', async () => {
   const audio = live.getAudioTracks().length > 0;
   const keep = LS.get('liveKeep', 'auto');
   const q = engine.liveAuto ? 'auto' : engine.screenPreset.key;
+  // Shared through the Mac's own picker: restarting would pop that window unasked mid-live. End it
+  // and let the person start again (the light mode is already saved above).
+  if (String(engine.screenSourceId).startsWith(SYS_PICK)) {
+    stopLive();
+    toast('A live travou. Clica em Transmitir de novo: ela volta no modo leve.', true);
+    return;
+  }
   try {
     await engine.startScreen(q, engine.screenSourceId, audio, q === 'auto' ? 0 : engine.screenPreset.mbps || 0, keep === 'fps' || keep === 'res' ? keep : undefined);
     toast('A live trocou pro modo leve pra não travar.');
@@ -5136,8 +5143,13 @@ async function openScreenPicker() {
       if (!engine.screen) { await engine.startScreen(quality, chosen, audio, mb(), prio(), kind === 'window' ? scope : 'pc'); sound.liveStart(); return; }
       // Already live: only touch what changed.
       if (chosen !== start.chosen || audio !== start.audio) {
-        const r = await engine.switchScreen(chosen, audio);
-        toast(r?.audioDropped ? 'Tela trocada. O som do PC entra quando você reiniciar a live.' : 'Tela trocada');
+        let r = null, cancelled = false;
+        try { r = await engine.switchScreen(chosen, audio); } catch (e) {
+          // Closing the Mac's picker keeps the current screen; a quality change below still applies.
+          if (!(sys && e?.name === 'NotAllowedError')) throw e;
+          cancelled = true;
+        }
+        if (!cancelled) toast(r?.audioDropped ? 'Tela trocada. O som do PC entra quando você reiniciar a live.' : 'Tela trocada');
       }
       if (quality !== start.quality || keep !== start.keep || JSON.stringify(cap) !== start.cap) {
         await engine.retuneScreen(quality, mb(), prio());
