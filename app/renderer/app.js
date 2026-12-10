@@ -4992,14 +4992,20 @@ const wireAdvanced = (root) => $$('details[data-adv]', root).forEach((d) => d.ad
 const onOff = (attr, on, name, hint, label = name) => `<div class="row between"><div><b>${name}</b><br><small class="muted">${hint}</small></div><button class="toggle ${on ? 'on' : ''}" ${attr} aria-label="${esc(label)}"></button></div>`;
 
 // ---------- screen picker ----------
+const SYS_PICK = 'system'; // source id when the Mac's own picker chooses (never a real desktopCapturer id)
 async function openScreenPicker() {
   if (!engine.roomId) return;
   const live = !!engine.screen;
   let sources = [];
-  try { sources = await window.bando.screenSources(); } catch { return toast('Não consegui listar as telas', true); }
+  // macOS 15+: the Mac's own picker chooses what to share (main.js screen:systemPicker). Listing the
+  // sources here would ask for the Screen Recording grant it exists to avoid, so nothing is listed.
+  const sys = window.bando.platform === 'darwin' && !!(await window.bando.screenSystemPicker?.().catch(() => false));
+  if (!sys) {
+    try { sources = await window.bando.screenSources(); } catch { return toast('Não consegui listar as telas', true); }
+  }
   // macOS without the Screen Recording grant lists nothing: say where to turn it on.
-  const macBlocked = window.bando.platform === 'darwin' && (await window.bando.screenAccess?.().catch(() => 'granted')) !== 'granted';
-  let chosen = live && sources.some((s) => s.id === engine.screenSourceId) ? engine.screenSourceId : sources.find((s) => s.kind === 'screen')?.id;
+  const macBlocked = !sys && window.bando.platform === 'darwin' && (await window.bando.screenAccess?.().catch(() => 'granted')) !== 'granted';
+  let chosen = sys ? (live ? engine.screenSourceId : SYS_PICK) : live && sources.some((s) => s.id === engine.screenSourceId) ? engine.screenSourceId : sources.find((s) => s.kind === 'screen')?.id;
   let kind = sources.find((s) => s.id === chosen)?.kind || 'screen';
   // Unknown / hand-edited values fall back to the defaults instead of breaking the picker.
   let quality = live ? (engine.liveAuto ? 'auto' : engine.screenPreset.key) : LS.get('liveQuality', 'auto');
@@ -5018,8 +5024,8 @@ async function openScreenPicker() {
   const m = modal(`
     <div class="modal-head">${live ? '<h2><span class="live-tag">AO VIVO</span> Sua transmissão</h2><p>Troque de tela ou mude a qualidade sem derrubar a live.</p>' : '<h2>Transmitir</h2><p>Escolhe o que mostrar pra galera.</p>'}</div>
     <div class="modal-body">
-      <div class="seg"><button data-k="screen">Telas</button><button data-k="window">Janelas</button></div>
-      <div class="picker-grid"></div>
+      ${sys ? `<div class="picker-sys"><p>${live ? 'Pra mostrar outra coisa, o Mac abre a janela dele e você escolhe a tela ou janela.' : 'Quando você clicar em Transmitir, o Mac abre a janela dele pra você escolher a tela ou janela.'}</p>${live ? '<button class="btn" data-sys-again>Trocar tela ou janela</button>' : ''}</div>`
+        : '<div class="seg"><button data-k="screen">Telas</button><button data-k="window">Janelas</button></div><div class="picker-grid"></div>'}
       <span class="label">Qualidade</span>
       <div class="presets three">${QUALITY.map(([k, name, hint]) => `<button class="preset" data-q="${k}"><b>${name}${k === 'auto' ? REC : ''}</b><small>${hint}</small></button>`).join('')}</div>
       <small class="muted" data-q-locked hidden>Usando 720p · 60fps (Opções avançadas).</small>
@@ -5058,6 +5064,9 @@ async function openScreenPicker() {
   });
   const draw = () => {
     $$('[data-k]', m.el).forEach((b) => b.classList.toggle('on', b.dataset.k === kind));
+    const again = $('[data-sys-again]', m.el);
+    if (again) again.classList.toggle('on', chosen !== start.chosen);
+    if (sys) { drawRest(); return; }
     const list = sources.filter((s) => s.kind === kind);
     grid.innerHTML = list.length ? list.map((s) => `<button class="src ${s.id === chosen ? 'on' : ''}" data-s="${esc(s.id)}">
       <div class="thumb">${s.thumb ? `<img src="${s.thumb}" alt="">` : ''}</div>
@@ -5068,6 +5077,9 @@ async function openScreenPicker() {
     const ss = $('[data-screen-settings]', grid);
     if (ss) ss.onclick = () => window.bando.screenSettings?.();
     $$('[data-s]', grid).forEach((b) => (b.onclick = () => { chosen = b.dataset.s; draw(); }));
+    drawRest();
+  };
+  const drawRest = () => {
     $$('[data-q]', m.el).forEach((b) => b.classList.toggle('on', b.dataset.q === quality));
     $('[data-q-locked]', m.el).hidden = quality !== '720p60';
     $$('[data-p]', m.el).forEach((b) => b.classList.toggle('on', quality !== 'auto' && b.dataset.p === quality));
@@ -5109,6 +5121,9 @@ async function openScreenPicker() {
   const a = $('[data-audio]', m.el);
   if (a) a.onclick = () => { audio = !audio; draw(); };
   $$('[data-scope]', m.el).forEach((b) => (b.onclick = () => { scope = b.dataset.scope; LS.set('liveAudioScope', scope); draw(); }));
+  const again = $('[data-sys-again]', m.el);
+  // Already live with the Mac's picker: a new pick id makes the switch below ask the Mac again.
+  if (again) again.onclick = () => { chosen = chosen === start.chosen ? SYS_PICK + ':' + Date.now() : start.chosen; draw(); };
   $('[data-x]', m.el).onclick = () => m.close();
   const stop = $('[data-stop]', m.el);
   if (stop) stop.onclick = () => { m.close(); stopLive(); };
@@ -5128,7 +5143,15 @@ async function openScreenPicker() {
         await engine.retuneScreen(quality, mb(), prio());
         toast('Qualidade: ' + (QUALITY.find(([k]) => k === quality)?.[1] || SCREEN_PRESETS[quality].label));
       }
-    } catch (e) { console.error(e); toast('Não deu: ' + (e.message || e.name), true); }
+    } catch (e) {
+      console.error(e);
+      // Closing the Mac's picker without choosing is not an error.
+      if (sys && e?.name === 'NotAllowedError') return;
+      // Electron calls its system picker experimental: if it breaks, our picker comes back for good
+      // (this run of the app) instead of leaving the Mac with no way to go live.
+      if (sys) { window.bando.screenSystemPicker?.(false); return toast('A janela do Mac falhou. Tenta de novo: agora abre o seletor do Bando.', true); }
+      toast('Não deu: ' + (e.message || e.name), true);
+    }
   };
   draw();
 }
