@@ -13,7 +13,7 @@ app.whenReady().then(async () => {
     <script type="module">
       import { GolfView } from './games/golf-view.js';
       import { COURSES, demonAt, worldOf } from './games/golf-course.js';
-      const v = new GolfView(document.getElementById('h'), { now: () => Date.now(), onShot: () => {} });
+      const v = new GolfView(document.getElementById('h'), { now: () => (window.lastNow = Date.now()), onShot: () => {} });
       window.v = v;
       window.probe = (i) => {
         const C = COURSES[1], h = C.holes[i], cup = h.cup;
@@ -23,7 +23,8 @@ app.whenReady().then(async () => {
       window.read = (i) => {
         const h = COURSES[1].holes[i];
         return [...(v.fx?.demons || []).map((o) => ({ g: o.g, d: o.d })), ...(v.fx?.sliders || []).map((o) => ({ g: o.block, d: null }))].map((o) => {
-          const p = o.d ? demonAt(o.d, Date.now()) : [0, 0];
+          // Against the clock of the last drawn frame: a slow GPU (CI Mac) draws far fewer frames per second.
+          const p = o.d ? demonAt(o.d, window.lastNow) : [0, 0];
           let vis = true; for (let x = o.g; x; x = x.parent) if (!x.visible) vis = false;
           return { ok: o.g.parent === v.worlds?.[worldOf(o.g.position.x)] && (!o.d || Math.hypot(o.g.position.x - p[0], o.g.position.z - p[1]) < 0.15), drawn: [+o.g.position.x.toFixed(2), +o.g.position.z.toFixed(2)], phys: [+p[0].toFixed(2), +p[1].toFixed(2)], world: o.g.parent === v.worlds?.fire ? 'fire' : 'green' };
         });

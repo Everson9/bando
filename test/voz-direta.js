@@ -258,7 +258,10 @@ app.whenReady().then(async () => {
       await wait(2500);
       const viaFreio = (i, j) => (i === 0 || j === 0 ? 'sfu' : 'voz');
       await hearAll([0, 1, 2], viaFreio, 'freio: a voz da Ana sobe uma vez (SFU), Beto-Caio seguem direto');
-      ok((await js(W[0], 'return window.__bando.engine.vozes.size')) === 0, 'freio: a Ana não manda mais cópia direta pra ninguém');
+      // Up to 10 s more (a hosted Mac is slower to tear the links down), then what is left, if anything.
+      let left = null;
+      for (let k = 0; k < 20; k++) { left = await js(W[0], 'const e = window.__bando.engine; return e.vozes.size ? [...e.vozes.entries()].map(([k, v]) => k.slice(0, 8) + ":" + (v?.pc?.connectionState || v?.estado || "?")) : null'); if (!left) break; await wait(500); }
+      ok(!left, 'freio: a Ana não manda mais cópia direta pra ninguém', left ? JSON.stringify(left) : '');
       await js(W[0], 'window.__bando.engine.vozFrear(0); return 1');
       await waitAll([0, 1, 2], 'const e = window.__bando.engine; return [...e.sfuPeers.values()].every((p) => p.active === "voz")', 60000, 'freio desligado: todo mundo direto de novo');
       await wait(1500);

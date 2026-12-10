@@ -155,8 +155,11 @@ const upload = async (token) => {
   const t1 = Date.now();
   r = await A.net.request('apoio:marcar', { userId: B.me.id });
   ok(r.ok && Math.abs(r.apoioAte - (t1 + 30 * 86400000)) < 5000, 'dono marca: 30 dias');
+  // The server's write brake (refills a few per second per account) refuses a burst: a real owner
+  // never clicks twice in the same instant, and the calls before this one already spent the bucket.
+  await wait(1000);
   r = await A.net.request('apoio:marcar', { userId: B.me.id });
-  ok(r.ok && Math.abs(r.apoioAte - (t1 + 60 * 86400000)) < 5000, 'segundo apoio soma: 60 dias');
+  ok(r.ok && Math.abs(r.apoioAte - (t1 + 60 * 86400000)) < 5000, 'segundo apoio soma: 60 dias', JSON.stringify({ ...r, diasAlem: r.apoioAte && (r.apoioAte - t1) / 86400000 }));
   ok(await until(() => last(C.net, 'user:update', (u) => u.id === B.me.id && u.apoioAte > t1 + 59 * 86400000)), 'amigos recebem o selo (apoioAte)');
   r = await A.net.request('apoio:tirar', { userId: B.me.id });
   ok(r.ok && (await until(() => last(C.net, 'user:update', (u) => u.id === B.me.id && !u.apoioAte))), 'tirar apoiador zera');

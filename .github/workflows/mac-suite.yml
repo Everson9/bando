@@ -1,0 +1,135 @@
+name: Mac suite
+
+# Every feature test that can run on a hosted Mac without real hardware, one runner per test, so the
+# app gets exercised on macOS (the owner has no Mac). Each test starts its own local "wrangler dev"
+# (own port, own empty storage) except e2e-dm, which gets one from the job. Audio is always muted
+# (the tests pass --mute-audio / fake devices themselves).
+#
+# Left out on purpose (need real hardware, a real screen capture of a real game, loud real audio,
+# production SFU accounts shared between tests, or are Windows-only):
+#   live-audio-echo, som-do-jogo (play real sound through the system), encoder-limit, live-bench,
+#   probe (GPU encoder probes, not pass/fail), luta-preview (interactive preview: no checks, never exits,
+#   not muted), hotkey-real, hotkey-call (real OS key presses need the
+#   Accessibility permission), vadgate-electron (needs a recording made by tools/voice-bench),
+#   native-audio-unit (Windows native capture module), sfu-3mais, sfu-live, sfu-p2p-safe (production
+#   SFU with the shared zzsfu_* accounts; only one such test may run at a time, voz-direta is it),
+#   sound-link-real (third-party site), sim-assistir (YouTube refuses to play on the hosted runners'
+#   IPs: player error 150 for a public embeddable video; assistir-junto covers the server side), e2e.js (Windows workflow e2e-windows.yml), golf-fotos (photos
+#   for the owner, no checks), smoke-app / mac-update / mic-flood (mac-tests.yml, mac-update.yml).
+on:
+  workflow_dispatch:
+    inputs:
+      test:
+        description: "One test id (e.g. sim-mic, call-restart-cam, unit) or 'all'"
+        type: string
+        default: all
+  push:
+    tags: ['v*']
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
+    steps:
+      - id: m
+        env:
+          ONLY: ${{ inputs.test || 'all' }}
+        run: |
+          cat > all.json <<'EOF'
+          [
+            {"id": "e2e-dm",           "server": true, "run": "npx electron test/e2e-dm.js"},
+            {"id": "storage",          "run": "npx electron test/storage.js"},
+            {"id": "som-por-link-app", "run": "npx electron test/som-por-link-app.js"},
+            {"id": "sim-imagens-dm",   "run": "npx electron test/sim-imagens-dm.js"},
+            {"id": "sim-arquivo-link", "run": "node test/sim-arquivo-link.js"},
+            {"id": "sim-jogos",        "run": "npx electron test/sim-jogos.js"},
+            {"id": "sim-luta",         "luta": true, "run": "npx electron test/sim-luta.js"},
+            {"id": "sim-mic",          "run": "npx electron test/sim-mic.js"},
+            {"id": "sim-mod-mute",     "run": "npx electron test/sim-mod-mute.js"},
+            {"id": "sim-live-rede",    "run": "npx electron test/sim-live-rede.js"},
+            {"id": "sim-live-trava",   "run": "npx electron test/sim-live-trava.js"},
+            {"id": "radio-repetir",    "run": "node test/radio-repetir.js"},
+            {"id": "assistir-junto",   "run": "node test/assistir-junto.js"},
+            {"id": "invisivel",        "run": "node test/invisivel.js"},
+            {"id": "jogos",            "run": "node test/jogos.js"},
+            {"id": "mover-call",       "run": "node test/mover-call.js"},
+            {"id": "perfil",           "run": "node test/perfil.js"},
+            {"id": "perfil-tela",      "run": "node test/perfil-tela.mjs"},
+            {"id": "relatorio-pc",     "run": "node test/relatorio-pc.mjs"},
+            {"id": "luta-servidor",    "run": "node test/luta-servidor.js"},
+            {"id": "freio-relatorio",  "run": "node test/freio-relatorio.js"},
+            {"id": "voz-direta",       "run": "npx electron test/voz-direta.js"},
+            {"id": "call-restart-quick", "run": "QUICK=1 VERBOSE=1 npx electron test/call-restart.js"},
+            {"id": "call-restart-cam",   "run": "CAM=1 VERBOSE=1 npx electron test/call-restart.js"},
+            {"id": "call-restart",       "run": "VERBOSE=1 npx electron test/call-restart.js"},
+            {"id": "electron-small",   "luta": true, "run": "npx electron test/voz-red.js && npx electron test/golf-mundos.js && npx electron test/luta-treino.js --foto logs/luta.png"},
+            {"id": "unit",             "run": "for f in test/*-unit.js test/*-unit.mjs test/pool-rules.js test/pool-sim.js test/golf-sim.js test/luta-sim.js test/luta-rollback.js test/luta-plateia.js test/sfu-mode-clock.js; do [ \"$f\" = test/native-audio-unit.js ] && continue; echo \"::group::$f\"; node \"$f\" || { echo \"::error::$f failed\"; rc=1; }; echo '::endgroup::'; done; exit ${rc:-0}"}
+          ]
+          EOF
+          if [ "$ONLY" = all ]; then m=$(jq -c . all.json); else m=$(jq -c --arg t "$ONLY" '[.[] | select(.id == $t)]' all.json); fi
+          [ "$m" = "[]" ] && { echo "::error::no test with id '$ONLY'"; exit 1; }
+          echo "matrix=$m" >> "$GITHUB_OUTPUT"
+
+  test:
+    needs: plan
+    name: ${{ matrix.t.id }}
+    runs-on: macos-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        t: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      npm_config_yes: 'true'
+      WRANGLER_SEND_METRICS: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # The tests call a bare `npx wrangler`: pin the version the other workflows use.
+      - run: npm i -g wrangler@4.103.0 && wrangler --version
+      # The fighting game art is not in git: fetch the published copy (cached by its manifest date).
+      - name: Fighting game art key
+        id: luta
+        if: ${{ matrix.t.luta }}
+        run: KEY_ONLY=1 node test/_luta-assets.js >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        if: ${{ matrix.t.luta }}
+        with:
+          path: assets/jogo-luta/final
+          key: luta-assets-${{ steps.luta.outputs.gerado }}
+      - name: Fighting game art
+        if: ${{ matrix.t.luta }}
+        run: node test/_luta-assets.js
+      - name: Local server
+        if: ${{ matrix.t.server }}
+        run: |
+          mkdir -p logs
+          cd web
+          nohup wrangler dev --port 8799 --compatibility-date 2026-06-24 --persist-to /tmp/bando-ci > ../logs/wrangler.log 2>&1 &
+          for i in $(seq 1 90); do curl -sf http://localhost:8799/ > /dev/null && break; sleep 2; done
+          curl -sf http://localhost:8799/ > /dev/null && echo "server up"
+      - name: ${{ matrix.t.id }}
+        timeout-minutes: 25
+        env:
+          RUN: ${{ matrix.t.run }}
+          SERVER: ${{ matrix.t.server && 'http://localhost:8799' || '' }}
+          SHOTS: ${{ github.workspace }}/logs/shots
+        run: |
+          mkdir -p logs/shots
+          unset ELECTRON_RUN_AS_NODE
+          set -o pipefail
+          bash -c "$RUN" 2>&1 | tee "logs/${{ matrix.t.id }}.log"
+      - name: Checks
+        if: always()
+        run: grep -E '^(PASS|FAIL|FALHA|OK|WARN)' "logs/${{ matrix.t.id }}.log" | grep -vE '^(PASS|OK)' || true
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mac-${{ matrix.t.id }}
+          path: logs
+          retention-days: 7
