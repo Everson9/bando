@@ -2,6 +2,12 @@
 
 Sessões encerradas e seções antigas: texto integral em `.specs/HISTORICO.md`.
 
+## 10/12: 0.2.57 PUBLICADA (tag v0.2.57; Windows e Mac; sem deploy do servidor)
+- Bug do Mac (Jackson, 0.2.56): mic pedido sem parar e lista de telas vazia. Causa: o app do Mac NUNCA foi assinado (electron-builder 25 trata identity "-" como nome de certificado, não acha e pula). Sem assinatura o macOS não guarda permissão.
+- Correção: scripts/mac-adhoc-sign.js (afterPack, codesign --deep -s -; pula as pastas *-temp do universal; Arch.universal é 4, não 3). build.yml reprova se o app do zip/dmg não passar codesign --verify --strict. mac-update.yml: app velho sem assinatura atualiza pra um assinado e confere. Seletor de tela no Mac sem Gravação de Tela: aviso + "Abrir Ajustes".
+- Cada versão nova ainda pede mic/tela 1x (ad-hoc muda por build). Gravação de Tela: ligar nos Ajustes e reabrir; se o Bando já estava ligado lá, desligar e ligar.
+- **Próximo:** confirmar com o Jackson que a 0.2.57 chegou sozinha, que o mic parou de repetir e que a lista de telas aparece.
+
 ## 09/12 (encerramento): 0.2.56 PUBLICADA (tag v0.2.56; Windows e Mac; worker ae09e1e8)
 - Entrou: Rádio com catálogo por bando (Mais tocadas/Histórico), som do soundboard por link (PR #1 do Arthur), Mac atualiza sozinho (zip + sha256 + troca do .app; servidor de update FIXO no oficial, versão do pacote conferida), fim do flood de permissão de mic no Mac (teto 3 reaberturas/30 s), toast com teto 3 e ×N, vigia de live preta funcionando ($$, só vídeo visível).
 - Provado em Mac real (GitHub Actions): test/mac-update.mjs (0.0.1 → nova em /Applications, 8/8) e test/mic-flood.js (novo 4 aberturas; código velho 24-38, controle negativo). Bateria .github/workflows/mac-suite.yml: 25/27 passam (PR #7); sim-assistir fora (YouTube bloqueia runner), voz-direta cancelado por tempo.
