@@ -1,0 +1,44 @@
+name: Release assets
+
+# Attaches the installers of a "Build installers" run to a GitHub Release of the tag. Downloading a
+# release asset goes through GitHub's CDN (fast); downloading an Actions artifact from here measured
+# ~150 KB/s (09/12/2026). scripts/release-github.js then pulls from the release.
+# Runs by itself after each tag build; workflow_dispatch to redo one (run id of the build).
+on:
+  workflow_run:
+    workflows: ['Build installers']
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'Run id of the "Build installers" run'
+        required: true
+      tag:
+        description: 'Tag (e.g. v0.2.56)'
+        required: true
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  attach:
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && startsWith(github.event.workflow_run.head_branch, 'v'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN_ID: ${{ inputs.run_id || github.event.workflow_run.id }}
+      TAG: ${{ inputs.tag || github.event.workflow_run.head_branch }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ env.RUN_ID }}
+          github-token: ${{ github.token }}
+          path: out
+          merge-multiple: true
+      - name: Release with the installers
+        run: |
+          ls -la out
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create "$TAG" -R "$GITHUB_REPOSITORY" --title "$TAG" --notes "Instaladores do Bando $TAG. Baixe pelo site: https://bando.ej061222.workers.dev"
+          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber out/*

@@ -30,7 +30,18 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   execFileSync('gh', ['run', 'watch', String(run.databaseId), '--exit-status', '--interval', '30'], { cwd: root, stdio: 'inherit' });
   fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(dir, { recursive: true });
-  for (const name of only ? [only === 'win' ? 'windows' : 'mac'] : ['windows', 'mac']) gh('run', 'download', String(run.databaseId), '--name', name, '--dir', dir);
+  // From the GitHub Release the "Release assets" workflow fills after the build (CDN, fast); the
+  // Actions artifact itself downloaded at ~150 KB/s from here (09/12/2026).
+  const want = { win: ['Bando-Setup.exe', 'Bando-Setup.exe.blockmap', 'latest.yml'], mac: ['Bando-Mac.dmg', 'Bando-Mac.zip'] };
+  const names = only ? want[only] : [...want.win, ...want.mac];
+  for (let i = 0; i < 40; i++) {
+    let have = [];
+    try { have = JSON.parse(gh('release', 'view', 'v' + version, '--json', 'assets')).assets.map((a) => a.name); } catch {}
+    if (names.every((n) => have.includes(n))) break;
+    if (i === 39) throw new Error('a release v' + version + ' não ficou com os instaladores (workflow "Release assets")');
+    await wait(15000);
+  }
+  for (const n of names) gh('release', 'download', 'v' + version, '--pattern', n, '--dir', dir, '--clobber');
   console.log('baixado em', dir, fs.readdirSync(dir).join(', '));
   if (process.argv.includes('--no-publish')) return;
   execFileSync(process.execPath, [path.join(__dirname, 'publicar.js'), '--dist=' + dir, ...(only ? ['--only=' + only, '--version=' + version] : [])], { stdio: 'inherit', cwd: root });
