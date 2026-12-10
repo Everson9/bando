@@ -2,6 +2,12 @@
 
 Sessões encerradas e seções antigas: texto integral em `.specs/HISTORICO.md`.
 
+## 10/12: 0.2.58 PUBLICADA (tag v0.2.58; Windows e Mac assinado ad-hoc; sem deploy do servidor)
+- macOS 15+ no app instalado: live pela janela do próprio Mac (useSystemPicker, experimental no Electron), sem precisar de Gravação de Tela. Cancelar a janela não é erro; outra falha desliga a janela do Mac naquela sessão e volta o seletor do Bando. Testes (app não empacotado) seguem no seletor do Bando; BANDO_SYSTEM_PICKER=1 força.
+- Uma vez por versão: mic/tela 'denied' → tccutil reset só do com.bando.app (registro velho do app sem assinatura parecia ligado e não funcionava).
+- GPU travou em live pela janela do Mac: encerra e pede pra transmitir de novo (não abre a janela do Mac sozinho).
+- **NÃO testado em Mac real** (janela nativa precisa de clique). **Próximo:** Jackson atualizar, entrar em call e transmitir; confirmar que a janela do Mac aparece e que a galera vê a tela.
+
 ## 10/12: 0.2.57 PUBLICADA (tag v0.2.57; Windows e Mac; sem deploy do servidor)
 - Bug do Mac (Jackson, 0.2.56): mic pedido sem parar e lista de telas vazia. Causa: o app do Mac NUNCA foi assinado (electron-builder 25 trata identity "-" como nome de certificado, não acha e pula). Sem assinatura o macOS não guarda permissão.
 - Correção: scripts/mac-adhoc-sign.js (afterPack, codesign --deep -s -; pula as pastas *-temp do universal; Arch.universal é 4, não 3). build.yml reprova se o app do zip/dmg não passar codesign --verify --strict. mac-update.yml: app velho sem assinatura atualiza pra um assinado e confere. Seletor de tela no Mac sem Gravação de Tela: aviso + "Abrir Ajustes".
