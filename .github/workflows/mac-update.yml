@@ -69,7 +69,7 @@ jobs:
       - run: npm ci
       - name: Old app (0.0.1) installed in /Applications
         run: |
-          npx electron-builder --mac dir --arm64 --publish never -c.extraMetadata.version=0.0.1 -c.directories.output=dist-old
+          BANDO_NO_SIGN=1 npx electron-builder --mac dir --arm64 --publish never -c.extraMetadata.version=0.0.1 -c.directories.output=dist-old
           rm -rf /Applications/Bando.app
           ditto dist-old/mac-arm64/Bando.app /Applications/Bando.app
           /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" /Applications/Bando.app/Contents/Info.plist
@@ -95,6 +95,10 @@ jobs:
       - name: Old app updates itself in place
         run: |
           EXPECT_VERSION=$(node -p "require('./package.json').version") SERVER=http://localhost:8799 node test/mac-update.mjs /Applications/Bando.app
+      - name: Updated app keeps a valid signature (macOS keeps mic / Screen Recording grants only then)
+        run: |
+          codesign --verify --deep --strict --verbose=2 /Applications/Bando.app
+          codesign -dv /Applications/Bando.app 2>&1 | grep 'Signature=adhoc'
       - if: failure()
         run: |
           cat /tmp/wrangler.log | tail -50 || true

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.57 — 2026-12-10
+
+### Corrigido
+- **Mac: permissão do microfone pedida sem parar e lista de telas vazia na live.** O app do Mac saía sem assinatura, e sem ela o macOS não guarda a permissão que a pessoa dá. Agora o app sai assinado: o macOS pergunta o microfone uma vez por versão e lembra.
+- **Mac: transmitir a tela sem a permissão de Gravação de Tela.** Em vez de "Nada aqui.", o seletor explica o que falta e tem o botão *Abrir Ajustes*. Depois de ligar o Bando lá, é só abrir o app de novo.
+
+### Por dentro
+- O build do Mac confere a assinatura do app dentro do .zip e do .dmg; o teste de atualização no Mac confere que a versão nova chega assinada.
+
 ## 0.2.56 — 2026-12-09
 
 ### Novo

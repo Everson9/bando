@@ -520,6 +520,7 @@ svg.i { width: 20px; height: 20px; flex: none; stroke: currentColor; fill: none;
 
 /* screen picker */
 .picker-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; max-height: 300px; overflow-y: auto; padding: 2px; flex: none; }
+.picker-blocked { grid-column: 1 / -1; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; font-size: 15px; line-height: 1.4; }
 .modal-body > * { flex-shrink: 0; }
 .src { background: var(--raised); border: 2px solid transparent; border-radius: var(--r-md); padding: 8px; text-align: left; display: flex; flex-direction: column; gap: 8px; }
 .src:hover { border-color: var(--line); }

@@ -1,6 +1,6 @@
 {
   "name": "bando",
-  "version": "0.2.56",
+  "version": "0.2.57",
   "description": "Bando: chat, voz e transmissao de tela pro seu grupo",
   "main": "app/main.js",
   "scripts": {
@@ -39,6 +39,7 @@
       "en-US"
     ],
     "compression": "maximum",
+    "afterPack": "scripts/mac-adhoc-sign.js",
     "win": {
       "target": [
         {
@@ -79,7 +80,7 @@
       "icon": "build/icon.png",
       "category": "public.app-category.social-networking",
       "artifactName": "Bando-Mac.${ext}",
-      "identity": "-",
+      "identity": null,
       "hardenedRuntime": false,
       "gatekeeperAssess": false,
       "extendInfo": {
