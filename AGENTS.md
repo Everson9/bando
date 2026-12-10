@@ -37,4 +37,4 @@ em Cloudflare Workers. Leia `README.md` para a visão geral; aqui ficam as regra
 ## Lançar versão
 Versões saem em lote, não uma por feature. `package.json` = última tag. Windows:
 `npm run instalador` + `node scripts/publicar.js --only=win`. Mac: build no CI pela tag e
-`publicar.js --only=mac --version=X`. Com a tag enviada, `node scripts/release-github.js X` baixa os dois do GitHub Actions e publica. Nunca rotular build antigo com versão nova.
+`publicar.js --only=mac --version=X`. Com a tag enviada, `node scripts/release-github.js X` espera o build, baixa os dois da GitHub Release (no D:) e publica. Nunca rotular build antigo com versão nova.

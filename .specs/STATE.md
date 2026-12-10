@@ -2,12 +2,14 @@
 
 Sessões encerradas e seções antigas: texto integral em `.specs/HISTORICO.md`.
 
-## 09/12 (corrida autônoma, dono fora)
-- **Repo Everson9/bando PÚBLICO** (dono autorizou). Histórico de 471 commits varrido por segredo antes: limpo. AGENTS.md público só com regras do projeto; rotina do ecossistema em AGENTS.local.md + CLAUDE.local.md (fora do git). README novo. Bando marcado como dupla (Arthur). CI novo (ci.yml: sintaxe + unit + gitleaks) em PR e main.
-- **Mergeados:** #2 (limpeza/público) e #1 (Arthur: som do soundboard por link do Myinstants/.mp3 + fix do seletor da vigia de live preta: `$` trocado por `$$`).
-- **PR #3 aberto** (fix/mac-mic-e-update): flood de permissão de mic no Mac (rtc.js reabria o mic a cada 700 ms sem teto; agora pergunta ao macOS 1x pelo main, negado não chama getUserMedia, teto 3 reaberturas/30 s) + Mac atualiza sozinho (CI gera Bando-Mac.zip, publicar.js sobe com sha256, worker /download/mac-zip, app baixa/confere/ditto + script sh troca o .app depois de sair, com rollback e fallback admin). Revisão em contexto limpo: 8 achados, todos corrigidos. scripts/release-github.js: Windows e Mac pelo GitHub Actions (grátis agora), baixa no D: e publica.
-- **PR #4 aberto** (feat/radio-catalogo): Rádio com abas Fila · Mais tocadas · Histórico por bando (kv musiccat:<guild>, 1 linha escrita por música) e só a lista rola; toast com teto 3 e ×N (spam de soundboard com a call fora da tela empilhava toast subindo a janela). Plano .specs/planos/radio-catalogo.md.
-- **Próximo:** merge #3/#4 com CI verde → release em lote (deploy do worker junto, Codex revisa antes de publicar). A 1ª versão com o zip ainda atualiza pelo link no Mac; a seguinte troca sozinha: conferir num Mac real. Apple Developer (US$99/ano) registrado no painel como futuro.
+## 09/12 (encerramento): 0.2.56 PUBLICADA (tag v0.2.56; Windows e Mac; worker ae09e1e8)
+- Entrou: Rádio com catálogo por bando (Mais tocadas/Histórico), som do soundboard por link (PR #1 do Arthur), Mac atualiza sozinho (zip + sha256 + troca do .app; servidor de update FIXO no oficial, versão do pacote conferida), fim do flood de permissão de mic no Mac (teto 3 reaberturas/30 s), toast com teto 3 e ×N, vigia de live preta funcionando ($$, só vídeo visível).
+- Provado em Mac real (GitHub Actions): test/mac-update.mjs (0.0.1 → nova em /Applications, 8/8) e test/mic-flood.js (novo 4 aberturas; código velho 24-38, controle negativo). Bateria .github/workflows/mac-suite.yml: 25/27 passam (PR #7); sim-assistir fora (YouTube bloqueia runner), voz-direta cancelado por tempo.
+- Repo PÚBLICO. CI em todo PR (ci.yml). Release: tag → build.yml compila Win+Mac → release-assets.yml anexa na GitHub Release → node scripts/release-github.js X baixa no D: (CDN; artefato direto saía a 150 KB/s) e publica.
+- PIX_KEY/PIX_NAME viraram secret do Worker (saíram do wrangler.jsonc público). Todo deploy novo mantém os secrets; não recolocar como var.
+- Codex sem créditos até 21/12: revisões por subagente em contexto limpo (achou bloqueador: update do Mac aceitava servidor vindo do renderer; corrigido).
+- **Primeira vez no Mac:** quem está na 0.2.55 baixa o dmg e arrasta uma última vez; a partir da 0.2.56 atualiza sozinho. macOS pede o mic 1x por versão (sem assinatura Apple: investimento registrado, US$99/ano).
+- **Próximo:** confirmar com a galera do Mac que a 0.2.57 (quando sair) troca sozinha; ler relatórios da 0.2.56; mic quase mudo da Ana visto 1x no call-restart antigo no Mac (não repetiu na main atual) — observar.
 
 ## 19/10 noite (encerramento): 0.2.55 PUBLICADA (tag v0.2.55 = 525e5e0; Windows publicado; Mac publicado (Codemagic build 6ad6a6ccd107fa6cb21fc20e))
 - Leva: queda do pc de receber do SFU com voz direta de pé reabre só ele (máx 2/min; sem voz nele nem puxando); freio de upload da voz direta (RTT médio > 600 ms ou perda > 10% na maioria dos links por 15 s: voz sobe 1x pro SFU por 10 min, dobrando; link segura 4 s na troca; cópia do SFU fecha quando ninguém precisa). test/voz-direta.js passos 1d e 3b, TUDO OK. Revisão por subagente Claude: 5 achados, todos corrigidos (41c2c21). Sem deploy do servidor.
